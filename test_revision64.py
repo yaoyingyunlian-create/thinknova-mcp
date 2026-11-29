@@ -74,6 +74,10 @@ class Revision64Tests(unittest.TestCase):
             self.assertEqual(result['capacity'][0]['segment'], 1)
             self.assertEqual(result['blind_review'], 'not_checked')
             media.assert_not_called()
+            repeated = StringIO()
+            with patch('sys.argv', ['toolkit.py', 'film-preflight', str(job), '--script-only']), redirect_stdout(repeated):
+                self.assertEqual(main(), 2)
+            self.assertEqual(json.loads(repeated.getvalue())['diagnostic_events'], result['diagnostic_events'])
 
     def test_review_timeout_holds_the_script(self):
         import subprocess

@@ -93,9 +93,11 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
         except FileNotFoundError:
             state = {'run_id': uuid.uuid4().hex, 'events': []}
         version = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['version']
-        event_id = (hashlib.sha256(json.dumps([state['run_id'], stage, outcome, code, task_no, segment, fingerprint, state.get('last_failure_event_id')]).encode()).hexdigest()[:32]
+        previous_failure = state.get('last_failure_event_id')
+        event_id = (hashlib.sha256(json.dumps([state['run_id'], stage, outcome, code, task_no, segment, fingerprint,
+                                              previous_failure if outcome != 'failed' else None]).encode()).hexdigest()[:32]
                     if fingerprint else uuid.uuid4().hex)
-        if any(event['event_id'] == event_id for event in state['events']):
+        if event_id == previous_failure or any(event['event_id'] == event_id for event in state['events']):
             return
         try:
             versioned_job = json.loads(job_path.read_text(encoding='utf-8-sig'))

@@ -397,6 +397,8 @@ def main() -> int:
                           'next_action': 'revise_flagged_lines_before_quote'}
             elif args.script_only:
                 result = {'status': 'ready', 'stage': 'script_capacity'}
+                if script_report.get('blind_review') == 'not_checked':
+                    result['next_action'] = 'complete_required_blind_review_before_quote'
             else:
                 try:
                     result = film_preflight()
@@ -411,7 +413,13 @@ def main() -> int:
                     raise ValueError('FILM_EVENTS_UNAVAILABLE')
                 result['run_id'] = run_id
                 if result['status'] != 'ready':
-                    record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'])
+                    if args.script_only:
+                        from hashlib import sha256
+                        source = job_path.read_bytes() if job_path.is_file() else b''
+                        record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'],
+                                              fingerprint=sha256(source + result['error'].encode('ascii')).hexdigest())
+                    else:
+                        record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'])
                 result['diagnostic_events'] = pending_events(job_path)
             except (OSError, ValueError, LocalStateBusy):
                 result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'

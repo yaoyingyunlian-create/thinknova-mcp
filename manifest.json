@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.49",
+  "version": "thinknova-automation-toolkit-v3.1.50",
   "text_line_endings": "lf",
-  "revision": "5a27c389fad23f76a8e75f7b3219cc4d9a94bde4666747663768a01062d96fda",
+  "revision": "c715684e3d26670c1ff5c8728f90dcf1baa962395f8d48b2683f06e45b5d4d9a",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "0cdb8340f64629a79d1e0c2b7afd62a01af392c41ffdf0a440a416f03211b775"
+      "sha256": "386de1364b18058db58ae2a39f3167b3a5fb9ecebef76a2820b02fe1abba855b"
     },
     {
       "path": "AUTOMATION.md",
@@ -29,7 +29,7 @@
     },
     {
       "path": "automation.py",
-      "sha256": "072d646dbcbee43b0a881efdaa22cb424453ad0ec9307d553960b887537153e8"
+      "sha256": "5e8282097b26bae6889a44529debc31752b266a0a73981b1d0c6b766ead1bf7c"
     },
     {
       "path": "automation_client.py",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "194d93a134753221a02f26143da770ec254f62092bff2c11a40eb14da0b19c48"
+      "sha256": "761006bff01e9b4724d978bce3e5498b584337dceae2a45b6b7b86c467a3e92c"
     },
     {
       "path": "clip_recovery.py",
@@ -85,7 +85,7 @@
     },
     {
       "path": "film_recovery.py",
-      "sha256": "99f11a7b8133e26e3bf621096cfbd09406e9f73de89e8f7cfd9e953a9e422ea8"
+      "sha256": "ed787e49ae39dfe5bb40874e24364e3d832293c734c306feebb6d57011340e89"
     },
     {
       "path": "generation_quality.py",
@@ -425,7 +425,7 @@
     },
     {
       "path": "test_controlled_youtube.py",
-      "sha256": "e922545b37dba00ba6c0cd7a52e93ebab8fdd2fd1edb9c8b93c988a0fa452080"
+      "sha256": "50740b87c3df2b1258e52dbe32f1b2b1a81841c1f10fdc115aa3cf9fba7cc79b"
     },
     {
       "path": "test_ego_runtime.py",
@@ -465,7 +465,7 @@
     },
     {
       "path": "test_revision64.py",
-      "sha256": "f4b8d36a7a8ab666f91b19c3deff3e36259f554301fa4e18ed47ecf25706f2fe"
+      "sha256": "d58f405b1e976e7e2e3bf72b2f533310c57616b0d8132c86a4f61084936960df"
     },
     {
       "path": "test_sparse_delivery.py",
@@ -493,7 +493,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "a8f57a1e3ed91a536f90d640a066d9fbd08276a3de310605bb477720027996d0"
+      "sha256": "48ab5aafd0757a4fd0a3b903c639bee3c0c00abacf22f7b2315cac63e56232e6"
     },
     {
       "path": "update.py",

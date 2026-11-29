@@ -52,6 +52,10 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(result['production']['connection'], 'existing_thinknova_mcp_oauth')
             self.assertFalse(result['production']['device_pairing_required'])
             self.assertFalse(result['publication']['toolkit_publisher'])
+            patrol = result['production']['patrol']
+            self.assertTrue(patrol['inspect_today_before_waiting_for_publication'])
+            self.assertFalse(patrol['repeat_unchanged_failed_draft'])
+            self.assertIn('--script-only', patrol['script_preflight'])
 
     def test_unpaired_old_timer_points_to_mcp_without_attempting_setup(self):
         with (patch.object(sys, 'argv', ['automation.py', 'produce-once']),
