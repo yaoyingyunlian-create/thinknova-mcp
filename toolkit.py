@@ -575,4 +575,18 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    workspace_commands = {
+        'film', 'film-preflight', 'film-events', 'film-replacement',
+        'prepare-reference', 'publication-handoff', 'validate-week',
+    }
+    dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)
+    if (len(sys.argv) > 1 and sys.argv[1] in workspace_commands
+            and not {'-h', '--help'}.intersection(sys.argv[2:])
+            and dispatched != str(ROOT)):
+        from workspace_launcher import dispatch
+        try:
+            sys.exit(dispatch(Path.cwd(), sys.argv[1:], fallback_root=ROOT))
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+            print(str(error), file=sys.stderr)
+            sys.exit(2)
     sys.exit(main())

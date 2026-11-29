@@ -188,7 +188,8 @@ def workspace_update(workspace):
             python = workspace_runtime(ROOT, repair=not remote['update_available'])
             if python:
                 return {'status': 'ready', 'version_status': 'current', 'active_toolkit': str(ROOT),
-                        'python': python, 'recovery': 'fast_forward' if remote['update_available'] else 'current'}
+                        'python': python, 'source': remote['source'], 'active_commit': remote['latest_commit'],
+                        'recovery': 'fast_forward' if remote['update_available'] else 'current'}
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         pass
     return recovery_report(workspace)
@@ -197,10 +198,13 @@ def workspace_update(workspace):
 def install_workspace_entry(workspace, report):
     from workspace_launcher import install
     root = Path(report['active_toolkit'])
+    manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
     launcher = install(workspace, root)
     write_workspace_json(workspace / '.thinknova-toolkit.json',
                          {'toolkit': str(root), 'python': report['python']})
     report['launcher'] = str(launcher)
+    report['active_version'] = manifest['version']
+    report['active_revision'] = manifest.get('revision')
 
 
 def preserve_customer_state(source, candidate):
@@ -277,6 +281,7 @@ def recovery_report(workspace):
         import contextlib
         with contextlib.redirect_stdout(sys.stderr):
             remote = check()
+        report.update(source=remote['source'], active_commit=remote['installed_commit'])
         report['version_status'] = 'update_available' if remote['update_available'] else 'current'
         if remote['update_available']:
             try:
@@ -310,11 +315,14 @@ def recovery_report(workspace):
             workspace.mkdir(parents=True, exist_ok=True)
             candidate = Path(tempfile.mkdtemp(prefix='tn-', dir=candidate_parent))
             env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
-            subprocess.run(['git', '-c', 'core.autocrlf=false', 'clone', '--branch', 'main', '--single-branch',
+            report['recovery_stage'] = 'clone'
+            subprocess.run(['git', '-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', 'clone', '--branch', 'main', '--single-branch',
                             remote['source'], str(candidate)], env=env, capture_output=True, check=True, timeout=120)
+            report['recovery_stage'] = 'integrity'
             head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=candidate, timeout=15).decode().strip()
             if head != remote['latest_commit'] or failures(candidate):
                 raise RuntimeError('TOOLKIT_CANDIDATE_INTEGRITY_FAILED')
+            report['recovery_stage'] = 'setup'
             setup_result = subprocess.run([sys.executable, str(candidate / 'bootstrap.py'), 'setup', '--json'],
                                           capture_output=True, timeout=1800)
             if setup_result.returncode:
@@ -323,6 +331,7 @@ def recovery_report(workspace):
                 raise RuntimeError(report['setup_failure'])
             if failures(candidate):
                 raise RuntimeError('TOOLKIT_CANDIDATE_SETUP_FAILED')
+            report['recovery_stage'] = 'customer_state'
             memory = candidate / 'memory.md'
             template = candidate / 'memory.template.md'
             if ((ROOT / 'memory.md').is_file() and memory.is_file() and template.is_file()
@@ -331,11 +340,12 @@ def recovery_report(workspace):
             preserve_customer_state(ROOT, candidate)
             if failures(candidate):
                 raise RuntimeError('TOOLKIT_CANDIDATE_INTEGRITY_FAILED')
+            report['recovery_stage'] = 'runtime'
             python = workspace_runtime(candidate)
             if not python:
                 raise RuntimeError('TOOLKIT_LOCAL_RUNTIME_NOT_READY')
             return {**report, 'status': 'ready', 'active_toolkit': str(candidate), 'version_status': 'current',
-                    'recovery': 'clean_copy', 'python': python}
+                    'active_commit': head, 'recovery': 'clean_copy', 'recovery_stage': 'complete', 'python': python}
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             report['recovery'] = 'clean_copy_failed'
             reason = str(exc)
@@ -352,7 +362,8 @@ def recovery_report(workspace):
         if python:
             return {**report, 'status': 'ready', 'active_toolkit': str(ROOT), 'python': python}
         return {**report, 'error': 'TOOLKIT_LOCAL_RUNTIME_NOT_READY'}
-    report['error'] = 'TOOLKIT_INTEGRITY_RECOVERY_REQUIRED'
+    report['error'] = ('TOOLKIT_CLEAN_COPY_' + report['recovery_stage'].upper() + '_FAILED'
+                       if report.get('recovery_stage') else 'TOOLKIT_INTEGRITY_RECOVERY_REQUIRED')
     return report
 
 
@@ -402,7 +413,7 @@ def main():
             if args.json:
                 python = ROOT / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
                 subprocess.run([str(python), str(ROOT / 'health.py'), '--json'], check=True)
-        elif args.command == 'recover' or (args.command == 'update' and args.workspace is not None):
+        elif args.command in ('update', 'recover'):
             workspace = (args.workspace or Path.cwd()).resolve()
             from local_state import state_lock
             from workspace_launcher import active_install
@@ -426,7 +437,6 @@ def main():
                                    '--workspace', str(workspace), '--json'], cwd=workspace).returncode
         elif args.command == 'check': check()
         elif args.command == 'prepare-update': prepare_legacy_update()
-        else: update(args.user_confirmed)
         return 0
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)

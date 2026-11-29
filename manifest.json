@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.53",
+  "version": "thinknova-automation-toolkit-v3.1.54",
   "text_line_endings": "lf",
-  "revision": "3a63912492ca15503db761015be289d982bd63a4be667e9f799aa40ba3de2783",
+  "revision": "8ba78ef9915a14852987e19b13e4ee1cea12a7e5647ea3f0fc5c0fc06d421757",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "c9e2cda93fd8df69b871a2e57a2e6914dc8e988c89834b32eb48757731024498"
+      "sha256": "f28bd0f07d3e92c829da44bef0f83f894b8aa90495408e8335b17f0811de0444"
     },
     {
       "path": "AUTOMATION.md",
@@ -17,7 +17,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "871fa54565201367380c9ff43a8183b7869b118c5113005af379e4aee973c150"
+      "sha256": "8c2756dbae384c40f1e6a7099a813d8a9a3b7cf6f11b59d60b93b470375c9c89"
     },
     {
       "path": "SPARSE_DELIVERY.md",
@@ -41,7 +41,7 @@
     },
     {
       "path": "bootstrap.py",
-      "sha256": "8eeb26a70af0b0d37e9f5a30d2dc94132ee6885d0438659798d4e89748dea04d"
+      "sha256": "3ee0b676038940b73c12eb6026d334ffd512fc71a24284c60549c2de45436b17"
     },
     {
       "path": "browser_receipt.py",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "4dcbd2999ae30da9553f89ee476a1246116082893d919560f736823dfa029093"
+      "sha256": "73bf652673fd9b9e6e5bfdfeabc035eb2caf8d24db2f6cce631254e91f896259"
     },
     {
       "path": "clip_recovery.py",
@@ -421,7 +421,7 @@
     },
     {
       "path": "test_bootstrap.py",
-      "sha256": "7232ada7addcf8f7588a15ceadf120a5afc6dd4783dff36d9ffe1b22ab676e88"
+      "sha256": "4a05e886cd5f6689d9d66ff99822f4307e64fc488bf2f22ea71be34f8498064f"
     },
     {
       "path": "test_controlled_youtube.py",
@@ -493,7 +493,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "c34b60ed414d7e7ff0a5dbec013e6be4e9f1cb621268690ec4907f10d025b694"
+      "sha256": "2fa700f1d3f6b9e3e9ec99e60f8212942b4e05b1bcd62dadb2b831da335ebef2"
     },
     {
       "path": "update.py",
@@ -501,7 +501,7 @@
     },
     {
       "path": "workspace_launcher.py",
-      "sha256": "3726e0de7b6719f0fd09ba8347097590417f87abd5ab4de7fa760038f6aa25c4"
+      "sha256": "42f2497a183349b248101ec252d2e58e0f12f16dbc8064ed1a0bbd705577e230"
     }
   ]
 }

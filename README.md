@@ -30,9 +30,9 @@ Run `film-preflight` before new paid jobs to check rendering, subtitles and the 
 
 `toolkit.py doctor --json` 检查本机制作。旧 `automation.py doctor --json` 的 `automation_ready` 仅表示设备受控执行状态。普通发布在 Ego Lite 中核实成片、目标账号和现有授权，无需因设备未配对暂停。
 
-## 自动修复旧安装
+## 自动更新与旧安装恢复
 
-开工时从已安装工具包运行 `python bootstrap.py update --workspace "<客户工作目录>" --json`。命令在原目录尝试安全更新；遇到源码冲突或完整性错误时自动准备官方干净副本。升级成功会在客户工作区安装固定入口 `.thinknova-run.py`。把既有定时任务里的工具包路径就地替换成 `python .thinknova-run.py film job.json` 等对应命令（工作目录使用客户工作区），保留现有时间、对话和请求号。以后入口自动检查并调用生效版本。两个官方源都不可达时，继续使用已验证的本机版本，版本状态显示未知。已知有新版但无法启用时会报告阻塞。旧 bootstrap 执行更新后如未返回 launcher，用实际生效目录的新版 bootstrap 再运行一次同一条更新命令。
+已有工作区入口时直接开工，由入口自动更新。旧安装尚未接入时，由客户助理首次运行 `python bootstrap.py update --workspace "<客户工作目录>" --json`。命令在原目录尝试安全更新；遇到源码冲突或完整性错误时自动准备官方干净副本。在客户工作目录执行不带 `--workspace` 的 `bootstrap.py update` 也会走同一条恢复流程。更新返回阶段用于定位克隆、完整性、依赖或运行环境问题。升级成功会在客户工作区安装固定入口 `.thinknova-run.py`。把既有定时任务里的工具包路径就地替换成 `python .thinknova-run.py film job.json` 等对应命令（工作目录使用客户工作区），保留现有时间、对话和请求号。以后入口自动检查并调用生效版本。新版直接执行制作、预检、诊断或发布交接命令时也先跟随工作区生效版本。用 .thinknova-run.py check-update 核对生效路径、版本和版本来源。已发布的旧脚本仍需助理首次接入，之后无需单独更新。两个官方源都不可达时，继续使用已验证的本机版本，版本状态显示未知。已知有新版但无法启用时会报告阻塞。旧 bootstrap 执行更新后如未返回 launcher，用实际生效目录的新版 bootstrap 再运行一次同一条更新命令。
 
 遇到 `AUTOMATION_AUTHORIZATION_REQUIRED`、`AUTOMATION_PILOT_NOT_ALLOWED` 或旧制作入口时，就地更新原 AI 定时任务，用现有 MCP OAuth 连接报价、生成、取件，再调用 `python .thinknova-run.py film job.json`。普通制作无需配对。保留时间、对话和原请求号，先查当天已有任务。若当前助手的连接提示缺 `link_id`，先在受影响的助手中重连 ThinkNova，再验证只读查询。
 
@@ -48,7 +48,7 @@ Run `film-preflight` before new paid jobs to check rendering, subtitles and the 
 
 After download, the toolkit checks the original audio and saves line timings against the original task and source hash. It retries the affected audio window for missing timings and retains a playable preview with the original audio if recognition is unavailable. Retakes require evidence for the affected clip and an approved budget.
 
-助理在开工前运行 `toolkit.py film-events job.json` 获取运行号，运行 `toolkit.py film-preflight job.json` 记录预检故障，报价和建单使用同一 `film_run_id`（服务器支持时）。制作结束时，即使失败，助理也运行 `toolkit.py film-events job.json`，使用 MCP 的 report_film_events 提交 events，随后只对服务端返回的 acknowledged ID 使用 `toolkit.py film-events job.json --ack EVENT_ID`（多个 ID 重复传入 --ack）。断网时留在本地，下次巡检继续递送。日志仅包含结构化诊断字段。
+助理在开工前运行 `python .thinknova-run.py film-events job.json` 获取运行号，运行 `python .thinknova-run.py film-preflight job.json` 记录预检故障，报价和建单使用同一 `film_run_id`（服务器支持时）。制作结束时，即使失败，助理也运行 `python .thinknova-run.py film-events job.json`，使用 MCP 的 report_film_events 提交 events，随后只对服务端返回的 acknowledged ID 使用 `python .thinknova-run.py film-events job.json --ack EVENT_ID`（多个 ID 重复传入 --ack）。断网时留在本地，下次巡检继续递送。日志仅包含结构化诊断字段。
 
 Use the same job path and film run ID for preflight, quotes, creation, and incident reporting. Relay pending events after every attempt and acknowledge only IDs returned by MCP. The toolkit records delivery only after the final file matches its quality receipt.
 
@@ -58,7 +58,7 @@ Use the same job path and film run ID for preflight, quotes, creation, and incid
 
 When rechecking an old store-film preview created under the generic film profile, the toolkit validates the preview hash and reuses the original local clips under the store profile. Missing sources are reported by clip number.
 
-只改文案或封面可再次运行 film，复用同一成片。旧安装已有成片和匹配的 .film.json 凭据时，用 python toolkit.py film job.json --existing 生成当前交付包，不重新渲染或生成。
+只改文案或封面可再次运行 film，复用同一成片。旧安装已有成片和匹配的 .film.json 凭据时，用 python .thinknova-run.py film job.json --existing 生成当前交付包，不重新渲染或生成。
 
 ## 客户 AI 定时任务
 
@@ -70,15 +70,15 @@ When rechecking an old store-film preview created under the generic film profile
 
 ### 发布任务原地升级
 
-制作、巡检和发布使用同一个客户工作目录。更新原定时任务的内容，沿用原时间和对话。在发布日之前把每个平台已确认的计划写入 publication-plan.json，并运行 `toolkit.py publication-handoff WORKSPACE publication-plan.json`。把返回的 reports 逐条通过 report_film_publication 上报。更新计划时，对已移除的目标先用原计划资料上报 confirmed=false。
+制作、巡检和发布使用同一个客户工作目录。更新原定时任务的内容，沿用原时间和对话。在发布日之前把每个平台已确认的计划写入 publication-plan.json，并运行 `python .thinknova-run.py publication-handoff WORKSPACE publication-plan.json`。把返回的 reports 逐条通过 report_film_publication 上报。更新计划时，对已移除的目标先用原计划资料上报 confirmed=false。
 
 每个计划记录 project_key、local_date 和 targets。每个目标记录 target_account、confirmed、UTC 格式的 due_at、window_ends_at，并按已经确认的发布授权填写 approval。首次或逐版审核使用 scope=version 和实际 film_sha256、copy_sha256。已授权日常发布使用 scope=standing，包含 first_film_reviewed=true、requires_per_version_review=false、content_review_pending=false。成片后填入 review-package.json 返回的 run_id，再同步一次排期。
 
-实际到点后使用 Ego Lite 核对当前平台账号，运行 `toolkit.py publication-handoff WORKSPACE publication-plan.json --package REVIEW_PACKAGE --platform PLATFORM --observed-account ACCOUNT`。只有 ready_to_publish 才上传当前成片。submitted_unverified 时先核对平台作品，已发布则用 browser_receipt.py record 记录真实链接和时间。确认未发且仍在窗口内时，才以 --verified-absent 获取一次重试。上传结果从 browser_receipt.py 的 upload_report 上报，failure_reason 使用稳定错误码，例如 LOGIN_REQUIRED。上报失败时保留原回执，下一次巡检用 sync 重读后提交。
+实际到点后使用 Ego Lite 核对当前平台账号，运行 `python .thinknova-run.py publication-handoff WORKSPACE publication-plan.json --package REVIEW_PACKAGE --platform PLATFORM --observed-account ACCOUNT`。只有 ready_to_publish 才上传当前成片。submitted_unverified 时先核对平台作品，已发布则用 browser_receipt.py record 记录真实链接和时间。确认未发且仍在窗口内时，才以 --verified-absent 获取一次重试。上传结果从 browser_receipt.py 的 upload_report 上报，failure_reason 使用稳定错误码，例如 LOGIN_REQUIRED。上报失败时保留原回执，下一次巡检用 sync 重读后提交。
 
 ### 已授权补拍
 
-paid_retake 默认关闭。启用后，只对原质检报告定位到的严重故障准备用一次补拍。决策文件记录 authorized、remaining_approved_credits、segment_index、reason_code、tool 和已核对的 arguments。运行 `toolkit.py film-replacement job.json replacement-decision.json` 获取只读报价请求，调用 get_balance 后用 --quoted-credits 传回报价金额。收到 ready_to_submit 后，由 AI 助理使用返回的稳定 client_request_id 和 max_credits 提交，断网续跑复用同一请求号。取得结果后把实际 charged_credits 记录到原制作任务，并用 film-events JOB --record-stage generation --outcome passed --code FILM_PAID_RETAKE --task-no TASK_ID 上报。后台只统计该补拍请求号对应的实际结算积分。用新片重新质检。工作目录保留已用过的补拍授权和请求。
+paid_retake 默认关闭。启用后，只对原质检报告定位到的严重故障准备用一次补拍。决策文件记录 authorized、remaining_approved_credits、segment_index、reason_code、tool 和已核对的 arguments。运行 `python .thinknova-run.py film-replacement job.json replacement-decision.json` 获取只读报价请求，调用 get_balance 后用 --quoted-credits 传回报价金额。收到 ready_to_submit 后，由 AI 助理使用返回的稳定 client_request_id 和 max_credits 提交，断网续跑复用同一请求号。取得结果后把实际 charged_credits 记录到原制作任务，并用 film-events JOB --record-stage generation --outcome passed --code FILM_PAID_RETAKE --task-no TASK_ID 上报。后台只统计该补拍请求号对应的实际结算积分。用新片重新质检。工作目录保留已用过的补拍授权和请求。
 
 缺少 `publication-plan.json` 时，`publication-handoff` 返回 `PUBLICATION_PLAN_MISSING`。只用已有确认的项目、平台账号、授权和时段补齐计划。成片哈希及机器质检通过后可继续使用原片，仍按现有审核要求处理。
 
@@ -87,7 +87,7 @@ If `publication-plan.json` is missing, handoff returns `PUBLICATION_PLAN_MISSING
 `toolkit.py doctor --json` checks local production. The legacy `automation.py doctor --json` reports controlled device readiness. For ordinary publishing, check the film, account, and current authorization in Ego Lite. Device pairing is unnecessary for this path.
 For projects advertising `story_plan_version=1`, see `render/templates/store-film-v65.story-plan.json`. Quote each scene against the same whole-film draft. Assembly trims verified dead time using original audio and preserves silent visual actions. An optional `action_window` protects the verified action interval within a silent clip. The delivery report includes the actual revision, playback rate, and measured cadence.
 
-This is a video-production toolkit. After the first workspace update, run `python .thinknova-run.py film job.json` from the customer workspace. It updates before dispatch and follows the active installation. Rebind established assistant schedules once to this workspace entry point. Install with bootstrap.py setup --json, use the existing MCP OAuth connection for generation and the workspace film command for assembly, and deliver a review package. Store films must retain the original ThinkNova audio. Do not use local TTS, macOS say, muting, or replacement audio. Minor pace and pause deviations warn. Bad media, wholly silent films and severe dialogue mismatch still block.
+This is a video-production toolkit. After the first workspace update, run `python .thinknova-run.py film job.json` from the customer workspace. It updates before dispatch and follows the active installation. Current direct production commands also follow the workspace pointer. The assistant migrates established schedules that still point at pre-routing copies once, keeping their existing timing and conversations. The check-update command reports the actual active path, version and source. Running a plain `bootstrap.py update` from the customer workspace also uses automatic recovery and keeps the source folder and customer state. Install with bootstrap.py setup --json, use the existing MCP OAuth connection for generation and the workspace film command for assembly, and deliver a review package. Store films must retain the original ThinkNova audio. Do not use local TTS, macOS say, muting, or replacement audio. Minor pace and pause deviations warn. Bad media, wholly silent films and severe dialogue mismatch still block.
 
 Before quoting, check that the dialogue fits the requested duration. If FILM_DIALOGUE_OVER_CAPACITY identifies a segment, shorten its dialogue and update its captions together. The edit_timeline report records source in/out points and the remaining dialogue gap at each join.
 

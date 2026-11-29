@@ -1,6 +1,7 @@
 """Offline installation/update regressions. No installs, accounts or publishing."""
 import tempfile
 import subprocess
+import shutil
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -67,6 +68,24 @@ class BootstrapTests(unittest.TestCase):
                 bootstrap.update()
             git.assert_any_call('fetch', bootstrap.GITEE_REPOSITORY, 'refs/heads/main')
 
+    def test_plain_update_recovers_the_current_workspace_and_installs_the_active_entry(self):
+        import contextlib
+        import io
+        import json
+        import sys
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory).resolve()
+            ready = {'status': 'ready', 'active_toolkit': 'verified-official-copy'}
+            output = io.StringIO()
+            with patch.object(Path, 'cwd', return_value=workspace), patch.object(sys, 'argv', ['bootstrap.py', 'update']), \
+                 patch.object(bootstrap, 'workspace_update', return_value=ready) as recovery, \
+                 patch.object(bootstrap, 'install_workspace_entry') as activate, contextlib.redirect_stdout(output):
+                self.assertEqual(bootstrap.main(), 0)
+            recovery.assert_called_once_with(workspace)
+            activate.assert_called_once_with(workspace, ready)
+            self.assertEqual(json.loads(output.getvalue()), ready)
+
     def test_workspace_update_falls_back_when_legacy_install_cannot_merge(self):
         with patch.object(bootstrap, 'update', side_effect=RuntimeError('local changes')), patch.object(
                 bootstrap, 'recovery_report', return_value={'status': 'ready', 'active_toolkit': 'clean'}) as recover:
@@ -124,6 +143,46 @@ class BootstrapTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'TOOLKIT_LAUNCHER_CONFLICT'):
                 install(path.parent, bootstrap.ROOT)
             self.assertEqual(path.read_text(encoding='utf-8'), 'customer code')
+
+    def test_direct_film_command_checks_for_updates_and_follows_active_pointer(self):
+        import json
+        import sys
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / 'customer project'
+            old = Path(directory) / 'previous toolkit'
+            new = Path(directory) / 'active toolkit'
+            for path in (workspace, old, new):
+                path.mkdir()
+            for name in ('toolkit.py', 'workspace_launcher.py', 'local_state.py', 'file_integrity.py'):
+                shutil.copyfile(bootstrap.ROOT / name, old / name)
+            report = {'status': 'ready', 'version_status': 'current', 'active_version': 'candidate',
+                      'active_toolkit': str(new), 'python': sys.executable}
+            for path in (old, new):
+                (path / 'bootstrap.py').write_text(
+                    'import sys; print(__file__, file=sys.stderr); print(' + repr(json.dumps(report)) + ')',
+                    encoding='utf-8')
+            (new / 'toolkit.py').write_text(
+                'import sys; from pathlib import Path; print(Path.cwd().name, *sys.argv[1:])', encoding='utf-8')
+            command = [sys.executable, str(old / 'toolkit.py'), 'film', 'with spaces.json']
+            for expected_root in (old, new):
+                if expected_root == new:
+                    bootstrap.write_workspace_json(workspace / '.thinknova-toolkit.json', {'toolkit': str(new)})
+                process = subprocess.run(command, cwd=workspace, capture_output=True, text=True,
+                                         encoding='utf-8', check=True)
+                self.assertEqual(process.stdout.strip(), 'customer project film with spaces.json')
+                self.assertIn(str(expected_root / 'bootstrap.py'), process.stderr)
+                self.assertIn('candidate', process.stderr)
+            report['active_toolkit'] = str(old)
+            bootstrap.write_workspace_json(workspace / '.thinknova-toolkit.json', {'toolkit': str(old)})
+            (old / 'bootstrap.py').write_text(
+                'import sys; print("bootstrap-called", file=sys.stderr); print(' + repr(json.dumps(report)) + ')',
+                encoding='utf-8')
+            process = subprocess.run(command[:-1], cwd=workspace, capture_output=True, text=True,
+                                     encoding='utf-8', timeout=10)
+            self.assertEqual(process.returncode, 2)
+            self.assertEqual(process.stderr.count('bootstrap-called'), 1)
+            self.assertIn('required: job', process.stderr)
 
     def test_first_init_preserves_memory(self):
         with tempfile.TemporaryDirectory() as directory:

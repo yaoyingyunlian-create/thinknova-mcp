@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -38,11 +39,17 @@ def active_install(workspace):
     return root.resolve()
 
 
-def dispatch(workspace, arguments):
-    root = active_install(workspace)
+def dispatch(workspace, arguments, fallback_root=None):
+    try:
+        root = active_install(workspace)
+    except (OSError, ValueError, KeyError, RuntimeError):
+        if fallback_root is None:
+            raise
+        root = fallback_root
     report_process = subprocess.run(
         [sys.executable, str(root / 'bootstrap.py'), 'update', '--workspace', str(workspace), '--json'],
         cwd=workspace, stdout=subprocess.PIPE, encoding='utf-8',
+        env=dict(os.environ, PYTHONIOENCODING='utf-8'),
     )
     report = json.loads(report_process.stdout or '{}')
     if report_process.returncode or report.get('status') != 'ready':
@@ -51,13 +58,17 @@ def dispatch(workspace, arguments):
     python = Path(report['python'])
     if not active.is_absolute() or not python.is_absolute() or not python.is_file() or not (active / 'toolkit.py').is_file():
         raise RuntimeError('TOOLKIT_ACTIVE_RUNTIME_INVALID')
-    print(f'ThinkNova toolkit: {active} ({report.get("version_status", "unknown")})', file=sys.stderr)
+    print(f'ThinkNova toolkit: {report.get("active_version", "unknown")} '
+          f'{active} ({report.get("version_status", "unknown")})', file=sys.stderr)
     if arguments == ['check-update']:
         print(json.dumps(report, ensure_ascii=False))
         return 0
     if report.get('version_status') == 'update_available':
         raise RuntimeError('TOOLKIT_UPDATE_REQUIRED: the newer release could not be activated')
-    return subprocess.run([str(python), str(active / 'toolkit.py'), *arguments], cwd=workspace).returncode
+    return subprocess.run(
+        [str(python), str(active / 'toolkit.py'), *arguments], cwd=workspace,
+        env=dict(os.environ, THINKNOVA_DISPATCHED_TOOLKIT=str(active.resolve())),
+    ).returncode
 
 
 def main():
