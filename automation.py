@@ -964,8 +964,14 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
 
 def assistant_schedule():
     return {'status': 'assistant_workflow', 'scheduler': 'customer_ai_assistant',
+            'rule_precedence': {'project_preferences': ['local_project_rules', 'server_defaults'],
+                                'local_sources': ['AGENTS.local.md', 'video-content-rules.md', 'customer_designated_project_rules'],
+                                'server_checks': ['billing', 'asset_ownership', 'supported_specifications', 'platform_hard_constraints'],
+                                'publication_authorization': 'existing_customer_consent'},
             'production': {'connection': 'existing_thinknova_mcp_oauth',
                            'device_pairing_required': False,
+                           'default_workflow': 'standard',
+                           'story_workflow': 'explicit_opt_in',
                            'local_command': 'python .thinknova-run.py film job.json',
                            'connection_check': 'If the ThinkNova connector reports a missing link_id, reconnect it in the affected assistant and verify get_balance, get_content_rules and existing task IDs before starting new generation.',
                            'migration': {'update_existing_tasks': True, 'preserve_schedule_and_chat': True,

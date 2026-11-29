@@ -215,6 +215,8 @@ def film_review(job_path, recheck=False, existing=False):
                'publication_status': 'copy_required' if copy_pending or not review else 'authorization_and_review_pending',
                'review_requirements': {'speech_status': speech, 'speech_items': speech_warnings,
                                        'visual_review': 'pending', 'copy_required_for': copy_pending},
+               'next_action': ('deliver_film_and_add_publication_copy' if copy_pending or not review
+                               else 'deliver_film_and_check_existing_review_and_publication_consent'),
                'film_receipt': str(Path(result['film_receipt'])), 'video': str(video), 'sha256': digest,
                'cover': str(cover) if cover.is_file() else None,
                'contact_sheet': result.get('contact_sheet'), 'platforms': review, 'run_id': result['run_id'], 'project_key': job.get('project_key')}
@@ -363,8 +365,8 @@ def main() -> int:
                     for index, segment in enumerate(segments, 1):
                         duration = segment.get('duration_seconds', segment.get('planned_seconds')) if isinstance(segment, dict) else None
                         lines = segment.get('dialogue') if isinstance(segment, dict) else None
-                        if type(duration) is not int or not 6 <= duration <= 15 or not isinstance(lines, list) or not 4 <= len(lines) <= 6:
-                            raise ValueError(f'FILM_SCRIPT_SEGMENT_INVALID: segment {index} requires 6–15 seconds and 4–6 lines')
+                        if type(duration) is not int or not 6 <= duration <= 15 or not isinstance(lines, list) or not 1 <= len(lines) <= 8:
+                            raise ValueError(f'FILM_SCRIPT_SEGMENT_INVALID: segment {index} requires 6–15 seconds and 1–8 lines')
                         if any(not isinstance(line, dict) or not isinstance(line.get('speaker'), str) or not line['speaker'].strip()
                                or not isinstance(line.get('text'), str) or not line['text'].strip() for line in lines):
                             raise ValueError(f'FILM_SCRIPT_DIALOGUE_INVALID: segment {index}')

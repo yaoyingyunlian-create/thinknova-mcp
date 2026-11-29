@@ -56,12 +56,15 @@ except Exception:
 FAILS, WARNS, INFO = [], [], []
 RELAXED = False
 NATIVE = False
+STANDARD_PRODUCTION = False
+STANDARD_ADVISORIES = {'FILM_CAPTIONS_REQUIRED', 'FILM_DIALOGUE_CHECK_PENDING', 'FILM_SHOP_NAME_MISSING',
+                       'FILM_FEATURED_SERVICE_MISSING', 'FILM_MOTION_CHECK_PENDING', 'FILM_STATIC_SCENE'}
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from quality_policy import HARD_CODES, NATIVE_WARNINGS
 
 
 def fail(code, msg):
-    (WARNS if (NATIVE and code in NATIVE_WARNINGS) or (RELAXED and not NATIVE and code not in HARD_CODES) else FAILS).append((code, msg))
+    (WARNS if (STANDARD_PRODUCTION and code in STANDARD_ADVISORIES) or (NATIVE and code in NATIVE_WARNINGS) or (RELAXED and not NATIVE and code not in HARD_CODES) else FAILS).append((code, msg))
 
 
 def warn(code, msg):
@@ -88,7 +91,7 @@ def get_opts(argv):
          "--min-cuts": "3", "--max-chars": None, "--max-lines": "1", "--max-gap": "3",
          "--max-tail": "4.5", "--ffmpeg": None, "--ffprobe": None, "--srt": None,
          "--sheet": None, "--lang": None, "--model": "small", "--outro-start": None, "--planned-film-seconds": None, "--expected-final-seconds": None, "--store-boundaries": None, "--shop-name": None, "--featured-service": None}
-    flags = {"--speech", "--allow-silent", "--film", "--store-film", "--v3-dialogue", "--no-outro", "--explainer-preview", "--separate-end-card", "--quality-58", "--native-dialogue", "--dialogue-checked-per-clip", "--store-final-playback"}
+    flags = {"--speech", "--allow-silent", "--film", "--store-film", "--v3-dialogue", "--no-outro", "--explainer-preview", "--separate-end-card", "--quality-58", "--native-dialogue", "--dialogue-checked-per-clip", "--store-final-playback", "--standard-production"}
     pos, on, i = [], set(), 0
     while i < len(argv):
         a = argv[i]
@@ -437,6 +440,8 @@ def main():
     o["store_film"] = "--store-film" in on
     o["explainer_preview"] = "--explainer-preview" in on
     o["v3_dialogue"] = "--v3-dialogue" in on
+    global STANDARD_PRODUCTION
+    STANDARD_PRODUCTION = o["store_film"] and "--standard-production" in on
     if o["film"]:
         planned = o.get('--planned-film-seconds')
         if '--store-final-playback' in on and o['store_film']:

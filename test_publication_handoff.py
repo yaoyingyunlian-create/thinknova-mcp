@@ -73,6 +73,7 @@ class PublicationHandoffTests(unittest.TestCase):
         with patch('film_recovery.render_film') as render, patch('toolkit.shutil.which', return_value=None):
             result = film_review(job, existing=True)
             self.assertEqual(result['delivery_status'], 'delivered')
+            self.assertEqual(result['next_action'], 'deliver_film_and_add_publication_copy')
             self.assertEqual(result['sha256'], self.digest)
             self.assertEqual(result['run_id'], 'a' * 32)
             self.assertEqual(result['review_requirements']['copy_required_for'], ['youtube'])

@@ -863,6 +863,8 @@ def run_delivery_check(ff, fp, video, srt, options):
         cmd += ['--srt', srt]
     if options['max_dur']:
         cmd += ['--max-dur', str(options['max_dur'])]
+    if options.get('standard_production'):
+        cmd += ['--standard-production']
     if options.get('dialogue_checked_per_clip'):
         cmd += ['--dialogue-checked-per-clip']
     try:
@@ -1086,10 +1088,12 @@ def main():
                 validate_story_turns(job['clips'])
         except ValueError as exc:
             raise Stop(str(exc), 2) from exc
+    standard_production = revision64 and not story_narrative and job.get('require_caption_alignment') is not True
     if revision64:
         if job.get('srt'):
             raise Stop('FILM_STORE_USE_SCRIPT_DIALOGUE: store subtitles are derived from dialogue', 2)
-        max_lines = 8 if revision65 else 6
+        max_lines = 8 if revision65 or standard_production else 6
+        minimum_lines = 0 if story_narrative else (1 if standard_production else 4)
         for index, clip in enumerate(job.get('clips', []), 1):
             lines = clip.get('dialogue')
             if story_narrative:
@@ -1098,12 +1102,11 @@ def main():
                 if review.get('status') != 'pass' or not clip.get('task_id') or review.get('task_id') != clip['task_id'] \
                         or not os.path.isfile(source) or review.get('source_sha256') != file_digest(source):
                     raise Stop(f'FILM_SEGMENT_REVIEW_REQUIRED: clip {index} needs its approved original', 2)
-            if not isinstance(lines, list) or not (0 if story_narrative else 4) <= len(lines) <= max_lines or any(
+            if not isinstance(lines, list) or not minimum_lines <= len(lines) <= max_lines or any(
                 not isinstance(line, dict) or not isinstance(line.get('text'), str) or not line['text'].strip()
                 for line in lines
             ):
-                min_lines = 0 if story_narrative else 4
-                raise Stop(f'FILM_STORE_USE_SCRIPT_DIALOGUE: clip {index} requires {min_lines}–{max_lines} lines', 2)
+                raise Stop(f'FILM_STORE_USE_SCRIPT_DIALOGUE: clip {index} requires {minimum_lines}–{max_lines} lines', 2)
             clip['subs'] = [line['text'] for line in lines]
             for cue, text in enumerate(clip['subs'], 1):
                 try:
@@ -1426,6 +1429,7 @@ def main():
             options['expected_final_seconds'] = t
         if revision64:
             options['dialogue_checked_per_clip'] = relaxed
+            options['standard_production'] = standard_production
         result = {'duration_seconds': t, 'width': W, 'height': H, 'fps': FPS,
                   'subtitle_timing': ('estimated_unverified' if relaxed and caption_alignment_pending else 'review_required' if caption_alignment_pending else 'asr_estimated' if caption_alignment_estimated
                                       else 'aligned' if caption_alignment_used
@@ -1480,7 +1484,7 @@ def main():
         if relaxed and caption_alignment_pending:
             diagnostics.append({'code': 'SPEECH_CHECK_PENDING', 'severity': 'warning',
                                 'message': 'Some subtitle timings could not be verified.'})
-        if caption_alignment_pending and job.get('film') and (revision64 or not relaxed or job.get('require_caption_alignment')):
+        if caption_alignment_pending and job.get('film') and (not standard_production and (revision64 or not relaxed or job.get('require_caption_alignment'))):
             passed = False
             message = 'The spoken words could not be matched to the reviewed captions; reassemble with verified timing.'
             if missing_caption_lines:

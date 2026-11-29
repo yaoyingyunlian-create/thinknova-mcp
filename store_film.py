@@ -185,7 +185,7 @@ def check_dialogue_capacity(segment, index, language=None, duration=None, revisi
     switches = sum(first.get('speaker') != second.get('speaker') for first, second in zip(lines, lines[1:]))
     required = cjk / 4.6 + english / 2.8 + switches * 0.25 + 0.4
     if revision in ('64', '65'):
-        minimum, maximum = seconds * 0.8 if require_fill else 0, seconds * (14 / 15)
+        minimum, maximum = seconds * 0.8 if revision == '65' and require_fill else 0, seconds * (14 / 15)
         if not minimum <= required <= maximum:
             raise DialogueCapacityError(index, required, seconds, minimum, maximum)
     elif required > seconds + 1e-9:

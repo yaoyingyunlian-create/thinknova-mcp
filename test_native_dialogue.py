@@ -77,6 +77,15 @@ class NativeDialogueTests(unittest.TestCase):
         self.assertEqual(cuts[2], (0, 15))
         self.assertEqual(assemble.plan_dialogue_cuts([15, 15], [[(0, 11)], []], 2), [(0, 15), (0, 15)])
 
+    def test_standard_production_warns_on_caption_evidence_but_blocks_bad_media(self):
+        from render import check
+        from unittest.mock import patch
+        with patch.multiple(check, STANDARD_PRODUCTION=True, WARNS=[], FAILS=[]):
+            check.fail('FILM_CAPTIONS_REQUIRED', 'no verified time codes')
+            check.fail('MEDIA_BLACK', 'video is black')
+            self.assertEqual(check.WARNS[0][0], 'FILM_CAPTIONS_REQUIRED')
+            self.assertEqual(check.FAILS[0][0], 'MEDIA_BLACK')
+
     def test_revised_pauses_share_budget_and_retime_subtitles(self):
         reliable = [[(0.25, 2), (4.8, 13.5)], [(1, 3.1), (4.3, 14.6)]]
         edges, removed, gaps = assemble.plan_store_dialogue_edits([15, 15], reliable, 2.9)

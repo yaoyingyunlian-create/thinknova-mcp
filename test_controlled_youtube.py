@@ -51,7 +51,11 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(result['status'], 'assistant_workflow')
             self.assertEqual(result['production']['connection'], 'existing_thinknova_mcp_oauth')
             self.assertFalse(result['production']['device_pairing_required'])
+            self.assertEqual(result['production']['default_workflow'], 'standard')
+            self.assertEqual(result['production']['story_workflow'], 'explicit_opt_in')
             self.assertFalse(result['publication']['toolkit_publisher'])
+            self.assertEqual(result['rule_precedence']['project_preferences'], ['local_project_rules', 'server_defaults'])
+            self.assertEqual(result['rule_precedence']['publication_authorization'], 'existing_customer_consent')
             patrol = result['production']['patrol']
             self.assertTrue(patrol['inspect_today_before_waiting_for_publication'])
             self.assertFalse(patrol['repeat_unchanged_failed_draft'])
