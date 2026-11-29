@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.47",
+  "version": "thinknova-automation-toolkit-v3.1.48",
   "text_line_endings": "lf",
-  "revision": "6ce1e1cf5498f21bac924e019c806940dd782e545fcf6f295e131bc886d16f23",
+  "revision": "1fa24d5e8f49ea2e4bc4e503e16305af811e2d3dcc51c424a5cf659f20b238b2",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "7d681ede4e00323678c329cecb22b83159b733247d37160a5d03d0e30243ca40"
+      "sha256": "254cf98b1f6a8561230fee24655694ef01ce1cbdf1547660e98595a03153d5cf"
     },
     {
       "path": "AUTOMATION.md",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "77d38a45f09bdd943b258cf16176e6403ca0024acbd3cb9c3b6872a70b1d37a1"
+      "sha256": "84901f6a3259c90104c4ab1894b53fbd87732b19684bdf19dc06d9c5b50bad0c"
     },
     {
       "path": "clip_recovery.py",
@@ -301,7 +301,7 @@
     },
     {
       "path": "render/speech_review.py",
-      "sha256": "dc6f0c87a6fe0bd81b1b4160a4900b988a18fd7e1bf632013b19afc915c899e6"
+      "sha256": "b7fb67ad6082a218c5b1f6f5c4fc6fad78e98e262dccf1f2dc6f097cde57f623"
     },
     {
       "path": "render/templates/store-film-v24.example.json",
@@ -473,7 +473,7 @@
     },
     {
       "path": "test_speech_review.py",
-      "sha256": "f46eff6d6ad0d304b323161d21627795c575bbf21f9fe7f77544525e908319ab"
+      "sha256": "d2b481df706c9467d71cb50540b1866fab6e5c1b6f93acd6f468c7f3d69db27a"
     },
     {
       "path": "test_staged_workflow.py",

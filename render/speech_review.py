@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
@@ -47,13 +48,50 @@ def caption_agreement(expected, actual):
     return caption_match(caption_chars(expected), caption_chars(actual)).ratio()
 
 
+UNIT_DIGIT = {
+    **{word: str(index) for index, word in enumerate(
+        ('zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'))},
+    'oh': '0', **dict(zip('零一二三四五六七八九', '0123456789')), '〇': '0', '两': '2', '兩': '2',
+}
+DIGIT_TOKEN = r'(?:[0-9零〇一二两兩三四五六七八九]|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b)'
+UNIT_PREFIX = r'(?:\#|\bunit(?:\s+number)?\b|单位号|單位號|单元号|單元號)'
+UNIT_PATTERN = re.compile(UNIT_PREFIX + r'\s*(' + DIGIT_TOKEN + r'\s*' + DIGIT_TOKEN
+                          + r')\s*(?:[-–—]|dash|hyphen)?\s*(' + DIGIT_TOKEN + r'\s*'
+                          + DIGIT_TOKEN + r')(?![0-9零〇一二两兩三四五六七八九]|\s*' + DIGIT_TOKEN + r')', re.I)
+UNIT_EXPECTED = re.compile(r'^\s*#\s*([0-9]{2})\s*[-–—]\s*([0-9]{2})\s*$')
+
+
+def unit_tokens(transcript):
+    matches = UNIT_PATTERN.findall(unicodedata.normalize('NFKC', transcript))
+    return sorted({'-'.join(''.join(UNIT_DIGIT.get(token.casefold(), token)
+                                   for token in re.findall(DIGIT_TOKEN, group, re.I))
+                            for group in match) for match in matches})
+
+
 def evaluate(segments, required):
     transcript = "".join(segment['text'] for segment in segments)
-    missing = [term for term in required if normalize(term) not in normalize(transcript)]
+    tokenized_transcript = " ".join(segment['text'] for segment in segments)
+    normalized = normalize(transcript)
+    units = unit_tokens(tokenized_transcript)
+    checks = []
+    for term in required:
+        expected = UNIT_EXPECTED.fullmatch(unicodedata.normalize('NFKC', term))
+        if expected:
+            unit = '-'.join(expected.groups())
+            state = ('matched' if units == [unit] else 'different_unit_transcribed' if len(units) == 1
+                     else 'inconclusive')
+            checks.append({'term': term, 'type': 'unit', 'result': state, 'observed_units': units})
+        else:
+            checks.append({'term': term, 'type': 'literal',
+                           'result': 'matched' if normalize(term) in normalized else 'inconclusive'})
+    missing = [check['term'] for check in checks if check['result'] != 'matched']
+    different = any(check['result'] == 'different_unit_transcribed' for check in checks)
+    action = ('check_only_the_conflicting_source_interval' if different else
+              'record_advisory_and_continue_existing_handoff' if missing else 'continue_existing_handoff')
     return {'status': 'term_not_matched' if missing else 'term_matched',
-            'missing_terms': missing, 'segments': segments,
-            'pronunciation_verified': False, 'advisory_only': True,
-            'next_action': 'Listen to flagged source audio when practical. Use the approved script spelling for subtitles.'}
+            'missing_terms': missing, 'checks': checks, 'segments': segments,
+            'pronunciation_verified': False, 'advisory_only': True, 'publication_blocking': False,
+            'next_action': action}
 
 
 def ensure_runtime(model_name='small'):
@@ -180,9 +218,12 @@ def pace_factor(rate, language):
 
 
 
-def transcribe(path, model_name='small', language='zh'):
-    segments, _ = recognize(path, model_name, language, beam_size=5)
-    return [{'start':round(segment.start,2),'end':round(segment.end,2),'text':segment.text} for segment in segments]
+def transcribe(path, model_name='small', language='zh', window=None):
+    offset = window[0] if window else 0
+    options = {'audio_window': [offset, window[1] - offset]} if window else {}
+    segments, _ = recognize(path, model_name, language, beam_size=5, **options)
+    return [{'start': round(segment.start + offset, 2), 'end': round(segment.end + offset, 2),
+             'text': segment.text} for segment in segments]
 
 
 def main():
@@ -191,17 +232,22 @@ def main():
     parser.add_argument('--required', action='append', required=True, help='Exact intended spoken term; repeat for several terms')
     parser.add_argument('--model', default='small')
     parser.add_argument('--lang', default='zh')
+    parser.add_argument('--window', type=float, nargs=2, metavar=('START', 'END'), help='Audit only this source interval, in seconds')
     args = parser.parse_args()
+    if args.window and (not all(map(math.isfinite, args.window)) or not 0 <= args.window[0] < args.window[1]):
+        parser.error('--window requires finite source times with 0 <= START < END')
     if any(not normalize(term) for term in args.required): parser.error('required terms must contain letters or numbers')
     try:
         digest = hashlib.sha256(args.media.read_bytes()).hexdigest()
-        report = evaluate(transcribe(args.media,args.model,args.lang),args.required)
+        report = evaluate(transcribe(args.media, args.model, args.lang, args.window), args.required)
         report['source_sha256'] = digest
+        if args.window:
+            report['source_window_seconds'] = args.window
         print(json.dumps(report,ensure_ascii=False))
         return 0
     except (Exception, SystemExit) as exc:
         print(json.dumps({'status':'not_checked','pronunciation_verified':False,'advisory_only':True,
-                          'error_code':'SPEECH_REVIEW_UNAVAILABLE','failure':type(exc).__name__,
+                          'publication_blocking': False, 'error_code':'SPEECH_REVIEW_UNAVAILABLE','failure':type(exc).__name__,
                           'next_action':'Check FFmpeg, faster-whisper and its local model cache. No model is downloaded automatically.'}))
         return 3
 

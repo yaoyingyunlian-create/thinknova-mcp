@@ -27,6 +27,34 @@ class SpeechReviewTests(unittest.TestCase):
         self.assertEqual(report['status'],'term_not_matched')
         self.assertEqual(report['missing_terms'],['小程序'])
         self.assertTrue(report['advisory_only'])
+    def test_unit_requires_explicit_unambiguous_evidence(self):
+        cases = {
+            '111 Somerset Road, FNR 522': 'inconclusive',
+            '111 Somerset Road No. 6502': 'inconclusive',
+            '111 Somerset Road, #05-02': 'matched',
+            'unit zero five zero two': 'matched',
+            '单位号零五零二': 'matched',
+            'unit 05-03': 'different_unit_transcribed',
+            'unit 05-02 or unit 05-03': 'inconclusive',
+            'unit 05-020': 'inconclusive',
+        }
+        for transcript, expected in cases.items():
+            with self.subTest(transcript=transcript):
+                report = evaluate([{'text': transcript}], ['#05-02'])
+                self.assertEqual(report['checks'][0]['result'], expected)
+                self.assertFalse(report['publication_blocking'])
+                self.assertFalse(report['pronunciation_verified'])
+
+    def test_interval_preserves_source_time(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with patch('speech_review.recognize', return_value=([SimpleNamespace(start=0.1, end=1.0, text='unit 05-02')], None)) as worker:
+            from speech_review import transcribe
+            result = transcribe('clip.mp4', window=[25, 29])
+        self.assertEqual(result[0]['start'], 25.1)
+        self.assertEqual(worker.call_args.kwargs['audio_window'], [25, 4])
+
     def test_match_is_not_pronunciation_approval(self):
         report=evaluate([{'start':0,'end':2,'text':'你们有没有小程序？'}],['小程序'])
         self.assertEqual(report['status'],'term_matched')
