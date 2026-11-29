@@ -79,8 +79,7 @@ def record(path, platform, event):
         rows = value['platforms']
         if platform not in rows or not isinstance(event, dict) or set(event) - FIELDS or event.get('status') not in STATES:
             raise ValueError('BROWSER_PUBLICATION_RESULT_INVALID')
-        if event['status'] == 'published' and (not all(event.get(key) is True for key in (
-                'portrait', 'sound', 'subject_visible')) or not event.get('post_url') or not event.get('published_at')):
+        if event['status'] == 'published' and (not event.get('post_url') or not event.get('published_at')):
             raise ValueError('BROWSER_PUBLICATION_EVIDENCE_REQUIRED')
         reason = event.get('failure_reason')
         if reason is not None and (not isinstance(reason, str) or len(reason.encode('utf-8')) > 600
@@ -104,27 +103,61 @@ def record(path, platform, event):
     return value
 
 
-def sync(value):
+def ack_path(path):
+    return path.with_suffix('.sync')
+
+
+def acknowledged_revision(path):
     try:
-        from automation_client import Client
-        from monitoring import TOKEN
-        import secure_state
-        if not TOKEN.is_file():
-            return {'sync': 'local_only', 'reason_code': 'MONITORING_CREDENTIAL_REQUIRED'}
-        response, _ = Client(secure_state.load(TOKEN)).post('/mcp/device/browser-publication', value, execution=False)
-        data = response.get('data') or {}
-        receipt_id = data.get('receipt_id')
-        if data.get('accepted') is True and isinstance(receipt_id, str) and re.fullmatch(r'[a-f0-9]{64}', receipt_id):
-            return {'sync': 'synced', 'receipt_id': receipt_id}
-    except RuntimeError as exc:
-        if re.fullmatch(r'DEVICE_HTTP_\d{3}', str(exc)):
-            return {'sync': 'queued', 'reason_code': str(exc)}
-    except (OSError, ValueError, KeyError):
+        ack = read(ack_path(path))
+        revision = ack.get('revision')
+        if type(revision) is int and re.fullmatch(r'[a-f0-9]{64}', ack.get('receipt_id', '')):
+            return revision
+    except (OSError, ValueError, AttributeError, TypeError):
         pass
-    return {'sync': 'queued', 'reason_code': 'BROWSER_PUBLICATION_SYNC_PENDING'}
+    return 0
 
 
-def main():
+def report(path, value):
+    synced = acknowledged_revision(path) >= value['revision']
+    data = {key: value[key] for key in ('project_key', 'local_date', 'film_sha256', 'revision')}
+    data['platforms'] = {}
+    for name, row in value['platforms'].items():
+        result = {key: row[key] for key in row.keys() & (FIELDS | {'target_account', 'quality'})}
+        reason = result.get('failure_reason')
+        if reason and not re.fullmatch(r'[A-Z0-9_]{2,64}', reason):
+            result['failure_reason'] = row['status'].upper()
+        data['platforms'][name] = result
+    return {'sync': 'synced' if synced else 'queued', 'receipt': str(path.resolve()),
+            'platforms': value['platforms'],
+            'upload_report': {'action': 'receipt', 'data': data}}
+
+
+def acknowledge(path, revision, receipt_id):
+    with state_lock(path):
+        current = read(path)
+        if not 1 <= revision <= current['revision'] or not re.fullmatch(r'[a-f0-9]{64}', receipt_id):
+            raise ValueError('BROWSER_PUBLICATION_ACK_INVALID')
+        if acknowledged_revision(path) < revision:
+            atomic(ack_path(path), {'revision': revision, 'receipt_id': receipt_id})
+        return report(path, current)
+
+
+def pending(workspace):
+    items = []
+    for path in sorted((workspace / '.thinknova-publication').glob('*/*.json')):
+        if not re.fullmatch(r'[a-f0-9]{64}', path.stem):
+            continue
+        try:
+            entry = report(path, read(path))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if entry['sync'] == 'queued':
+            items.append({key: entry[key] for key in ('receipt', 'upload_report')})
+    return items
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
     start = commands.add_parser('init')
@@ -137,8 +170,20 @@ def main():
     update.add_argument('event', type=Path)
     resend = commands.add_parser('sync')
     resend.add_argument('receipt', type=Path)
-    args = parser.parse_args()
+    queued = commands.add_parser('pending')
+    queued.add_argument('workspace', type=Path)
+    ack = commands.add_parser('ack')
+    ack.add_argument('receipt', type=Path)
+    ack.add_argument('--revision', required=True, type=int)
+    ack.add_argument('--receipt-id', required=True)
+    args = parser.parse_args(argv)
     try:
+        if args.action == 'pending':
+            print(json.dumps({'pending': pending(args.workspace)}, ensure_ascii=False))
+            return 0
+        if args.action == 'ack':
+            print(json.dumps(acknowledge(args.receipt, args.revision, args.receipt_id), ensure_ascii=False))
+            return 0
         if args.action == 'init':
             value = initialize(args.receipt, args.film, read(args.plan))
         elif args.action == 'record':
@@ -147,8 +192,7 @@ def main():
             value = read(args.receipt)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(2, f'Could not record receipt: {exc}\n')
-    result = sync(value)
-    print(json.dumps({**result, 'receipt': str(args.receipt), 'platforms': value['platforms'], 'upload_report': {'action': 'receipt', 'data': value}}, ensure_ascii=False))
+    print(json.dumps(report(args.receipt, value), ensure_ascii=False))
     return 0
 
 

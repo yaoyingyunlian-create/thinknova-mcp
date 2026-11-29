@@ -74,7 +74,7 @@ When rechecking an old store-film preview created under the generic film profile
 
 每个计划记录 project_key、local_date 和 targets。每个目标记录 target_account、confirmed、UTC 格式的 due_at、window_ends_at，并按已经确认的发布授权填写 approval。首次或逐版审核使用 scope=version 和实际 film_sha256、copy_sha256。已授权日常发布使用 scope=standing，包含 first_film_reviewed=true、requires_per_version_review=false、content_review_pending=false。成片后填入 review-package.json 返回的 run_id，再同步一次排期。
 
-实际到点后使用 Ego Lite 核对当前平台账号，运行 `python .thinknova-run.py publication-handoff WORKSPACE publication-plan.json --package REVIEW_PACKAGE --platform PLATFORM --observed-account ACCOUNT`。只有 ready_to_publish 才上传当前成片。submitted_unverified 时先核对平台作品，已发布则用 browser_receipt.py record 记录真实链接和时间。确认未发且仍在窗口内时，才以 --verified-absent 获取一次重试。上传结果从 browser_receipt.py 的 upload_report 上报，failure_reason 使用稳定错误码，例如 LOGIN_REQUIRED。上报失败时保留原回执，下一次巡检用 sync 重读后提交。
+实际到点后使用 Ego Lite 核对当前平台账号，运行 `python .thinknova-run.py publication-handoff WORKSPACE publication-plan.json --package REVIEW_PACKAGE --platform PLATFORM --observed-account ACCOUNT`。只有 ready_to_publish 才上传当前成片。submitted_unverified 时先核对平台作品，已发布则用 browser_receipt.py record 记录真实链接和时间。确认未发且仍在窗口内时，才以 --verified-absent 获取一次重试。用 `python .thinknova-run.py publication-receipt record RECEIPT PLATFORM EVENT_JSON` 保存结果，并由助理立刻将 upload_report 通过现有 MCP OAuth 上报，failure_reason 使用稳定错误码，例如 LOGIN_REQUIRED。收到服务端确认后用 `publication-receipt ack RECEIPT --revision REV --receipt-id ID` 确认本次提交版本。下次巡检运行 `publication-receipt pending .` 补传未确认项。无需额外授权或配对，只同步发布元数据；同步失败不触发重新发布。
 
 ### 已授权补拍
 

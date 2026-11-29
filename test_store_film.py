@@ -147,21 +147,29 @@ class StoreFilmTests(unittest.TestCase):
             self.assertEqual(value['revision'], 3)
             self.assertEqual(record(receipt, 'instagram', event), value)
 
-    def test_browser_receipt_reports_verified_server_ack_and_safe_failure(self):
-        from browser_receipt import sync
-        from unittest.mock import patch
+    def test_browser_receipt_queues_retries_until_that_revision_is_acknowledged(self):
+        from browser_receipt import acknowledge, pending, record
 
-        with patch('monitoring.TOKEN') as token, patch('secure_state.load'), patch('automation_client.Client') as client:
-            token.is_file.return_value = False
-            self.assertEqual(sync({}), {'sync': 'local_only', 'reason_code': 'MONITORING_CREDENTIAL_REQUIRED'})
-            token.is_file.return_value = True
-            endpoint = client.return_value.post
-            endpoint.side_effect = RuntimeError('DEVICE_HTTP_422')
-            self.assertEqual(sync({}), {'sync': 'queued', 'reason_code': 'DEVICE_HTTP_422'})
-            endpoint.side_effect = None
-            receipt_id = 'a' * 64
-            endpoint.return_value = ({'data': {'accepted': True, 'receipt_id': receipt_id}}, {})
-            self.assertEqual(sync({}), {'sync': 'synced', 'receipt_id': receipt_id})
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            receipt = workspace / '.thinknova-publication' / ('a' * 64) / ('b' * 64 + '.json')
+            receipt.parent.mkdir(parents=True)
+            value = {'project_key': 'local-shop', 'local_date': '2026-11-17', 'film_sha256': 'b' * 64,
+                     'revision': 1, 'local_file': 'private.mp4',
+                     'platforms': {'youtube': {'target_account': '@shop', 'status': 'pending'}}}
+            receipt.write_text(json.dumps(value), encoding='utf-8')
+            record(receipt, 'youtube', {'status': 'login_required', 'failure_reason': 'Session expired'})
+            queued = pending(workspace)
+            self.assertEqual(queued, pending(workspace))
+            data = queued[0]['upload_report']['data']
+            self.assertNotIn('local_file', data)
+            self.assertEqual(data['platforms']['youtube']['failure_reason'], 'LOGIN_REQUIRED')
+            record(receipt, 'youtube', {'status': 'published', 'post_url': 'https://youtu.be/abcdefghijk',
+                                        'published_at': '2026-11-17T22:00:00+08:00'})
+            self.assertEqual(acknowledge(receipt, 2, 'c' * 64)['sync'], 'queued')
+            self.assertEqual(pending(workspace)[0]['upload_report']['data']['revision'], 3)
+            self.assertEqual(acknowledge(receipt, 3, 'c' * 64)['sync'], 'synced')
+            self.assertEqual(pending(workspace), [])
 
     def test_new_film_checks_keep_brand_name_whole_and_require_full_hd(self):
         from render import check

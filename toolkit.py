@@ -274,6 +274,9 @@ def prepare_reference(source: Path, output: Path, min_edge: int = 256, max_edge:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ['publication-receipt']:
+        from browser_receipt import main as receipt_main
+        return receipt_main(sys.argv[2:])
     if sys.argv[1:2] == ['enable-production']:
         from automation import assistant_schedule
         print(json.dumps(assistant_schedule(), ensure_ascii=False))
@@ -310,6 +313,7 @@ def main() -> int:
     handoff_parser.add_argument("--platform")
     handoff_parser.add_argument("--observed-account")
     handoff_parser.add_argument("--verified-absent", action="store_true")
+    sub.add_parser("publication-receipt", help="Record browser results and queue MCP OAuth receipt sync")
     film_preflight_parser = sub.add_parser("film-preflight", help="Test local rendering, captions and speech before creating paid jobs")
     film_preflight_parser.add_argument('job', type=Path, nargs='?', help='Film job path for queuing diagnostic events')
     film_preflight_parser.add_argument('--script-only', action='store_true', help='Check draft dialogue and segment durations without a media or network probe')
@@ -577,7 +581,7 @@ def main() -> int:
 if __name__ == "__main__":
     workspace_commands = {
         'film', 'film-preflight', 'film-events', 'film-replacement',
-        'prepare-reference', 'publication-handoff', 'validate-week',
+        'prepare-reference', 'publication-handoff', 'publication-receipt', 'validate-week',
     }
     dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)
     if (len(sys.argv) > 1 and sys.argv[1] in workspace_commands
