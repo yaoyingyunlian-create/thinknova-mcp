@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.51",
+  "version": "thinknova-automation-toolkit-v3.1.52",
   "text_line_endings": "lf",
-  "revision": "0d5ad96ba468526c1a4d320133836fdfae360cf06a0d0cd3fd6d3704d6c46da9",
+  "revision": "b23b3dde48e99d794fdd50bd8e2ee83c93f2ba031697ef59e99ac993434cae75",
   "files": [
     {
       "path": ".gitignore",
@@ -13,7 +13,7 @@
     },
     {
       "path": "AUTOMATION.md",
-      "sha256": "2c551b3a34af73cbb276751a823733f903eaf4d55dc4e71412f6829b1efdaac7"
+      "sha256": "b769aafe6405d499c5f697762ecc2044539d985ee6f7918ac2183cc11b918a5c"
     },
     {
       "path": "README.md",
@@ -29,7 +29,7 @@
     },
     {
       "path": "automation.py",
-      "sha256": "edc0d43922b2d3f2cf3a725fcf8947fd521eef6304a6c9eac5c6cc56a8f32bde"
+      "sha256": "40e14f6402789d62a9003890a8361fb736fd59db6c7910edc006116158e871ab"
     },
     {
       "path": "automation_client.py",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "4b1a815c5befaf75dd354c36457dfcce40d79cf8a93182771b4d793c0c72cc2f"
+      "sha256": "f1f5512a2bc88ef7f85dd5b2008ed6100850933a9a7577c144c36cebbf68d9f1"
     },
     {
       "path": "clip_recovery.py",
@@ -425,7 +425,7 @@
     },
     {
       "path": "test_controlled_youtube.py",
-      "sha256": "50740b87c3df2b1258e52dbe32f1b2b1a81841c1f10fdc115aa3cf9fba7cc79b"
+      "sha256": "b1bd48b1ab5b0ccddf00fe5702da8944244cd9524aa3ed03b1fe09a4f80e73b4"
     },
     {
       "path": "test_ego_runtime.py",
@@ -493,7 +493,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "ca6be0033ba80845e2b35d577d1cb4132edf3259d60c3dfe6e9dbd702902a8a9"
+      "sha256": "252e83adf7eca241d1dc6db70da4e05664254ada5b6236f20e49543dc1409c52"
     },
     {
       "path": "update.py",

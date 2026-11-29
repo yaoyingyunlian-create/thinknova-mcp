@@ -39,7 +39,7 @@ class PublisherTests(unittest.TestCase):
     def test_assistant_setup_uses_existing_mcp_without_pairing(self):
         for command in ('assistant-schedule', 'enable-production'):
             with (patch.object(sys, 'argv', ['toolkit.py', command]),
-                  patch.object(automation, 'authorization') as authorize,
+                  patch.object(automation.secure_state, 'load') as authorize,
                   patch('urllib.request.build_opener') as network,
                   patch('webbrowser.open') as browser,
                   contextlib.redirect_stdout(io.StringIO()) as output):
@@ -56,6 +56,19 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(patrol['inspect_today_before_waiting_for_publication'])
             self.assertFalse(patrol['repeat_unchanged_failed_draft'])
             self.assertIn('--script-only', patrol['script_preflight'])
+
+    def test_retired_authorization_check_redirects_without_reading_credentials(self):
+        with (patch.object(sys, 'argv', ['toolkit.py', 'authorization']),
+              patch.object(automation.secure_state, 'load') as credentials,
+              patch.object(automation, 'Client') as client,
+              contextlib.redirect_stdout(io.StringIO()) as output):
+            self.assertEqual(toolkit.main(), 0)
+            credentials.assert_not_called()
+            client.assert_not_called()
+        result = json.loads(output.getvalue())
+        self.assertEqual(result['status'], 'external_workflow')
+        self.assertEqual(result['reason_code'], 'PUBLICATION_MOVED_TO_ASSISTANT_EGO')
+        self.assertFalse(result['device_pairing_required'])
 
     def test_unpaired_old_timer_points_to_mcp_without_attempting_setup(self):
         with (patch.object(sys, 'argv', ['automation.py', 'produce-once']),

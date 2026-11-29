@@ -323,7 +323,7 @@ def main() -> int:
     run_day_parser = sub.add_parser("run-day", description="Controlled device only: run an approved schema_version=1 day plan JSON with date, project_key, rules_version, opening, segments and platforms. Uses --max-credits as the budget cap. Exit 2 if blocked.")
     run_day_parser.add_argument("plan", type=Path)
     run_day_parser.add_argument("--max-credits", required=True, type=int)
-    authorization_parser = sub.add_parser("authorization", description="Read the paired project grant. Exit 2 on authorization or installation failure.")
+    sub.add_parser("authorization", description="Legacy publication authorization hint. Use Ego Lite for platform checks.")
     sub.add_parser("assistant-schedule", help="Describe how to schedule production through the existing MCP connection")
     sub.add_parser("platform-capabilities", description="Print JSON showing ordinary publishing, unattended scheduling, and receipt verification by platform.")
     week_parser = sub.add_parser("validate-week", description="Validate weekly rotation, opening and supplied platform copy. JSON: {schema_version: 3, rows: [...], history: [...], shop_profile: {...}, platforms: {...}}. Exit 2 if invalid.")
@@ -509,15 +509,11 @@ def main() -> int:
         print(json.dumps(assistant_schedule(), ensure_ascii=False))
         return 0
     if args.command == "authorization":
-        from automation import authorization
-        try:
-            result = authorization()
-            print(json.dumps(result, ensure_ascii=False))
-            return 0
-        except (RuntimeError, OSError, KeyError) as exc:
-            error = str(exc) if isinstance(exc, RuntimeError) else 'AUTOMATION_AUTHORIZATION_UNAVAILABLE'
-            print(json.dumps({'status': 'unavailable', 'error': error}, ensure_ascii=False))
-            return 2
+        from delivery_boundary import handoff
+        result = handoff()
+        result.update(device_pairing_required=False, next_action='verify_target_and_existing_consent_in_ego_lite')
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
     if args.command == "platform-capabilities":
         from publish.dispatch import PLATFORMS
         print(json.dumps({platform: {

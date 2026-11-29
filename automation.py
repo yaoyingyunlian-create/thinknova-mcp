@@ -987,21 +987,6 @@ def assistant_schedule():
                             'toolkit_publisher': False}}
 
 
-def authorization():
-    if not CREDENTIALS.is_file():
-        return {'status': 'unconfigured'}
-    client = Client(secure_state.load(CREDENTIALS))
-    config, _ = client.post('/mcp/device/configuration', {})
-    data = config.get('data', {})
-    grant = data.get('grant') or data
-    if not grant:
-        return {'status': 'unconfigured'}
-    fields = ('grant_no', 'channel_id', 'rules_version', 'daily_budget', 'publish_time',
-              'timezone', 'expires_at', 'project_key', 'weekly_budget', 'production_time', 'auto_publish')
-    return {'status': 'available', 'platform': 'thinknova_production',
-            **{key: grant[key] for key in fields if key in grant}}
-
-
 def preflight_plan_copy(client, plan):
     from store_editorial import validate_plan_copy
     project = plan.get('project_key')
