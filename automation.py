@@ -171,7 +171,7 @@ def preflight_store_script(plan, rules, directory, steps):
     if any(re.fullmatch(r'(?:task|quote_credits)_\d+', key) for key in steps):
         return
     from copy import deepcopy
-    from store_film import check_dialogue_capacity, missing_product_facts, repeated_dialogue_lines
+    from store_film import DialogueCapacityError, check_dialogue_capacity, missing_product_facts, repeated_dialogue_lines
     from store_editorial import validate_dialogue_v3
     from render.assemble import pick_font, store_script_caption
 
@@ -182,11 +182,20 @@ def preflight_store_script(plan, rules, directory, steps):
                                                      'next_action': 'confirm_and_save_product_facts'})
         raise RuntimeError('DAY_PLAN_PRODUCT_FACTS_REQUIRED: ' + ', '.join(missing))
 
-    def checked_lines(candidate):
+    def checked_lines(candidate, capacity=None):
         validate_dialogue_v3(candidate)
+        offset = 0
         for clip, segment in enumerate(candidate['segments'], 1):
-            check_dialogue_capacity(segment, clip, candidate.get('speech_language'), revision=candidate.get('script_rules_revision'),
-                                    require_fill=candidate.get('story_narrative') is not True)
+            try:
+                check_dialogue_capacity(segment, clip, candidate.get('speech_language'), revision=candidate.get('script_rules_revision'),
+                                        require_fill=candidate.get('story_narrative') is not True)
+            except DialogueCapacityError as error:
+                if capacity is None:
+                    raise
+                capacity.append({**error.details, 'lines': list(range(offset + 1, offset + len(segment['dialogue']) + 1))})
+            offset += len(segment['dialogue'])
+            if capacity and capacity[-1]['segment'] == clip:
+                continue
             if re.search(r'\b(?:invent no|make no|demonstration only)\b', segment.get('prompt', ''), re.I):
                 raise ValueError(f'FILM_PROMPT_UNSUPPORTED_RESTRICTION: segment {clip}')
             for index, line in enumerate(segment['dialogue'], 1):
@@ -197,26 +206,34 @@ def preflight_store_script(plan, rules, directory, steps):
         return [line['text'] for segment in candidate['segments'] for line in segment['dialogue']]
 
     review_file = directory / 'blind-dialogue-review.json'
-    lines = checked_lines(plan)
+    capacity = [] if plan.get('script_rules_revision') == '64' else None
+    lines = checked_lines(plan, capacity)
     digest = hashlib.sha256('\n'.join(lines).encode('utf-8')).hexdigest()
     review = plan.get('blind_dialogue_review') or {}
-    if review.get('sha256') == digest and review.get('issues') == [] and not repeated_dialogue_lines(lines):
+    if not capacity and review.get('sha256') == digest and review.get('issues') == [] and not repeated_dialogue_lines(lines):
         return
-    if review_file.is_file():
+    if not capacity and review_file.is_file():
         previous = json.loads(review_file.read_text(encoding='utf-8'))
         if previous.get('sha256') == digest and previous.get('issues') == []:
             return
 
-    issues = inspect_store_dialogue(lines, directory)
-    atomic(review_file, {'sha256': digest, 'issues': issues})
-    if not issues:
-        return
-    atomic(repair_file, {'original_sha256': digest, 'issues': issues})
+    if capacity:
+        issues = [{'line': line, 'reason': 'FILM_DIALOGUE_CAPACITY'} for segment in capacity for line in segment['lines']]
+    else:
+        issues = inspect_store_dialogue(lines, directory)
+        atomic(review_file, {'sha256': digest, 'issues': issues})
+        if not issues:
+            return
+    atomic(repair_file, {'original_sha256': digest, 'issues': issues, 'capacity': capacity or []})
+    atomic(directory / 'script-preflight.json', {'status': 'blocked', 'issues': issues, 'capacity': capacity or [],
+                                                 'next_action': 'revise_flagged_lines_before_quote'})
     prompt = ('Repair only the numbered dialogue lines listed in issues. Return JSON {lines:[all lines in original order]}. '
               'Keep every other line unchanged. Use only the confirmed facts and preserve each line’s role and original language. '
               'Keep the product, concrete benefit and next action understandable. Do not use tools.\n' + json.dumps(
                   {'lines': lines, 'issues': issues, 'product': shop.get('featured_service') or shop.get('products'),
-                   'confirmed_facts': shop.get('confirmed_facts'), 'next_action': shop.get('viewer_action')}, ensure_ascii=False))
+                   'confirmed_facts': shop.get('confirmed_facts'), 'next_action': shop.get('viewer_action'),
+                   'capacity': capacity or []}, ensure_ascii=False)
+              + ' Fit each flagged segment to target_min_seconds through target_max_seconds. Keep the same times and roles.')
     candidate = deepcopy(plan)
     revised = codex_dialogue_json(prompt, directory)
     amended = revised.get('lines') if isinstance(revised, dict) else None
@@ -233,15 +250,22 @@ def preflight_store_script(plan, rules, directory, steps):
         segment['subs'] = [line['text'] for line in segment['dialogue']]
     try:
         checked_lines(candidate)
+    except DialogueCapacityError as exc:
+        atomic(directory / 'script-preflight.json', {'status': 'blocked', 'issues': issues, 'capacity': [exc.details],
+                                                     'next_action': 'revise_flagged_lines_before_quote'})
+        raise RuntimeError(str(exc)) from exc
     except ValueError as exc:
         raise RuntimeError('DAY_PLAN_SCRIPT_REVIEW_REQUIRED: ' + str(exc)) from exc
     issues = inspect_store_dialogue(amended, directory)
     if issues:
         atomic(repair_file, {'original_sha256': digest, 'issues': issues})
+        atomic(directory / 'script-preflight.json', {'status': 'blocked', 'issues': issues,
+                                                     'next_action': 'revise_flagged_lines_before_quote'})
         raise RuntimeError('DAY_PLAN_SCRIPT_REVIEW_REQUIRED: ' + ', '.join(str(item['line']) for item in issues))
     candidate['blind_dialogue_review'] = {'sha256': hashlib.sha256('\n'.join(amended).encode('utf-8')).hexdigest(), 'issues': []}
     atomic(repair_file, {'original_sha256': digest, 'dialogue': [segment['dialogue'] for segment in candidate['segments']],
                          'review': candidate['blind_dialogue_review']})
+    atomic(directory / 'script-preflight.json', {'status': 'ready', 'sha256': candidate['blind_dialogue_review']['sha256']})
     plan.update(candidate)
 
 

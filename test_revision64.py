@@ -36,6 +36,45 @@ class Revision64Tests(unittest.TestCase):
                     preflight_store_script({'script_rules_revision': '64'}, {'effective_rules': {}}, Path(folder), {})
                 codex.assert_not_called()
 
+    def test_capacity_repair_is_attempted_once_before_blind_review(self):
+        import json
+        original = ['这台机器开盖之后滤网可以整块拆下来再用温水慢慢冲洗。'] * 4
+        revised = ['早班赶时间。', '暖机滤网可拆。', '拆下冲洗。', '要试就私信暖机。']
+        plan = {'script_rules_revision': '64', 'segments': [
+            {'duration_seconds': 6, 'dialogue': [{'speaker': 'staff', 'text': line} for line in original]}]}
+        shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',
+                'confirmed_facts': {'visible_details': ['滤网可拆']}}
+        with tempfile.TemporaryDirectory() as folder, patch('store_editorial.validate_dialogue_v3'), \
+             patch('render.assemble.store_script_caption'), patch('automation.inspect_store_dialogue', return_value=[]) as review, \
+             patch('automation.codex_dialogue_json', return_value={'lines': revised}) as rewrite:
+            directory = Path(folder)
+            preflight_store_script(plan, {'effective_rules': {'shop_profile': shop}}, directory, {})
+            rewrite.assert_called_once()
+            self.assertEqual(review.call_args.args[0], revised)
+            self.assertEqual(plan['segments'][0]['subs'], revised)
+            self.assertEqual(json.loads((directory / 'script-preflight.json').read_text())['status'], 'ready')
+
+    def test_script_only_preflight_reports_capacity_without_media_or_charging(self):
+        import json
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from toolkit import main
+
+        with tempfile.TemporaryDirectory() as folder:
+            job = Path(folder) / 'job.json'
+            job.write_text(json.dumps({'script_rules_revision': '64', 'segments': [{'duration_seconds': 6,
+                'dialogue': [{'speaker': 'staff', 'text': '台词很长' * 15}] * 4}]}), encoding='utf-8')
+            output = StringIO()
+            with patch('sys.argv', ['toolkit.py', 'film-preflight', str(job), '--script-only']), \
+                 patch('render.preflight.film_preflight') as media, redirect_stdout(output):
+                self.assertEqual(main(), 2)
+            result = json.loads(output.getvalue())
+            self.assertEqual(result['error'], 'FILM_DIALOGUE_CAPACITY')
+            self.assertEqual(result['capacity'][0]['direction'], 'shorten')
+            self.assertEqual(result['capacity'][0]['segment'], 1)
+            self.assertEqual(result['blind_review'], 'not_checked')
+            media.assert_not_called()
+
     def test_review_timeout_holds_the_script(self):
         import subprocess
         shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',

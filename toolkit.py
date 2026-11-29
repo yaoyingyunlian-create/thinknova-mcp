@@ -310,6 +310,7 @@ def main() -> int:
     handoff_parser.add_argument("--verified-absent", action="store_true")
     film_preflight_parser = sub.add_parser("film-preflight", help="Test local rendering, captions and speech before creating paid jobs")
     film_preflight_parser.add_argument('job', type=Path, nargs='?', help='Film job path for queuing diagnostic events')
+    film_preflight_parser.add_argument('--script-only', action='store_true', help='Check draft dialogue and segment durations without a media or network probe')
     film_parser = sub.add_parser("film", help="Render and prepare a local film for review")
     film_parser.add_argument("job", type=Path)
     film_mode = film_parser.add_mutually_exclusive_group()
@@ -338,24 +339,70 @@ def main() -> int:
                 run_id = film_run_id(job_path)
             except (OSError, ValueError, LocalStateBusy):
                 pass
+        from store_film import DialogueCapacityError, check_dialogue_capacity
         story_timing = None
+        script_report = {}
         try:
+            if args.script_only and (job_path is None or not job_path.is_file()):
+                raise ValueError('FILM_SCRIPT_DRAFT_REQUIRED')
             if job_path and job_path.is_file():
                 draft = json.loads(job_path.read_text(encoding='utf-8-sig'))
                 if isinstance(draft, dict) and 'story_plan' in draft:
                     from story_plan import validate_story_plan
-                    from store_film import check_dialogue_capacity
                     story_timing = validate_story_plan(draft['story_plan'], draft.get('closing_overlay'))
                     for index, segment in enumerate(draft['story_plan']['segments'], 1):
                         if segment['dialogue']:
                             check_dialogue_capacity(segment, index, draft.get('speech_language'), revision='65', require_fill=False)
+                elif (isinstance(draft, dict) and draft.get('script_rules_revision') == '64'
+                      and (args.script_only or 'segments' in draft)):
+                    segments = draft.get('segments', draft.get('clips'))
+                    if not isinstance(segments, list) or not segments:
+                        raise ValueError('FILM_SCRIPT_SEGMENTS_REQUIRED')
+                    problems = []
+                    flat_dialogue = []
+                    for index, segment in enumerate(segments, 1):
+                        duration = segment.get('duration_seconds', segment.get('planned_seconds')) if isinstance(segment, dict) else None
+                        lines = segment.get('dialogue') if isinstance(segment, dict) else None
+                        if type(duration) is not int or not 6 <= duration <= 15 or not isinstance(lines, list) or not 4 <= len(lines) <= 6:
+                            raise ValueError(f'FILM_SCRIPT_SEGMENT_INVALID: segment {index} requires 6–15 seconds and 4–6 lines')
+                        if any(not isinstance(line, dict) or not isinstance(line.get('speaker'), str) or not line['speaker'].strip()
+                               or not isinstance(line.get('text'), str) or not line['text'].strip() for line in lines):
+                            raise ValueError(f'FILM_SCRIPT_DIALOGUE_INVALID: segment {index}')
+                        try:
+                            check_dialogue_capacity(segment, index, draft.get('speech_language'), duration=duration, revision='64')
+                        except DialogueCapacityError as error:
+                            problems.append(error.details)
+                        flat_dialogue.extend(line['text'] for line in lines)
+                    from hashlib import sha256
+                    digest = sha256('\n'.join(flat_dialogue).encode('utf-8')).hexdigest()
+                    review = draft.get('blind_dialogue_review')
+                    current = isinstance(review, dict) and review.get('sha256') == digest and isinstance(review.get('issues'), list)
+                    script_report = {'capacity': problems, 'blind_review': (
+                        'passed' if not review['issues'] else 'needs_revision') if current else 'not_checked'}
+                    if current and review['issues']:
+                        script_report['review_issues'] = review['issues']
+                elif args.script_only:
+                    raise ValueError('FILM_SCRIPT_REVISION_UNSUPPORTED')
+        except DialogueCapacityError as error:
+            result = {'status': 'blocked', 'stage': 'script', 'error': 'FILM_DIALOGUE_CAPACITY',
+                      'capacity': [error.details], 'next_action': 'revise_flagged_lines_before_quote'}
         except (OSError, ValueError) as error:
-            result = {'status': 'blocked', 'stage': 'story_plan', 'error': 'FILM_STORY_PLAN_INVALID', 'detail': str(error)}
+            code = str(error).split(':', 1)[0]
+            result = {'status': 'blocked', 'stage': 'script', 'error': code if re.fullmatch(r'FILM_[A-Z_]+', code)
+                      else 'FILM_STORY_PLAN_INVALID', 'detail': str(error)}
         else:
-            try:
-                result = film_preflight()
-            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-                result = {'status': 'blocked', 'stage': 'media', 'error': 'FILM_LOCAL_PREFLIGHT_FAILED'}
+            if script_report.get('capacity') or script_report.get('blind_review') == 'needs_revision':
+                result = {'status': 'blocked', 'stage': 'script',
+                          'error': 'FILM_DIALOGUE_CAPACITY' if script_report['capacity'] else 'DAY_PLAN_SCRIPT_REVIEW_REQUIRED',
+                          'next_action': 'revise_flagged_lines_before_quote'}
+            elif args.script_only:
+                result = {'status': 'ready', 'stage': 'script_capacity'}
+            else:
+                try:
+                    result = film_preflight()
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                    result = {'status': 'blocked', 'stage': 'media', 'error': 'FILM_LOCAL_PREFLIGHT_FAILED'}
+        result.update(script_report)
         if story_timing is not None:
             result['story_timing'] = story_timing
         if job_path:

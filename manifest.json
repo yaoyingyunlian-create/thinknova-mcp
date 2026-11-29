@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.48",
+  "version": "thinknova-automation-toolkit-v3.1.49",
   "text_line_endings": "lf",
-  "revision": "1fa24d5e8f49ea2e4bc4e503e16305af811e2d3dcc51c424a5cf659f20b238b2",
+  "revision": "5a27c389fad23f76a8e75f7b3219cc4d9a94bde4666747663768a01062d96fda",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "254cf98b1f6a8561230fee24655694ef01ce1cbdf1547660e98595a03153d5cf"
+      "sha256": "0cdb8340f64629a79d1e0c2b7afd62a01af392c41ffdf0a440a416f03211b775"
     },
     {
       "path": "AUTOMATION.md",
@@ -29,7 +29,7 @@
     },
     {
       "path": "automation.py",
-      "sha256": "5fe218c4810b366ad739f6bff9b95d1341f44cb933102f2a6b5daa5505826112"
+      "sha256": "072d646dbcbee43b0a881efdaa22cb424453ad0ec9307d553960b887537153e8"
     },
     {
       "path": "automation_client.py",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "84901f6a3259c90104c4ab1894b53fbd87732b19684bdf19dc06d9c5b50bad0c"
+      "sha256": "194d93a134753221a02f26143da770ec254f62092bff2c11a40eb14da0b19c48"
     },
     {
       "path": "clip_recovery.py",
@@ -409,7 +409,7 @@
     },
     {
       "path": "store_film.py",
-      "sha256": "c25a0915244680ff8354b7ff2ef1ce4cc9e9f984d620cf2f702109ebeee17859"
+      "sha256": "7714538c7982b6a05560b1c4c2abf7a36e00b97c92d9bb884b2aeeb1d6d78bb7"
     },
     {
       "path": "story_plan.py",
@@ -465,7 +465,7 @@
     },
     {
       "path": "test_revision64.py",
-      "sha256": "95cce6d0da858c4fc1b6d142e849d055d946ae83089c98355c67309b6d935d84"
+      "sha256": "f4b8d36a7a8ab666f91b19c3deff3e36259f554301fa4e18ed47ecf25706f2fe"
     },
     {
       "path": "test_sparse_delivery.py",
@@ -493,7 +493,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "de3077716d59fdaeb1e971dbfeceb6f1d13b72fdf32fa0f9cab23a256153a13d"
+      "sha256": "a8f57a1e3ed91a536f90d640a066d9fbd08276a3de310605bb477720027996d0"
     },
     {
       "path": "update.py",

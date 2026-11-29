@@ -160,6 +160,15 @@ def generation_arguments(segment, shop_assets, authorized_assets):
 
 
 
+class DialogueCapacityError(ValueError):
+    def __init__(self, segment, needed, seconds, minimum, maximum):
+        self.details = {'segment': segment, 'required_seconds': round(needed, 2), 'available_seconds': seconds,
+                        'target_min_seconds': round(minimum, 2), 'target_max_seconds': round(maximum, 2),
+                        'direction': 'shorten' if needed > maximum else 'expand'}
+        super().__init__(f'FILM_DIALOGUE_CAPACITY: segment {segment}, needs {needed:.2f}s, '
+                         f'target {minimum:.2f}–{maximum:.2f}s of quoted {seconds}s')
+
+
 def check_dialogue_capacity(segment, index, language=None, duration=None, revision=None, *, require_fill=True):
     """Check the spoken script against the requested or quoted video duration."""
     lines = segment.get('dialogue') or []
@@ -175,11 +184,10 @@ def check_dialogue_capacity(segment, index, language=None, duration=None, revisi
         return
     switches = sum(first.get('speaker') != second.get('speaker') for first, second in zip(lines, lines[1:]))
     required = cjk / 4.6 + english / 2.8 + switches * 0.25 + 0.4
-    if revision == '65':
+    if revision in ('64', '65'):
         minimum, maximum = seconds * 0.8 if require_fill else 0, seconds * (14 / 15)
         if not minimum <= required <= maximum:
-            raise ValueError(f'FILM_DIALOGUE_CAPACITY: segment {index}, needs {required:.2f}s, '
-                             f'target {minimum:.2f}–{maximum:.2f}s of quoted {seconds}s')
+            raise DialogueCapacityError(index, required, seconds, minimum, maximum)
     elif required > seconds + 1e-9:
         raise ValueError(f'FILM_DIALOGUE_OVER_CAPACITY: segment {index}, needs {required:.2f}s, available {seconds}s')
 
