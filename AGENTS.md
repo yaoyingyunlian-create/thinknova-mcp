@@ -33,10 +33,10 @@
 
 - 地址核验把道路名和单位号分开传给 `render/speech_review.py --required`，可用 `--window START END` 检查本句。单位号无明确识别证据时记录提示并沿用原发布审核流程。仅在识别出另一个明确单位号时核对对应原声区间。经核实的错读按内容问题处理，仓促改字幕或换音轨无法修正原声。
 
-- 修订 64 先用 `film-preflight job.json --script-only` 检查草稿中每段的时长和 4–6 句对白。按返回的段号、容量区间和复审问题修订，保留已确认事实和结尾。容量通过只表示台词放得进该时长，独立盲审状态单独读。已有任务沿用原稿。失败且草稿未变时，巡检复用原诊断，不重复报价。
+- 修订 64 先用 `film-preflight job.json --script-only` 检查草稿中每段的时长和 4–6 句对白。按返回的段号、容量区间和复审问题修订，保留已确认事实和结尾。容量通过只表示台词放得进该时长。独立盲审尽力执行，表达问题改一次。保留事实及容量合格的原稿，剩余表达建议或盲审不可用只记提示。已有任务沿用原稿。失败且草稿未变时，巡检复用原诊断，不重复报价。
 
 ## 定时与发布交接
-每小时巡检先接续当天创作。已有任务就取回原结果；无任务时，先修现有草稿。没有草稿就用一条已确认的公开事实和一个已确认的行动写一份备用稿，保存后运行本机脚本预检和所需盲审。只修失败的句子，必要时改成一个更简单的主题。未通过前停在本地，不重复报价；只有具体关键事实或行动确实缺失才询问客户。发布时段只控制上传，白天照常继续创作。
+每小时巡检先接续当天创作。已有任务就取回原结果；无任务时，先修现有草稿。没有草稿就用一条已确认的公开事实和一个已确认的行动写一份备用稿，保存后运行本机脚本预检。有可用盲审时使用一次，修订 64 的表达建议只记录。只修失败的句子，必要时改成一个更简单的主题。未通过前停在本地，不重复报价；只有具体关键事实或行动确实缺失才询问客户。发布时段只控制上传，白天照常继续创作。
 先核对客户AI助理支持原生定时和本机执行；不支持则只做手动制作，不宣称任务已登记。
 Check that the customer AI supports native timers and local execution; otherwise keep manual production and never claim a task was scheduled.
 
@@ -50,8 +50,8 @@ Check that the customer AI supports native timers and local execution; otherwise
 每天先回看当前项目最近一条的顾客、开场画面和主讲卖点。新片换顾客和具体情境，店员按本条剧情选角，授权商品可复用。项目通过 shop_profile.staff_casting 选择 fixed 且有授权参考图时，复用固定店员；同一个真实地点可换区域、时段或正在做的事。旧双人参考只可提取固定店员。给每条新顾客单独备图，同一条片各镜共用。只有重试原任务才继续沿用旧镜头和请求号。
 
 ## English
-Hourly patrol resumes today's production before checking the publish window. Recover original tasks if they exist. Otherwise fix the draft, or save one simpler local fallback using a confirmed fact and action. Run local capacity preflight and the required independent review before any quote. Record the exact missing input or unresolved line if the fallback is blocked.
-For revision 64, run `film-preflight job.json --script-only` with segment durations and dialogue. Use its segment capacity range and review issues to revise the draft locally. A capacity pass does not pass the independent script review. Keep the original script for existing tasks, and reuse the prior diagnosis while an unchanged draft is blocked.
+Hourly patrol resumes today's production before checking the publish window. Recover original tasks if they exist. Otherwise fix the draft, or save one simpler local fallback using a confirmed fact and action. Run local capacity preflight before quoting. Under revision 64, try the independent editorial review when available and record its remaining notes. Record the exact missing input or unresolved line if the fallback is blocked.
+For revision 64, run `film-preflight job.json --script-only` with segment durations and dialogue. Use its segment capacity range and review issues to revise the draft locally. A capacity pass covers only timing. Revision 64 treats independent editorial feedback or unavailability as advisory after the hard checks pass. Keep the original script for existing tasks, and reuse the prior diagnosis while an unchanged draft is blocked.
 Check address names and unit numbers separately with `render/speech_review.py --required`. Use `--window START END` to audit the relevant source audio. Record inconclusive transcription as advisory and continue the approved handoff. If another explicit unit is transcribed, check only that source interval.
 When the service advertises `story_plan_version=1`, use `render/templates/store-film-v65.story-plan.json` as the contract example. Save your own confirmed story with `story_plan`, pass it through `film-preflight`, and carry the same plan in each quote and create request. Use the quoted `story_timing` to revise pacing or supported durations within the approved budget before creating tasks. Short runtime is advisory when no better available cut fits the approved plan.
 Use the new story workflow only when revision 65 and `story_narrative=true` are effective. Submit approved `dialogue` and its corresponding `visual_lines`. Use empty arrays for a visual-only scene. Carry the quote fingerprint unchanged into generation. Wait for `get_task.segment_review` before using a scene. Reuse its approved tail frame for the next scene at the same place. Keep original task IDs and review digests with the original files. The final playback is 1.25x with original pitch and synchronized outline captions. Aim for 30–40 seconds and cap at 60 seconds. Use the confirmed final line from the server.

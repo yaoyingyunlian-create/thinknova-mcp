@@ -79,7 +79,7 @@ class Revision64Tests(unittest.TestCase):
                 self.assertEqual(main(), 2)
             self.assertEqual(json.loads(repeated.getvalue())['diagnostic_events'], result['diagnostic_events'])
 
-    def test_review_timeout_holds_the_script(self):
+    def test_review_timeout_is_advisory_for_revision64(self):
         import subprocess
         shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',
                 'confirmed_facts': {'visible_details': ['一键排水', '显示余量', '可拆洗']}}
@@ -87,8 +87,23 @@ class Revision64Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch('store_editorial.validate_dialogue_v3'), \
              patch('automation.shutil.which', return_value='codex'), \
              patch('automation.subprocess.run', side_effect=subprocess.TimeoutExpired('codex', 120)):
-            with self.assertRaisesRegex(RuntimeError, 'DAY_PLAN_BLIND_REVIEW_UNAVAILABLE'):
-                preflight_store_script(plan, {'effective_rules': {'shop_profile': shop}}, Path(folder), {})
+            preflight_store_script(plan, {'effective_rules': {'shop_profile': shop}}, Path(folder), {})
+            self.assertEqual(plan['blind_dialogue_review']['status'], 'unavailable')
+            self.assertTrue(plan['blind_dialogue_review']['advisory_only'])
+
+    def test_revision64_preserves_valid_original_when_editorial_rewrite_fails(self):
+        lines = ['我是店员。', '这台机器好洗吗？', '滤网可以拆洗。', '要试用就私信。']
+        plan = {'script_rules_revision': '64', 'segments': [
+            {'dialogue': [{'text': line} for line in lines], 'subs': lines[:]}]}
+        shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',
+                'confirmed_facts': {'visible_details': ['滤网可拆']}}
+        with tempfile.TemporaryDirectory() as folder, patch('store_editorial.validate_dialogue_v3'), \
+             patch('automation.inspect_store_dialogue', return_value=[{'line': 2, 'reason': 'unclear'}]), \
+             patch('automation.codex_dialogue_json', return_value={'lines': []}) as rewrite:
+            preflight_store_script(plan, {'effective_rules': {'shop_profile': shop}}, Path(folder), {})
+            self.assertEqual(plan['segments'][0]['subs'], lines)
+            self.assertEqual(plan['blind_dialogue_review']['status'], 'advisory')
+            rewrite.assert_called_once()
 
     def test_repair_edits_only_marked_line_and_is_replayed_on_resume(self):
         lines = ['我是店员。', '这台机器好洗吗？', '滤网可以拆洗。', '要试用就私信。']

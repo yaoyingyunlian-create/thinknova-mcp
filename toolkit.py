@@ -378,7 +378,7 @@ def main() -> int:
                     review = draft.get('blind_dialogue_review')
                     current = isinstance(review, dict) and review.get('sha256') == digest and isinstance(review.get('issues'), list)
                     script_report = {'capacity': problems, 'blind_review': (
-                        'passed' if not review['issues'] else 'needs_revision') if current else 'not_checked'}
+                        review.get('status', 'advisory' if review['issues'] else 'passed')) if current else 'not_checked'}
                     if current and review['issues']:
                         script_report['review_issues'] = review['issues']
                 elif args.script_only:
@@ -391,14 +391,13 @@ def main() -> int:
             result = {'status': 'blocked', 'stage': 'script', 'error': code if re.fullmatch(r'FILM_[A-Z_]+', code)
                       else 'FILM_STORY_PLAN_INVALID', 'detail': str(error)}
         else:
-            if script_report.get('capacity') or script_report.get('blind_review') == 'needs_revision':
-                result = {'status': 'blocked', 'stage': 'script',
-                          'error': 'FILM_DIALOGUE_CAPACITY' if script_report['capacity'] else 'DAY_PLAN_SCRIPT_REVIEW_REQUIRED',
+            if script_report.get('capacity'):
+                result = {'status': 'blocked', 'stage': 'script', 'error': 'FILM_DIALOGUE_CAPACITY',
                           'next_action': 'revise_flagged_lines_before_quote'}
             elif args.script_only:
                 result = {'status': 'ready', 'stage': 'script_capacity'}
                 if script_report.get('blind_review') == 'not_checked':
-                    result['next_action'] = 'complete_required_blind_review_before_quote'
+                    result['next_action'] = 'try_script_review_if_available'
             else:
                 try:
                     result = film_preflight()

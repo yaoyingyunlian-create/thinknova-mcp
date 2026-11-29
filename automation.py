@@ -157,17 +157,22 @@ def inspect_store_dialogue(lines, directory):
 def preflight_store_script(plan, rules, directory, steps):
     if plan.get('script_rules_revision') not in ('64', '65'):
         return
+    advisory = plan['script_rules_revision'] == '64'
     repair_file = directory / 'dialogue-repair.json'
+    failed_repair = None
     if repair_file.is_file():
         repair = json.loads(repair_file.read_text(encoding='utf-8'))
         current = [line['text'] for segment in plan.get('segments', []) for line in segment['dialogue']]
         if repair.get('original_sha256') == hashlib.sha256('\n'.join(current).encode('utf-8')).hexdigest():
             if 'dialogue' not in repair:
-                raise RuntimeError('DAY_PLAN_SCRIPT_REVIEW_REQUIRED')
-            for segment, revised in zip(plan['segments'], repair['dialogue'], strict=True):
-                segment['dialogue'] = revised
-                segment['subs'] = [line['text'] for line in revised]
-            plan['blind_dialogue_review'] = repair['review']
+                if not advisory:
+                    raise RuntimeError('DAY_PLAN_SCRIPT_REVIEW_REQUIRED')
+                failed_repair = repair
+            else:
+                for segment, revised in zip(plan['segments'], repair['dialogue'], strict=True):
+                    segment['dialogue'] = revised
+                    segment['subs'] = [line['text'] for line in revised]
+                plan['blind_dialogue_review'] = repair['review']
     if any(re.fullmatch(r'(?:task|quote_credits)_\d+', key) for key in steps):
         return
     from copy import deepcopy
@@ -210,17 +215,41 @@ def preflight_store_script(plan, rules, directory, steps):
     lines = checked_lines(plan, capacity)
     digest = hashlib.sha256('\n'.join(lines).encode('utf-8')).hexdigest()
     review = plan.get('blind_dialogue_review') or {}
-    if not capacity and review.get('sha256') == digest and review.get('issues') == [] and not repeated_dialogue_lines(lines):
+
+    def advisory_result(issues, state='advisory'):
+        plan['blind_dialogue_review'] = {'sha256': digest, 'issues': issues, 'status': state, 'advisory_only': True}
+        atomic(review_file, plan['blind_dialogue_review'])
+        atomic(directory / 'script-preflight.json', {'status': 'ready', 'blind_dialogue_review': plan['blind_dialogue_review']})
+
+    if failed_repair is not None:
+        if capacity:
+            raise RuntimeError('FILM_DIALOGUE_CAPACITY: revise the flagged segments in script-preflight.json')
+        advisory_result(failed_repair.get('issues') or [])
+        return
+    if not capacity and review.get('sha256') == digest and (
+        (advisory and review.get('advisory_only') is True)
+        or (review.get('issues') == [] and not repeated_dialogue_lines(lines))
+    ):
         return
     if not capacity and review_file.is_file():
         previous = json.loads(review_file.read_text(encoding='utf-8'))
-        if previous.get('sha256') == digest and previous.get('issues') == []:
+        if previous.get('sha256') == digest and (previous.get('issues') == [] or (
+            advisory and previous.get('advisory_only') is True
+        )):
+            if previous.get('advisory_only') is True:
+                plan['blind_dialogue_review'] = previous
             return
 
     if capacity:
         issues = [{'line': line, 'reason': 'FILM_DIALOGUE_CAPACITY'} for segment in capacity for line in segment['lines']]
     else:
-        issues = inspect_store_dialogue(lines, directory)
+        try:
+            issues = inspect_store_dialogue(lines, directory)
+        except RuntimeError as error:
+            if not advisory or str(error) != 'DAY_PLAN_BLIND_REVIEW_UNAVAILABLE':
+                raise
+            advisory_result([], 'unavailable')
+            return
         atomic(review_file, {'sha256': digest, 'issues': issues})
         if not issues:
             return
@@ -235,13 +264,22 @@ def preflight_store_script(plan, rules, directory, steps):
                    'capacity': capacity or []}, ensure_ascii=False)
               + ' Fit each flagged segment to target_min_seconds through target_max_seconds. Keep the same times and roles.')
     candidate = deepcopy(plan)
-    revised = codex_dialogue_json(prompt, directory)
+    try:
+        revised = codex_dialogue_json(prompt, directory)
+    except RuntimeError:
+        if not advisory or capacity:
+            raise
+        advisory_result(issues)
+        return
     amended = revised.get('lines') if isinstance(revised, dict) else None
     changed = {item['line'] for item in issues}
     if not isinstance(amended, list) or len(amended) != len(lines) or any(
         not isinstance(line, str) or not line.strip() or (index not in changed and line != lines[index-1])
         for index, line in enumerate(amended, 1)
     ):
+        if advisory and not capacity:
+            advisory_result(issues)
+            return
         raise RuntimeError('DAY_PLAN_SCRIPT_REVIEW_REQUIRED')
     revised_lines = iter(amended)
     for segment in candidate['segments']:
@@ -251,18 +289,39 @@ def preflight_store_script(plan, rules, directory, steps):
     try:
         checked_lines(candidate)
     except DialogueCapacityError as exc:
+        if advisory and not capacity:
+            advisory_result(issues)
+            return
         atomic(directory / 'script-preflight.json', {'status': 'blocked', 'issues': issues, 'capacity': [exc.details],
                                                      'next_action': 'revise_flagged_lines_before_quote'})
         raise RuntimeError(str(exc)) from exc
     except ValueError as exc:
+        if advisory and not capacity:
+            advisory_result(issues)
+            return
         raise RuntimeError('DAY_PLAN_SCRIPT_REVIEW_REQUIRED: ' + str(exc)) from exc
-    issues = inspect_store_dialogue(amended, directory)
-    if issues:
+    review_state = 'passed'
+    try:
+        remaining = inspect_store_dialogue(amended, directory)
+    except RuntimeError as error:
+        if not advisory or str(error) != 'DAY_PLAN_BLIND_REVIEW_UNAVAILABLE':
+            raise
+        remaining = []
+        review_state = 'unavailable'
+    if remaining and advisory:
+        if not capacity and len(remaining) > len(issues):
+            advisory_result(issues)
+            return
+        review_state = 'advisory'
+    issues = remaining
+    if issues and not advisory:
         atomic(repair_file, {'original_sha256': digest, 'issues': issues})
         atomic(directory / 'script-preflight.json', {'status': 'blocked', 'issues': issues,
                                                      'next_action': 'revise_flagged_lines_before_quote'})
         raise RuntimeError('DAY_PLAN_SCRIPT_REVIEW_REQUIRED: ' + ', '.join(str(item['line']) for item in issues))
-    candidate['blind_dialogue_review'] = {'sha256': hashlib.sha256('\n'.join(amended).encode('utf-8')).hexdigest(), 'issues': []}
+    candidate['blind_dialogue_review'] = {'sha256': hashlib.sha256('\n'.join(amended).encode('utf-8')).hexdigest(), 'issues': issues}
+    if advisory:
+        candidate['blind_dialogue_review'].update(status=review_state, advisory_only=True)
     atomic(repair_file, {'original_sha256': digest, 'dialogue': [segment['dialogue'] for segment in candidate['segments']],
                          'review': candidate['blind_dialogue_review']})
     atomic(directory / 'script-preflight.json', {'status': 'ready', 'sha256': candidate['blind_dialogue_review']['sha256']})
@@ -917,7 +976,7 @@ def assistant_schedule():
                                'inspect_today_before_waiting_for_publication': True,
                                'when_tasks_exist': 'Recover original task IDs and media before generating anything new.',
                                'when_no_draft': 'Save a short local fallback draft for the same project and work date. Use one confirmed public fact and the approved viewer action.',
-                               'when_draft_blocked': 'Keep the original draft. Revise the flagged lines or prepare one simpler local alternative. Check capacity and complete the required independent review before quoting.',
+                               'when_draft_blocked': 'Keep the original draft. Revise the flagged lines or prepare one simpler local alternative. Check capacity before quoting. Try independent editorial review when available; remaining revision 64 notes are advisory.',
                                'when_inputs_missing': 'Record the exact missing fact or viewer action and preserve the local draft.',
                                'script_preflight': 'python .thinknova-run.py film-preflight job.json --script-only',
                                'repeat_unchanged_failed_draft': False,

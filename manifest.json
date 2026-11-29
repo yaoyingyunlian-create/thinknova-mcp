@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.50",
+  "version": "thinknova-automation-toolkit-v3.1.51",
   "text_line_endings": "lf",
-  "revision": "c715684e3d26670c1ff5c8728f90dcf1baa962395f8d48b2683f06e45b5d4d9a",
+  "revision": "0d5ad96ba468526c1a4d320133836fdfae360cf06a0d0cd3fd6d3704d6c46da9",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "386de1364b18058db58ae2a39f3167b3a5fb9ecebef76a2820b02fe1abba855b"
+      "sha256": "9ca77bb8da13a52144a846cee12ba920af0de4148fafe0c602975acbd61ba9b1"
     },
     {
       "path": "AUTOMATION.md",
@@ -29,7 +29,7 @@
     },
     {
       "path": "automation.py",
-      "sha256": "5e8282097b26bae6889a44529debc31752b266a0a73981b1d0c6b766ead1bf7c"
+      "sha256": "edc0d43922b2d3f2cf3a725fcf8947fd521eef6304a6c9eac5c6cc56a8f32bde"
     },
     {
       "path": "automation_client.py",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "761006bff01e9b4724d978bce3e5498b584337dceae2a45b6b7b86c467a3e92c"
+      "sha256": "4b1a815c5befaf75dd354c36457dfcce40d79cf8a93182771b4d793c0c72cc2f"
     },
     {
       "path": "clip_recovery.py",
@@ -353,7 +353,7 @@
     },
     {
       "path": "rules/store-film-rules-v64.md",
-      "sha256": "a21e8c6d60c02be5a0395d2297ec49465ae0adeabbdecf018fa850b1a76d22c8"
+      "sha256": "f8934ea5997ef0dee2e6025734ff3ee53d9fe348e68807bebb25e5d86d65b170"
     },
     {
       "path": "rules/\u56fa\u5b9a\u89d2\u8272\u7cfb\u5217\u77ed\u7247.md",
@@ -465,7 +465,7 @@
     },
     {
       "path": "test_revision64.py",
-      "sha256": "d58f405b1e976e7e2e3bf72b2f533310c57616b0d8132c86a4f61084936960df"
+      "sha256": "e26d796189e130446f4979678b4deaf6b5dd2feca3d90f9f52b1f033df6909ec"
     },
     {
       "path": "test_sparse_delivery.py",
@@ -493,7 +493,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "48ab5aafd0757a4fd0a3b903c639bee3c0c00abacf22f7b2315cac63e56232e6"
+      "sha256": "ca6be0033ba80845e2b35d577d1cb4132edf3259d60c3dfe6e9dbd702902a8a9"
     },
     {
       "path": "update.py",
