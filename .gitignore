@@ -38,4 +38,5 @@ publication_attempts/
 .native-dialogue/
 /.thinknova-run.py
 /.thinknova-toolkit.json
+/.thinknova-editorial-confirmations/
 /thinknova-recovery.json

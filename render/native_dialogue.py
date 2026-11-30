@@ -47,6 +47,30 @@ def acoustic_silence(path, ffmpeg, start, duration):
     return run.returncode == 0 and silent >= duration * 0.95
 
 
+def inspect_store_clip(path, clip, language, ffmpeg, duration, has_audio, cache, source_report=None, *, resume=False):
+    from render.shot_dialogue import store_native_timing
+
+    if source_report and source_report['status'] == 'transcription_unavailable':
+        timing = store_native_timing(source_report)
+        try:
+            if has_audio and acoustic_silence(path, ffmpeg, 0, duration):
+                timing.update(status='silent_audio', code='FILM_NATIVE_AUDIO_SILENT')
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return timing
+    if source_report and any(row['status'] != 'unmatched' for row in source_report['lines']):
+        return store_native_timing(source_report)
+
+    # An editorial cut can hide speech. Assess the whole recording if it has a source report.
+    start = 0 if source_report else float(clip.get('start') or 0)
+    span = duration if source_report else float(clip.get('dur') or duration - start)
+    verdict = inspect(path, script_lines(clip), language, ffmpeg, span, has_audio, cache,
+                      clip.get('task_id'), start, resume=resume)
+    if source_report and verdict['status'] not in ('missing_audio', 'silent_audio', 'dialogue_mismatch'):
+        return store_native_timing(source_report)
+    return verdict
+
+
 def inspect(path, lines, language, ffmpeg, duration, has_audio, cache, task_id=None, start=0, *, resume=False):
     from automation import atomic
     from local_state import state_lock

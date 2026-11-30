@@ -117,6 +117,45 @@ class NativeClipDialogueTests(unittest.TestCase):
         self.assertEqual(cut, {'start': 0.8, 'dur': 3})
         self.assertEqual(failed['status'], 'transcription_unavailable')
 
+    def test_store_source_timing_keeps_inverted_original_order(self):
+        from render.shot_dialogue import inspect_source, protect_cut, store_native_timing
+
+        lines = [{'speaker': 'buyer', 'text': self.lines[0]},
+                 {'speaker': 'staff', 'text': self.lines[1]}]
+        self.asr.return_value = transcript(('Try a free fitting', 0.5, 1.4), ('Meet our team', 8, 9.5))
+        report = inspect_source(self.source, lines, 'en', 'ffmpeg', 10, True, self.cache, 'task_store')
+        clip = {'start': 0.2, 'dur': 6}
+        protect_cut(clip, 10, report, require_complete=True)
+        self.assertEqual(report['cut_dialogue_lines'], [1])
+        self.assertEqual(report['actual_order'], [2, 1])
+        checked = store_native_timing(report)
+        self.assertEqual(checked['status'], 'aligned')
+        self.assertLess(checked['cues']['1'][0], checked['cues']['0'][0])
+        self.assertGreater(clip['dur'], 9)
+        self.assertEqual(report['lines'][0]['source_start'], 8)
+        self.asr.assert_called_once()
+
+    def test_store_source_recheck_uses_only_the_missing_interval(self):
+        from render.shot_dialogue import inspect_source, protect_cut, store_native_timing
+
+        lines = [{'speaker': 'staff', 'text': text} for text in self.lines]
+        self.asr.side_effect = [
+            transcript(('Meet our team', 0.5, 1.4), ('Book today', 8, 9)),
+            transcript(('Try a free fitting', 0.5, 1.5)),
+        ]
+        args = (self.source, lines, 'en', 'ffmpeg', 10, True, self.cache, 'task_recovery')
+        report = inspect_source(*args)
+        clip = {'start': 0.2, 'dur': 6}
+        protect_cut(clip, 10, report, require_complete=True)
+        self.assertEqual(clip, {'start': 0.2, 'dur': 6})
+        self.assertEqual(store_native_timing(report)['missing_lines'], [2, 3])
+        recovered = inspect_source(*args, resume=True)
+        self.assertEqual(self.asr.call_args.kwargs['audio_window'], [1.4, 6.6])
+        self.assertEqual(recovered['actual_order'], [1, 2, 3])
+        self.assertEqual(recovered['lines'][0], report['lines'][0])
+        self.assertEqual(recovered, inspect_source(*args, resume=True))
+        self.assertEqual(self.asr.call_count, 2)
+
     def test_thermal_gate_only_holds_a_confirmed_finding_for_the_same_file(self):
         from quality_policy import thermal_review_decision, thermal_review_failure
 
@@ -130,6 +169,12 @@ class NativeClipDialogueTests(unittest.TestCase):
         self.assertEqual(decision['status'], 'hold_segment')
         self.assertIn('clip 2: skin_burn_like (0.9–1.7s)', thermal_review_failure(2, decision))
         self.assertEqual(thermal_review_decision(clip, 'b' * 64)['status'], 'needs_recheck')
+        drift = {'same_scene_drift': {'status': 'fail', 'start_ms': 900, 'end_ms': 1700}}
+        clip['shot_review'] = {**report, 'checks': drift}
+        self.assertEqual(thermal_review_decision(clip, digest)['status'], 'needs_recheck')
+        clip['shot_review'].update(same_scene_reference_asset_id='asset_landmark',
+                                   reference_digests={'asset_landmark': 'b' * 64})
+        self.assertEqual(thermal_review_decision(clip, digest)['status'], 'hold_segment')
         clip['shot_review'] = {'scope': 'thermal', 'status': 'needs_review', 'code': 'FILM_REVIEW_ENGINE_NOT_CONFIGURED'}
         self.assertEqual(thermal_review_decision(clip, digest),
                          {'status': 'needs_recheck', 'reason': 'FILM_REVIEW_ENGINE_NOT_CONFIGURED'})

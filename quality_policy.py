@@ -18,7 +18,12 @@ def thermal_review_decision(clip, source_digest):
     if (bound and review.get('status') == 'fail' and review.get('delivery_disposition') == 'hold_segment'
             and isinstance(checks, dict)):
         failed = []
+        declared = review.get('blocking_checks')
         for code in sorted(THERMAL_VISUAL_CHECKS):
+            if isinstance(declared, list) and code not in declared:
+                continue
+            if code == 'same_scene_drift' and not (review.get('reference_digests') or {}).get(review.get('same_scene_reference_asset_id')):
+                continue
             item = checks.get(code)
             if (isinstance(item, dict) and item.get('status') == 'fail'
                     and type(item.get('start_ms')) is int and type(item.get('end_ms')) is int
@@ -26,7 +31,7 @@ def thermal_review_decision(clip, source_digest):
                 failed.append({'check': code, 'start_ms': item['start_ms'], 'end_ms': item['end_ms']})
         if failed:
             return {'status': 'hold_segment', 'findings': failed}
-    if bound and review.get('status') == 'pass':
+    if bound and review.get('status') == 'pass' and review.get('delivery_disposition', 'clear') == 'clear':
         return {'status': 'clear'}
     return {'status': 'needs_recheck', 'reason': review.get('code') or (
         'FILM_VISUAL_REVIEW_BINDING_UNVERIFIED' if not bound and review.get('source_sha256') else 'FILM_VISUAL_REVIEW_PENDING')}

@@ -146,3 +146,27 @@ class EditorialTests(unittest.TestCase):
                     automation.publish_store_day(client, claim)
             upload.assert_not_called()
             client.receipt.assert_not_called()
+
+
+class EditorialConfirmationTests(unittest.TestCase):
+    def test_only_semantic_conflicts_with_unverified_rules_ask_once(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from store_editorial import claim_prohibition_confirmation
+
+        with TemporaryDirectory() as work:
+            directory = Path(work)
+            rule = {'project_key': 'shop', 'rules_version': 42, 'customer_confirmation': 'unknown',
+                    'original_prohibition': '避免打开  产品', 'conflicts_with_confirmed_goal': True}
+            for override in ({'customer_confirmation': 'confirmed'}, {'conflicts_with_confirmed_goal': False}):
+                result = claim_prohibition_confirmation(directory, {**rule, **override})
+                self.assertFalse(result['ask_customer'])
+                self.assertFalse(result['blocks_quote'])
+            self.assertTrue(claim_prohibition_confirmation(directory, rule)['ask_customer'])
+            self.assertFalse(claim_prohibition_confirmation(directory, {**rule, 'rules_version': '42'})['ask_customer'])
+            [record] = (directory / '.thinknova-editorial-confirmations').glob('*.json')
+            self.assertEqual(json.loads(record.read_text(encoding='utf-8'))['original_prohibition'],
+                             rule['original_prohibition'])
+            self.assertTrue(claim_prohibition_confirmation(directory, {**rule, 'rules_version': 43})['ask_customer'])
+            self.assertTrue(claim_prohibition_confirmation(directory, {**rule, 'project_key': 'second'})['ask_customer'])

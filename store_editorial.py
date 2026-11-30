@@ -19,6 +19,38 @@ def normalized(value):
     return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
 
 
+def claim_prohibition_confirmation(workspace, request):
+    """Remember an assistant-identified conflict locally without changing the rule."""
+    import hashlib
+    import json
+    from automation import atomic
+    from local_state import state_lock
+
+    if not isinstance(request, dict):
+        raise ValueError('EDITORIAL_CONFIRMATION_INPUT_INVALID')
+    project, version, restriction = (request.get(key) for key in ('project_key', 'rules_version', 'original_prohibition'))
+    source = request.get('customer_confirmation')
+    conflict = request.get('conflicts_with_confirmed_goal')
+    if (not isinstance(project, str) or not project.strip() or len(project) > 160
+            or type(version) not in (str, int) or not str(version).strip() or len(str(version)) > 120
+            or not isinstance(restriction, str) or not restriction.strip() or len(restriction) > 4000
+            or source not in ('unknown', 'unverified', 'confirmed', 'not_applicable') or type(conflict) is not bool):
+        raise ValueError('EDITORIAL_CONFIRMATION_INPUT_INVALID')
+    if source not in ('unknown', 'unverified') or not conflict:
+        return {'status': 'not_applicable', 'ask_customer': False, 'blocks_quote': False}
+    identity = [project, str(version), restriction]
+    key = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode('utf-8')).hexdigest()
+    folder = workspace / '.thinknova-editorial-confirmations'
+    folder.mkdir(exist_ok=True)
+    record = folder / (key + '.json')
+    with state_lock(record):
+        first = not record.exists()
+        if first:
+            atomic(record, {'project_key': project, 'rules_version': version, 'original_prohibition': restriction,
+                            'customer_confirmation': source, 'status': 'pending_customer_confirmation'})
+    return {'status': 'pending_customer_confirmation', 'ask_customer': first, 'blocks_quote': False}
+
+
 def validate_rotation(rows, history, profile, schema_version=1, script_rules_revision=None, warnings=None, *, story_narrative=False):
     warnings = warnings if warnings is not None else []
     def repeat(message):

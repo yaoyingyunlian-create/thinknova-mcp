@@ -834,11 +834,21 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
             key: segment[key] for key in ('beats', 'dialogue', 'subs', 'subs2') if key in segment}}
         if story:
             clip['segment_review'] = review
+        elif selected_task == steps[key] and isinstance(task.get('shot_review'), dict):
+            clip['shot_review'] = task['shot_review']
         from render.assemble import probe, tool
-        from render.native_dialogue import inspect, script_lines
+        from render.native_dialogue import inspect_store_clip, script_lines
+        from render.shot_dialogue import inspect_source, protect_cut
         source_seconds, _, has_audio = probe(tool('ffprobe'), str(path))
-        dialogue = inspect(path, script_lines(clip), plan.get('speech_language'), tool('ffmpeg'), source_seconds,
-                           has_audio, directory / '.native-dialogue', selected_task, resume=True)
+        source_report = None
+        language, ff = plan.get('speech_language'), tool('ffmpeg')
+        cache = directory / '.native-dialogue'
+        if not story and plan.get('script_rules_revision') in ('64', '65') and clip.get('dialogue'):
+            source_report = inspect_source(path, clip['dialogue'], language, ff, source_seconds,
+                                           has_audio, cache, selected_task)
+            protect_cut(clip, source_seconds, source_report, require_complete=True)
+        dialogue = inspect_store_clip(path, clip, language, ff, source_seconds, has_audio, cache,
+                                      source_report, resume=True)
         if (not story or script_lines(clip)) and dialogue['status'] in ('missing_audio', 'silent_audio', 'dialogue_mismatch'):
             native_issues.append({'clip': index + 1, 'task_no': selected_task, 'code': dialogue['code']})
         if plan.get('film_type') == 'explainer':
@@ -936,6 +946,9 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
                              'applied_reference_asset_ids': steps[f'applied_refs_{index}'].split(':')
                              if f'applied_refs_{index}' in steps else None}
                             for index, segment in enumerate(plan['segments'])]}
+    timing_report = directory / 'film-check.json'
+    if not inventory and timing_report.is_file():
+        summary['film_diagnostics'] = str(timing_report)
     if 'script_intent' in plan:
         summary['script_intent'] = plan['script_intent']
     if 'script_review' in plan:

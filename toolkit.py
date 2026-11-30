@@ -324,6 +324,8 @@ def main() -> int:
     handoff_parser.add_argument("--observed-account")
     handoff_parser.add_argument("--verified-absent", action="store_true")
     sub.add_parser("publication-receipt", help="Record browser results and queue MCP OAuth receipt sync")
+    editorial_parser = sub.add_parser("editorial-confirmation", help="Record an unverified rule conflict once without blocking production")
+    editorial_parser.add_argument("input", type=Path)
     film_preflight_parser = sub.add_parser("film-preflight", help="Test local rendering, captions and speech before creating paid jobs")
     film_preflight_parser.add_argument('job', type=Path, nargs='?', help='Film job path for queuing diagnostic events')
     film_preflight_parser.add_argument('--script-only', action='store_true', help='Check draft dialogue and segment durations without a media or network probe')
@@ -345,6 +347,15 @@ def main() -> int:
     week_parser = sub.add_parser("validate-week", description="Validate weekly rotation, opening and supplied platform copy. JSON: {schema_version: 3, rows: [...], history: [...], shop_profile: {...}, platforms: {...}}. Exit 2 if invalid.")
     week_parser.add_argument("input", type=Path)
     args = parser.parse_args()
+    if args.command == "editorial-confirmation":
+        from store_editorial import claim_prohibition_confirmation
+        try:
+            result = claim_prohibition_confirmation(Path.cwd(), json.loads(args.input.read_text(encoding='utf-8-sig')))
+        except (OSError, ValueError, LocalStateBusy):
+            print('{"status":"unavailable","error":"EDITORIAL_CONFIRMATION_UNAVAILABLE","blocks_quote":false}')
+            return 2
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
     if args.command == "film-preflight":
         from render.preflight import film_preflight
         from film_recovery import film_run_id, pending_events, record_external_event
@@ -590,7 +601,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     workspace_commands = {
-        'film', 'film-preflight', 'film-events', 'film-replacement',
+        'film', 'film-preflight', 'film-events', 'film-replacement', 'editorial-confirmation',
         'prepare-reference', 'publication-handoff', 'publication-receipt', 'validate-week',
     }
     dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)

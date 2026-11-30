@@ -1,0 +1,16 @@
+---
+name: thinknova-edit
+description: Assemble, subtitle, check, and recover a ThinkNova film from downloaded original shots with native dialogue.
+---
+
+# 剪辑 / Edit
+
+- 在客户工作区执行 `python .thinknova-run.py film job.json`。沿用同一计划、原任务号和文件。视频使用模型原声。原片无声、乱读或缺词时按镜头记录证据，禁止本地配音或换音轨。
+- 普通门店片和短剧从 `source_dialogue_timing` 看源片的实测对白、说话顺序、置信度和剪点风险。`source_start/source_end` 始终是源片秒数，`film_start/film_end` 是输出字幕位置。倒序时保留实测顺序及画面和原声，按实际位置放定稿字幕。重复句、转写不可用或证据不足时保留原剪点，记录疑点。只在确定画面和对白均安全时裁空白。
+- 门店主副字幕白字黑描边，按安全宽度拆屏，双语共享逐句时间。热疗审查只有同一任务、原片摘要及明确时间段的已确认缺陷才由对应镜头处理。缺引擎或同场证据不足时复检。保留其他镜头，不重复收费。
+- 通过后交付成片、封面、已有平台文案和检查报告。发生技术质检失败时保留本机预览及诊断，用 `film job.json --recheck` 接回该预览。对已有通过凭据的旧片可用 `film job.json --existing` 补交付包。需要补生成时只报价涉及的问题段，使用已批准范围。
+- 需要平台发布时，把当前成片及文案交给[发布](../publish/SKILL.md)。
+
+## English
+
+Run the workspace film command. Review the uncut source timing before making cuts, keep original sound attached to picture, and map approved captions to observed speech. The final caption times are separate from source times. Retain playable previews for fault recovery and resume from the original sources and review record.

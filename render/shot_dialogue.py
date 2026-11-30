@@ -69,7 +69,7 @@ def locate(lines, words, duration, critical_terms=()):
     return rows, [row['line'] for row in located if row['status'] == 'located']
 
 
-def inspect_source(path, lines, language, ffmpeg, duration, has_audio, cache, task_id, critical_terms=()):
+def inspect_source(path, lines, language, ffmpeg, duration, has_audio, cache, task_id, critical_terms=(), *, resume=False):
     from speech_recovery import recognize
 
     digest = sha256(path)
@@ -87,10 +87,19 @@ def inspect_source(path, lines, language, ffmpeg, duration, has_audio, cache, ta
             previous = json.loads(file.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             previous = {}
-        if isinstance(previous, dict) and previous.get('status') in ('reported', 'missing_audio'):
+        if isinstance(previous, dict) and previous.get('status') == 'transcription_unavailable' and not resume:
             return previous
+        if isinstance(previous, dict) and previous.get('status') in ('reported', 'missing_audio'):
+            retry_missing = (resume and previous['status'] == 'reported' and not previous.get('retried_missing')
+                             and any(row['status'] == 'unmatched' for row in previous['lines']))
+            if not retry_missing:
+                return previous
+            result = recover_missing(path, lines, language, ffmpeg, duration, terms, previous, recognize)
+            atomic(file, result)
+            return result
         result = {'task_id': task_id, 'source_sha256': digest, 'script_sha256': script_digest,
-                  'duration_seconds': duration, 'timeline': 'source', 'lines': [], 'actual_order': []}
+                  'duration_seconds': duration, 'timeline': 'source',
+                  'lines': locate(lines, [], duration, terms)[0], 'actual_order': []}
         if not has_audio:
             result['status'] = 'missing_audio'
         else:
@@ -106,23 +115,74 @@ def inspect_source(path, lines, language, ffmpeg, duration, has_audio, cache, ta
         return result
 
 
-def protect_cut(clip, duration, report):
+def recover_missing(path, lines, language, ffmpeg, duration, terms, previous, recognize):
+    from types import SimpleNamespace
+
+    rows = [dict(row) for row in previous['lines']]
+    # An inverted recording cannot be narrowed using the intended script order.
+    if previous.get('out_of_order'):
+        return {**previous, 'retried_missing': True}
+    recovered = False
+    for index, row in enumerate(rows):
+        if row['status'] != 'unmatched':
+            continue
+        left = rows[index - 1] if index else None
+        right = rows[index + 1] if index + 1 < len(rows) else None
+        if (left and left['status'] != 'located') or (right and right['status'] != 'located'):
+            continue
+        begin = left['source_end'] if left else 0
+        end = right['source_start'] if right else duration
+        if end - begin < 0.25:
+            continue
+        try:
+            spans, _ = recognize(path, 'small', language, ffmpeg, word_timestamps=True, vad_filter=False,
+                                 audio_window=[begin, end - begin])
+        except (RuntimeError, ImportError, OSError):
+            # Save any lines recovered earlier and allow the failed intervals to resume.
+            return {**previous, 'lines': rows, 'actual_order':
+                    [r['line'] for r in rows if r['status'] == 'located']}
+        words = [SimpleNamespace(word=word.word, start=word.start + begin, end=word.end + begin)
+                 for span in spans for word in span.words or ()]
+        [match], _ = locate([lines[index]], words, duration, terms)
+        if match['status'] == 'located' and begin <= match['source_start'] < match['source_end'] <= end:
+            rows[index] = {**match, 'line': row['line']}
+            recovered = True
+    return {**previous, 'retried_missing': True, 'lines': rows,
+            'actual_order': [row['line'] for row in rows if row['status'] == 'located'],
+            'recovered_missing': recovered}
+
+
+def protect_cut(clip, duration, report, *, require_complete=False):
     begin = float(clip.get('start') or 0)
     end = begin + float(clip.get('dur') or duration - begin)
     located = [row for row in report['lines'] if row['status'] == 'located']
     report['requested_cut'] = [begin, end]
     report['cut_dialogue_lines'] = [row['line'] for row in located
                                     if row['source_start'] < begin - 0.001 or row['source_end'] > end + 0.001]
-    if report['cut_dialogue_lines'] and 0 <= begin < end <= duration + 0.001:
+    complete = bool(located) and len(located) == len(report['lines'])
+    if report['cut_dialogue_lines'] and (complete or not require_complete) and 0 <= begin < end <= duration + 0.001:
         begin = max(0, min(begin, min(row['source_start'] for row in located) - 0.15))
         end = min(duration, max(end, max(row['source_end'] for row in located) + 0.15))
         clip.update(start=begin, dur=end - begin)
     action = clip.get('action_window')
-    if (clip.get('trim_opening_dialogue') is True and located and len(located) == len(report['lines'])
+    if (clip.get('trim_opening_dialogue') is True and complete
             and not report.get('out_of_order') and isinstance(action, list) and len(action) == 2
             and all(type(value) in (int, float) for value in action) and begin <= action[0] < action[1] <= end):
         new_begin = min(action[0], min(row['source_start'] for row in located) - 0.2)
         if new_begin > begin:
             begin = new_begin
             clip.update(start=begin, dur=end - begin)
-    report['applied_cut'] = [round(begin, 3), round(end, 3)]
+    report['applied_cut'] = [begin, end]
+
+
+def store_native_timing(report):
+    """Expose only source-verified cues inside the selected clip, in clip-relative seconds."""
+    offset, end = report['applied_cut']
+    cues = {str(row['line'] - 1): [row['source_start'] - offset, row['source_end'] - offset]
+            for row in report['lines'] if row['status'] == 'located'
+            and offset <= row['source_start'] < row['source_end'] <= end + 0.001}
+    missing = [row['line'] for row in report['lines'] if str(row['line'] - 1) not in cues]
+    return {'task_id': report['task_id'], 'source_sha256': report['source_sha256'], 'cues': cues,
+            'status': ('transcription_unavailable' if report['status'] == 'transcription_unavailable'
+                       else 'timing_pending' if missing else 'aligned'),
+            'missing_lines': missing, 'code': 'FILM_CAPTION_ALIGNMENT_PENDING' if missing else ''}

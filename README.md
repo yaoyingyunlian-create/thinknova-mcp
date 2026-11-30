@@ -1,5 +1,7 @@
 # ThinkNova 视频制作工具包
 
+日常入口 / Daily skills：[出片 / Produce](skills/produce/SKILL.md)、[剪辑 / Edit](skills/edit/SKILL.md)、[发布 / Publish](skills/publish/SKILL.md)。[历史快照 / Archived skills](rules/legacy-skills/README.md)用于按原版本恢复。
+
 新门店片按修订 64 制作。主推项、一条已核实的可公开事实和收尾动作由客户确认后写进项目规则。新脚本逐段 4–6 句，盲审通过再报价，字幕使用逐句原文。服务器日计划携带与台词摘要绑定的盲审结果；本机自带计划可用 Codex 独立盲审和限一次改稿。已有任务按原规则续跑。
 
 For new revision 64 store films, confirm the product or service, one verifiable public fact, and the viewer’s next action before quoting. Use 4–6 spoken lines per segment and an independent dialogue review. Subtitles use the exact script text and spoken timestamps. Existing tasks resume under their original rules.
@@ -30,9 +32,9 @@ Run `film-preflight` before new paid jobs to check rendering, subtitles and the 
 
 `toolkit.py doctor --json` 检查本机制作。旧 `automation.py doctor --json` 的 `automation_ready` 仅表示设备受控执行状态。普通发布在 Ego Lite 中核实成片、目标账号和现有授权，无需因设备未配对暂停。
 
-普通短剧在每个镜头的 `dialogue` 中填写 `speaker`、`text`，可附目标 `start_seconds`、`end_seconds`。报价和建单保持同稿并带回报价指纹。时间窗是生成引导。成片报告的 `source_dialogue_timing` 使用未裁剪的源片时间轴，列出实际顺序、缺句和受剪点影响的对白。保留视频原声。需要保护专名或关键事实时填写 `dialogue_critical_terms`。只在确认片头可裁时，为镜头填写 `trim_opening_dialogue: true` 和需要保留的源片 `action_window`。
+普通门店片和短剧在每个镜头的 `dialogue` 中填写 `speaker`、`text`，可附目标 `start_seconds`、`end_seconds`。报价和建单保持同稿并带回报价指纹。时间窗是生成引导。成片报告的 `source_dialogue_timing` 使用未裁剪的源片时间轴，列出实际顺序、缺句和受剪点影响的对白。保留视频原声。需要保护专名或关键事实时填写 `dialogue_critical_terms`。只在确认片头可裁时，为镜头填写 `trim_opening_dialogue: true` 和需要保留的源片 `action_window`。
 
-For short dramas, use each clip's structured `dialogue` with speaker, approved text and optional target start/end seconds. Send the same lines and quote fingerprint when creating the clip. The result's `source_dialogue_timing` reports original-media timing, line order and cut risks. Keep the original audio, and use `dialogue_critical_terms` to flag ASR differences in names or key facts. Opening trims require an explicit `trim_opening_dialogue` and a protected source `action_window`.
+For standard store films and short dramas, use each clip's structured `dialogue` with speaker, approved text and optional target start/end seconds. Send the same lines and quote fingerprint when creating the clip. The result's `source_dialogue_timing` reports original-media timing, line order and cut risks. Keep the original audio, and use `dialogue_critical_terms` to flag ASR differences in names or key facts. Opening trims require an explicit `trim_opening_dialogue` and a protected source `action_window`.
 
 ## 自动更新与旧安装恢复
 

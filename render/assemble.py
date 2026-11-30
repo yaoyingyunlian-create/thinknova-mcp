@@ -1048,7 +1048,7 @@ def recheck(receipt, overwrite):
         if not passed:
             if os.path.isfile(sheet):
                 shutil.copyfile(sheet, os.path.splitext(preview)[0] + '_sheet.jpg')
-            return report_pending(preview, receipt, diagnostics, report, options.get('film_profile') == 'store_v2')
+            return report_pending(preview, receipt, diagnostics, report, options.get('film_profile') == 'store_v2', record['result'])
         return deliver(video, temp_srt, sheet, output, options, record['result'], diagnostics, overwrite, report)
 
 
@@ -1075,7 +1075,7 @@ def main():
     revision65 = store_film and job.get('script_rules_revision') == '65'
     story_narrative = revision65 and job.get('story_narrative') is True
     if store_film:
-        from render.native_dialogue import inspect, script_lines
+        from render.native_dialogue import inspect_store_clip, script_lines
     thermal_warnings = []
     for index, clip in enumerate(job.get('clips', []), 1):
         if not isinstance(clip.get('shot_review'), dict) or clip['shot_review'].get('scope') != 'thermal':
@@ -1188,7 +1188,8 @@ def main():
         source_reports = {}
         for i, c in enumerate(job["clips"]):
             print("Shot %d/%d: %s" % (i + 1, len(job["clips"]), os.path.basename(c.get("file", "?"))))
-            if not store_film and c.get('dialogue') and not c.get('voice') and c.get('audio') != 'mute':
+            if ((not store_film or (revision64 and not story_narrative))
+                    and c.get('dialogue') and not c.get('voice') and c.get('audio') != 'mute'):
                 from render.shot_dialogue import inspect_source, protect_cut
                 source = Path(resolve(base, c['file']))
                 if source.is_file() and not str(source).lower().endswith(IMAGE_EXT):
@@ -1199,8 +1200,9 @@ def main():
                         raise Stop(f'FILM_DIALOGUE_INVALID: clip {i + 1}', 2)
                     report = inspect_source(source, lines, job.get('speech_language'), ff, duration, has_audio,
                                             Path(base) / '.native-dialogue', c.get('task_id'),
-                                            c.get('dialogue_critical_terms') or job.get('dialogue_critical_terms') or ())
-                    protect_cut(c, duration, report)
+                                            c.get('dialogue_critical_terms') or job.get('dialogue_critical_terms') or (),
+                                            resume=os.environ.get('THINKNOVA_RESUME_CAPTIONS') == '1')
+                    protect_cut(c, duration, report, require_complete=store_film)
                     source_reports[i] = {'clip': i + 1, **report}
             if store_film:
                 if c.get('fit', 'cover') != 'cover':
@@ -1216,11 +1218,9 @@ def main():
                 source = Path(resolve(base, c['file']))
                 if not str(source).lower().endswith(IMAGE_EXT):
                     duration, _, has_audio = probe(fp, str(source))
-                    start = float(c.get('start') or 0)
-                    source_duration = float(c.get('dur') or duration - start)
-                    native = inspect(source, script_lines(c), job.get('speech_language'), ff, source_duration, has_audio,
-                                     Path(base) / '.native-dialogue', c.get('task_id'), start,
-                                     resume=os.environ.get('THINKNOVA_RESUME_CAPTIONS') == '1')
+                    native = inspect_store_clip(source, c, job.get('speech_language'), ff, duration, has_audio,
+                                                Path(base) / '.native-dialogue', source_reports.get(i),
+                                                resume=os.environ.get('THINKNOVA_RESUME_CAPTIONS') == '1')
                     if (not story_narrative or script_lines(c)) and native['status'] in ('missing_audio', 'silent_audio', 'dialogue_mismatch'):
                         native_issues.append({'code': native['code'], 'clip': i + 1, 'task_no': native['task_id'],
                                               'message': f"Clip {i + 1}: {native['status']}." +
@@ -1306,9 +1306,10 @@ def main():
             lines = c.get("subs") or (split_text(c["text"]) if c.get("text") else [])
             if not lines and quality_policy.native(job.get("quality_policy")):
                 lines = [line["text"] for line in c.get("dialogue", []) if isinstance(line, dict) and isinstance(line.get("text"), str) and line["text"].strip()]
+            source_captions = i in source_reports and not job.get('srt')
             if revision64:
                 lines = script_lines(c)
-            elif i in source_reports and not job.get('srt'):
+            elif source_captions:
                 lines = [line['text'] for line in c['dialogue']]
             secondary = c.get('subs2')
             if secondary is not None and (
@@ -1320,13 +1321,17 @@ def main():
                 lines = [fragment for line in lines for fragment in split_text(line, cjk_limit=8, protected=protected_names)]
             if revision64:
                 report = native_reports[i]
-                for index, (begin, finish) in sorted(((int(key), timing) for key, timing in report.get('cues', {}).items())):
+                timings = sorted(report.get('cues', {}).items(), key=lambda item: item[1][0])
+                for line_index, (begin, finish) in timings:
+                    index = int(line_index)
                     cue = {'text': lines[index], 'start': t + max(0, edited_timestamp(begin, start, internal_cuts[i])),
                            'end': t + min(dur, edited_timestamp(finish, start, internal_cuts[i]))}
                     if cue['end'] > cue['start']:
                         if secondary is not None:
                             cue['text2'] = secondary[index]
                         cues.append(cue)
+                        if source_captions:
+                            source_reports[i]['lines'][index].update(film_start=cue['start'], film_end=cue['end'])
                 missing = report.get('missing_lines') or (
                     list(range(1, len(lines) + 1)) if report.get('status') != 'aligned' else [])
                 if missing and lines:
@@ -1336,7 +1341,7 @@ def main():
                 elif lines:
                     caption_alignment_used = True
                 lines = []
-            if i in source_reports and not job.get('srt'):
+            if source_captions and not store_film:
                 report = source_reports[i]
                 offset = report['applied_cut'][0]
                 located = sorted((row for row in report['lines'] if row['status'] == 'located'),
@@ -1348,6 +1353,7 @@ def main():
                         if secondary is not None:
                             cue['text2'] = secondary[row['line'] - 1]
                         cues.append(cue)
+                        row.update(film_start=cue['start'], film_end=cue['end'])
                         caption_alignment_used = True
                 if len(located) != len(lines):
                     caption_alignment_pending = True
@@ -1496,6 +1502,12 @@ def main():
         if native_edit:
             result['edit_timeline'] = edit_report
         if source_reports:
+            for source_report in source_reports.values():
+                source_report['subtitle_timeline'] = 'final_film'
+                for row in source_report['lines']:
+                    for field in ('film_start', 'film_end'):
+                        if field in row:
+                            row[field] = round(row[field] / media_speed, 3)
             result['source_dialogue_timing'] = list(source_reports.values())
         if story_narrative:
             first_speech = next((edit['timeline_start'] + edited_timestamp(points[0][0], cuts[i][0], internal_cuts[i])
@@ -1516,6 +1528,11 @@ def main():
             result.update(subtitle_timing='review_required', missing_caption_lines=missing_caption_lines)
         passed, diagnostics, sheet, report = run_delivery_check(ff, fp, out, srt, options)
         diagnostics.extend(thermal_warnings)
+        for source_report in source_reports.values():
+            if source_report.get('out_of_order'):
+                diagnostics.append({'code': 'FILM_SOURCE_DIALOGUE_OUT_OF_ORDER', 'severity': 'warning',
+                                    'clip': source_report['clip'], 'task_no': source_report['task_id'],
+                                    'message': 'Native speech is out of script order. Picture and audio remain together.'})
         if store_film and not playback_matches_timeline(result['duration_seconds'], source_edit_seconds, media_speed):
             passed = False
             message = 'Rendered media duration does not match the edited timeline and recorded playback speed. Reassemble the original clips.'
@@ -1538,6 +1555,8 @@ def main():
         if relaxed and caption_alignment_pending:
             diagnostics.append({'code': 'SPEECH_CHECK_PENDING', 'severity': 'warning',
                                 'message': 'Some subtitle timings could not be verified.'})
+        if caption_alignment_pending and job.get('film'):
+            options['caption_alignment_pending'] = True
         if caption_alignment_pending and job.get('film') and (not standard_production and (revision64 or not relaxed or job.get('require_caption_alignment'))):
             passed = False
             message = 'The spoken words could not be matched to the reviewed captions; reassemble with verified timing.'
@@ -1547,7 +1566,6 @@ def main():
             else:
                 diagnostics.append({'code': 'FILM_CAPTION_ALIGNMENT_PENDING', 'message': message})
             report += '\n  [FILM_CAPTION_ALIGNMENT_PENDING] ' + message
-            options['caption_alignment_pending'] = True
             options['require_caption_alignment'] = revision64 or bool(job.get('require_caption_alignment'))
         if not passed:
             if job.get('film'):

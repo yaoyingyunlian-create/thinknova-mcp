@@ -22,6 +22,49 @@ class RenderTests(unittest.TestCase):
             self.assertTrue(any(x['codec_type']=='audio' for x in probe['streams']))
 
 
+    def test_standard_store_assembly_preserves_late_and_reversed_native_dialogue(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from render import assemble
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'shop source.mp4'
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x284:rate=24',
+                            '-f', 'lavfi', '-i', 'sine=frequency=400:sample_rate=48000', '-t', '10',
+                            '-c:v', 'libx264', '-c:a', 'aac', str(source)], check=True, timeout=20)
+            job = root / 'job.json'
+            job.write_text(json.dumps({
+                'film_profile': 'store_v2', 'film_schema_version': 3, 'script_rules_revision': '64',
+                'short_dialogue_seconds': 10, 'dialogue_segment_count': 1, 'speech_language': 'en',
+                'featured_service': 'Coffee', 'closing_overlay': ['Cafe'], 'out': 'result.mp4',
+                'clips': [{'file': source.name, 'task_id': 'task_synthetic', 'start': 0.2, 'dur': 6,
+                           'dialogue': [{'speaker': 'Guest', 'text': 'Coffee first.'},
+                                        {'speaker': 'Staff', 'text': 'Try this.'}]}],
+            }), encoding='utf-8')
+            words = [SimpleNamespace(word='Try this', start=0.6, end=1.7),
+                     SimpleNamespace(word='Coffee first', start=8, end=9.4)]
+            def gate(_ff, _fp, candidate, _srt, _options):
+                return True, [], str(Path(candidate).with_suffix('.jpg')), ''
+            with patch.object(sys, 'argv', ['assemble.py', str(job), '--json']), \
+                    patch('speech_recovery.recognize', return_value=([SimpleNamespace(words=words)], None)) as asr, \
+                    patch.object(assemble, 'run_delivery_check', side_effect=gate), patch.object(assemble, 'emit') as emit:
+                self.assertEqual(assemble.main(), 0)
+            output = emit.call_args.args[0]
+            [report] = output['source_dialogue_timing']
+            self.assertEqual(report['actual_order'], [2, 1])
+            self.assertEqual(report['cut_dialogue_lines'], [1])
+            first, second = report['lines']
+            self.assertGreater(first['film_start'], second['film_start'])
+            self.assertEqual(first['source_start'], 8)
+            self.assertNotEqual(first['source_start'], first['film_start'])
+            captions = (root / 'result.srt').read_text(encoding='utf-8')
+            self.assertLess(captions.index('Try this.'), captions.index('Coffee first.'))
+            self.assertGreater(output['duration_seconds'], 9)
+            self.assertTrue((root / 'result.mp4').is_file())
+            asr.assert_called_once()
+
     def test_pending_preview_recheck(self):
         from render import assemble
         from publish.dispatch import film_review
