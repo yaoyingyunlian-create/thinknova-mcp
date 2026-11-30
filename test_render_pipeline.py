@@ -65,6 +65,38 @@ class RenderTests(unittest.TestCase):
             self.assertTrue((root / 'result.mp4').is_file())
             asr.assert_called_once()
 
+    def test_reference_tail_is_the_last_frame_in_strict_portrait(self):
+        from PIL import Image
+        from file_integrity import sha256
+        from toolkit import prepare_video_tail
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for shape, duration in [('768x1344', 3), ('720x1280', 1)]:
+                with self.subTest(shape=shape):
+                    source = root / f'clip {shape}.mp4'
+                    result = root / f'tail {shape}.jpg'
+                    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+                                    f'color=red:s={shape}:r=4:d={duration - 0.5}', '-f', 'lavfi', '-i',
+                                    f'color=blue:s={shape}:r=4:d=0.5', '-filter_complex', 'concat=n=2:v=1:a=0',
+                                    '-c:v', 'libx264', str(source)], check=True, timeout=30)
+                    before = sha256(source)
+                    info = prepare_video_tail(source, result)
+                    self.assertEqual(info['timestamp_ms'], duration * 1000 - 250)
+                    self.assertEqual((info['source_sha256'], info['sha256']), (before, sha256(result)))
+                    with Image.open(result) as picture:
+                        self.assertEqual(picture.size, (720, 1280))
+                        red, _, blue = picture.getpixel((360, 640))
+                        self.assertGreater(blue, red + 100)
+                    with self.assertRaisesRegex(ValueError, 'REFERENCE_OUTPUT_EXISTS'):
+                        prepare_video_tail(source, result)
+                    self.assertEqual(sha256(source), before)
+            invalid = root / 'invalid.mp4'
+            invalid.write_bytes(b'no video')
+            with self.assertRaisesRegex(ValueError, 'REFERENCE_VIDEO_TAIL_UNAVAILABLE'):
+                prepare_video_tail(invalid, root / 'broken.jpg')
+            self.assertFalse((root / 'broken.jpg').exists())
+
     def test_pending_preview_recheck(self):
         from render import assemble
         from publish.dispatch import film_review

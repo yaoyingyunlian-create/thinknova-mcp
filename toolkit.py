@@ -283,6 +283,57 @@ def prepare_reference(source: Path, output: Path, min_edge: int = 256, max_edge:
         return {**result, 'path': str(output.resolve()), 'width': size[0], 'height': size[1], 'derived': True}
 
 
+def prepare_video_tail(source: Path, output: Path, min_edge: int = 256, max_edge: int = 5760) -> dict:
+    """Extract the last decoded video frame as a center-cropped portrait JPEG."""
+    import hashlib
+    import tempfile
+    from PIL import Image
+    from file_integrity import sha256
+
+    if output.suffix.lower() not in ('.jpg', '.jpeg'):
+        raise ValueError('REFERENCE_OUTPUT_FORMAT_INVALID')
+    if source.resolve() == output.resolve() or output.exists():
+        raise ValueError('REFERENCE_OUTPUT_EXISTS')
+    if not 1 <= min_edge <= 720 <= 1280 <= max_edge <= 5760:
+        raise ValueError('INVALID_REFERENCE_EDGE_LIMITS')
+    ffmpeg = os.environ.get('FFMPEG') or shutil.which('ffmpeg')
+    if not ffmpeg:
+        raise ValueError('REFERENCE_FFMPEG_UNAVAILABLE')
+    source_digest = sha256(source)
+    with tempfile.TemporaryDirectory(prefix='thinknova-tail-') as temp:
+        frame = Path(temp) / 'tail.jpg'
+        command = [ffmpeg, '-nostdin', '-y', '-hide_banner', '-loglevel', 'info', '-nostats', '-xerror']
+        arguments = ['-copyts', '-start_at_zero', '-i', str(source.resolve()), '-map', '0:V:0', '-an',
+                     '-vf', 'scale=720:1280:force_original_aspect_ratio=increase:force_divisible_by=2,'
+                            'crop=720:1280,setsar=1,showinfo',
+                     '-fps_mode', 'passthrough', '-update', '1', str(frame)]
+        try:
+            trial = subprocess.run([*command, '-sseof', '-2', *arguments], capture_output=True,
+                                   encoding='utf-8', errors='replace', timeout=60)
+            if trial.returncode and frame.is_file():
+                raise ValueError('REFERENCE_VIDEO_TAIL_UNAVAILABLE')
+            if not frame.is_file():
+                trial = subprocess.run([*command, *arguments], capture_output=True,
+                                       encoding='utf-8', errors='replace', timeout=60)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError('REFERENCE_VIDEO_TAIL_TIMEOUT') from exc
+        timestamps = re.findall(r'\bpts_time:([0-9]+(?:\.[0-9]+)?)(?=\s)', trial.stderr)
+        if trial.returncode or not frame.is_file() or not timestamps:
+            raise ValueError('REFERENCE_VIDEO_TAIL_UNAVAILABLE')
+        with Image.open(frame) as image:
+            if image.format != 'JPEG' or image.size != (720, 1280):
+                raise ValueError('REFERENCE_VIDEO_TAIL_UNAVAILABLE')
+            image.verify()
+        data = frame.read_bytes()
+    if sha256(source) != source_digest:
+        raise ValueError('REFERENCE_VIDEO_SOURCE_CHANGED')
+    with output.open('xb') as stream:
+        stream.write(data)
+    return {'status': 'ready', 'source': str(source.resolve()), 'path': str(output.resolve()), 'width': 720,
+            'height': 1280, 'derived': True, 'source_sha256': source_digest,
+            'timestamp_ms': round(float(timestamps[-1]) * 1000), 'sha256': hashlib.sha256(data).hexdigest()}
+
+
 def main() -> int:
     if sys.argv[1:2] == ['publication-receipt']:
         from browser_receipt import main as receipt_main
@@ -299,9 +350,10 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init"); sub.add_parser("verify"); doctor_parser = sub.add_parser("doctor"); doctor_parser.add_argument('--json', action='store_true'); doctor_parser.add_argument('--online', action='store_true'); sub.add_parser("migrate-memory"); sub.add_parser("maintenance"); sub.add_parser("uninstall-schedule")
     archive_parser = sub.add_parser("archive"); archive_parser.add_argument("--max-lines", type=int, default=300); archive_parser.add_argument("--max-chars", type=int, default=15000)
-    reference_parser = sub.add_parser("prepare-reference", help="Resize an undersized reference image locally without overwriting it")
+    reference_parser = sub.add_parser("prepare-reference", help="Resize a reference image or prepare a video tail as a new portrait JPEG")
     reference_parser.add_argument("source", type=Path)
     reference_parser.add_argument("--output", required=True, type=Path)
+    reference_parser.add_argument("--video-tail", action="store_true", help="Extract the original video’s last frame as a 9:16 JPEG")
     reference_parser.add_argument("--min-edge", type=int, default=256)
     reference_parser.add_argument("--max-edge", type=int, default=5760)
     film_events_parser = sub.add_parser("film-events", help="List pending film diagnostics or acknowledge delivered events")
@@ -453,7 +505,8 @@ def main() -> int:
         return 0 if result["status"] == "ready" else 2
     if args.command == "prepare-reference":
         try:
-            result = prepare_reference(args.source, args.output, args.min_edge, args.max_edge)
+            prepare = prepare_video_tail if args.video_tail else prepare_reference
+            result = prepare(args.source, args.output, args.min_edge, args.max_edge)
         except (OSError, ValueError, ImportError) as exc:
             detail = str(exc)
             result = {'status': 'blocked', 'error': detail if re.fullmatch(r'[A-Z0-9_]+', detail)

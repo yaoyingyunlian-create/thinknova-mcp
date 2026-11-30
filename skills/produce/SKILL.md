@@ -7,9 +7,11 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 1. 读当前项目本地规则、知识和素材，再用服务端偏好补缺。只问本条片必要而且现有资料答不了的问题。真实商品、场地和人物使用已授权参考。只给模型上传本次需要的素材；本地可用原片直接剪。
 2. 门店片从一个顾虑写起。用动作或对话开场，随后解释、演过程或展示产品、给出可见结果，最后说店名及一个已确认的行动。产品近景可无对白。同一顾虑可用不同人物、场景与演法。开场不插静态图或叠店名。逐句记录说话人、台词和对应画面，换人前后要接得上。可读[福记鸡饭测试范例](fook-kee-example.md)，实际规格以项目生效版本和报价为准。
-3. 门店片保留模型原生对白。镜头提示词写清人物、景别、动作及动作结果，避免在不同字段重复写不一致的台词。按可用时长写短句，为接话和反应留空间。换场仍要保留角色的脸和服装时，用 `edit_image` 引用同一张已授权角色图做新场景首帧，再把实测 9:16 的新图放在 `animate_image` 的参考图首位。报价核对实际采用的素材及规格，缺失或顺序错误先修输入。热疗同场镜头可显式传 `same_scene_expected: true` 和实际采用的地标参考图 `same_scene_reference_asset_id`。明确换场可传 `same_scene_expected: false`。
+3. 门店片保留模型原生对白。镜头提示词写清人物、景别、动作及动作结果，避免在不同字段重复写不一致的台词。按可用时长写短句，为接话和反应留空间。换场仍要保留角色的脸和服装时，用 `edit_image` 引用同一张已授权角色图做新场景首帧，再把实测 9:16 的新图放在 `animate_image` 的参考图首位。报价核对实际采用的素材、规格和含首帧的数量上限，缺失或顺序错误先修输入。普通门店使用扩展图板时，reference_roles 首项为 first_frame，其余按素材顺序填写。人物、产品可有多张，门店场景用 scene。以报价是否支持扩展图板为准。热疗同场镜头可显式传 `same_scene_expected: true` 和实际采用的地标参考图 `same_scene_reference_asset_id`。明确换场可传 `same_scene_expected: false`。
 4. 复用 MCP 的 `editorial_advice`。主推项没展示，或台词在念资料来源、拍摄指令时，只改相关句一次，剩余表达问题记为提示。来源未知或未验证的禁项确实挡住已确认的展示目标时，准备一份 JSON，包含 `project_key`、`rules_version`、`original_prohibition`、`customer_confirmation` 及 `conflicts_with_confirmed_goal: true`。在工作区运行 `python .thinknova-run.py editorial-confirmation request.json`。只有返回 `ask_customer: true` 时向客户确认该禁项是否有意设置。记录保留原文，继续用可拍的角度。规则取自本地时，`rules_version` 可用该本地规则文件的稳定内容摘要。
 5. 只读报价使用定稿和目标规格，建单沿用原参数、预算上限、请求号和返回的指纹。取件时保留任务号、实测规格及原样审查摘要，交给[剪辑](../edit/SKILL.md)。断网回查原请求，已有任务沿用原计划。只有服务端明确提供且作品选择编号剧情时，才走该模式。
+
+同场拍下一段，使用上一段原片的实际尾帧。普通门店流程运行 `python .thinknova-run.py prepare-reference shot.mp4 --video-tail --output next-first.jpg`，程序从原片取帧并居中裁成严格 9:16。检查尾帧、按项目授权上传，把该图放在下一段参考图首位。在报价允许时，同段继续带上已授权的人物和商品图。编号剧情用审核返回的 `tail_asset_id`；`continuity_asset_id` 仍填授权人物板或连续性参考资产号。
 
 运营读到 `store_film_defaults.preview` 时用于审阅。普通样片继续按实际生效的 `defaults_revision` 报价、建单和剪辑。
 
@@ -19,13 +21,13 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 ## 设定＋逐镜示例 / Setting and shots
 
-用虚构的榆木修鞋店举例。同一场景可安排证据镜头和人物反应。先按计划规格给动作、换人和反应留空间。报价返回的时长有变化时，重新分配镜头，再用同一稿报价。对手和反击适合夸张短剧，普通题材可用顾客真实的犹豫开场。
+用虚构的榆木修鞋店举例。同一场景可安排证据镜头和人物反应。先按计划规格给动作、换人和反应留空间。报价返回的时长有变化时，重新分配镜头，再用同一稿报价。对手和反击适合夸张短剧，普通题材可用顾客真实的犹豫开场，第一句由一个角色向另一个角色提出具体麻烦或质疑。
 
 **设定 / Setting**：店员短发、深蓝围裙，顾客下班经过，手里拎着开胶的鞋。开场摆出具体麻烦，结果展示鞋底贴合。提交视频提示词时用「镜头编号＋预计时间＋景别」写可见画面，逐句原文按同序放入 `dialogue`。字幕取同一份稿，按取回视频的实测对白定位。
 
 | 镜头 | 画面 | 对白 |
 | --- | --- | --- |
-| 镜头 1 · 0–3 秒 · 特写 | 顾客刚迈步，鞋底翘起，赶紧停下。 | 顾客：糟了，明早还得穿这双。 |
+| 镜头 1 · 0–3 秒 · 特写 | 顾客刚迈步，鞋底翘起，赶紧停下并转向店员。 | 顾客：师傅，这鞋底开了，明早还得穿，来得及吗？ |
 | 镜头 2 · 3–7 秒 · 中近景 | 店员接鞋，指给顾客看开胶的边。 | 店员：鞋底还能用，我把松开的边重新贴好。 |
 | 镜头 3 · 7–10 秒 · 手部近景 | 店员清理松边，把鞋底压合。 | 无对白，保留操作。 |
 | 镜头 4 · 10–12 秒 · 中景 | 顾客接过修好的鞋，弯折鞋尖，看鞋底仍贴合。 | 顾客：这下鞋底不翘了。 |
@@ -35,6 +37,8 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 Read confirmed local facts, rules and references first. Build one concern into a visible explanation, process, outcome, and single next action. Pair each approved line with a visible shot. Use the current project's rules and quoted specifications. For a verified semantic conflict with an unverified customer restriction, record the exact text with the editorial-confirmation command, ask once when it returns ask_customer, and continue with a permissible angle. Retain native speech and reuse original request IDs and artifacts. For a new scene with the same character and wardrobe, call edit_image with the same authorized character reference and use the resulting portrait frame first in animate_image. Check the applied references and effective specifications in the quote. Keep the approved lines identical in the quote, creation and edit.
 
-Use an optional local selling-point card when useful. Record the audience and occasion, one concern, verified selling points and sources, a visible use and outcome, and one approved call to action. Keep sources in the writer’s notes. In the example above, the opening shows the sole coming loose, the repair demonstrates the method, the flex test shows the result, and the customer gets one next step. Choose shot count and timing to fit the quoted clip.
+For consecutive clips in the same scene, use the preceding clip’s real last frame. In the standard workflow, use `prepare-reference shot.mp4 --video-tail --output next-first.jpg`, review the exact 9:16 crop, upload it as approved project material, and put it first in the next request. Numbered stories use the reviewed tail_asset_id. A continuity_asset_id refers to an authorized reference asset. Use approved cast and product references within the quoted total, including the first frame.
+
+Use an optional local selling-point card when useful. Record the audience and occasion, one concern, verified selling points and sources, a visible use and outcome, and one approved call to action. Keep sources in the writer’s notes. In the example above, the opening shows the sole coming loose and has the customer ask the shopkeeper a concrete question, the repair demonstrates the method, the flex test shows the result, and the customer gets one next step. Choose shot count and timing to fit the quoted clip.
 
 If the server returns `store_film_defaults.preview`, use it for editorial review. Keep `defaults_revision` and the ordinary production workflow for quoting, creating and editing the sample.

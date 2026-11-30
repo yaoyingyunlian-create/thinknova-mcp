@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.59",
+  "version": "thinknova-automation-toolkit-v3.1.60",
   "text_line_endings": "lf",
-  "revision": "2a3e51114fca48c351e29c2ee6c0486882c88761e1392aa9b9c513c180e168da",
+  "revision": "703d715488df7953cb7545ef04f025043bf5b587cbd4e258a5d4b196cda37626",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "0798fb856e95bddf44f3bdd114dc977e890be6847a67877a31f6df0be20c91fe"
+      "sha256": "85c96e3f228aa954017fe9d19d55e05f251d2f875dbbda5df9a0cabde2c378bb"
     },
     {
       "path": "AUTOMATION.md",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "e9ddca742baefdca29911c05ac9052b6d074b715bd6bdfaadefe9a36671239f7"
+      "sha256": "4491c547f3601172a04a3d94b431baf0f3b561d438c8a3467fa28195208de9ce"
     },
     {
       "path": "clip_recovery.py",
@@ -413,7 +413,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "e8d7cb78d5a655d18609ad55a92ec219c5a2a55933693e09b3ee5ed3a0011e69"
+      "sha256": "2328bf8d4db7bd5a92ac5df16a2972cd8d7e6081cb17e511117a0649bdd3b8ab"
     },
     {
       "path": "skills/produce/fook-kee-example.md",
@@ -481,7 +481,7 @@
     },
     {
       "path": "test_render_pipeline.py",
-      "sha256": "b10e8b13c0564589aa6b4ea9972c13f69b72bceeeecbdb7a7b3ac7f6a4ec1c3d"
+      "sha256": "1c8022550b40e30faa98ad904cd4d7e4927bf3aeb524d0aba5e438848f93ab93"
     },
     {
       "path": "test_revision60.py",
@@ -517,7 +517,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "bb604d407955bc6c234f663938d41666f4bc024c7df295e7266ed2a657015ddf"
+      "sha256": "39b10f9033fab73264c05df8266e87b0e461930976db591fb359bcb32e9ddd96"
     },
     {
       "path": "update.py",

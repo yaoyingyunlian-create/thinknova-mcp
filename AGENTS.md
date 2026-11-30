@@ -32,7 +32,7 @@ For thermal scenes, attach the existing task ID and original `shot_review` to it
 - 普通制作有画面风格、节奏、措辞或字幕时间待优化时，保留原声并交付能正常播放的成片，注明偏差。客户的纠正写回当前项目本地规则，下一条沿用。技术故障和真实发布授权分开处理。
 - 门店三项资料缺任一项时，只问缺项。资料齐后复用客户已有资料。多项目必须选定项目，禁止混入另一项目角色和素材。若返回 `MCP_PROJECT_NOT_FOUND`，先用返回的项目键或 `get_content_rules({})` 列出当前账户项目，只续接能确认属于当前业务的项目。已有任务先按原号取件，规则缺失时先备本地稿；没有匹配项才用已核实的档案新建规则；只有关键事实未知或批准预算不可用才暂停收费制作。
 - 先按本地规则写提示词。若 MCP 声明 `creation_rule_precedence`，把已写入提示词的本地画面偏好字段列入 `local_visual_rule_fields`，仅支持 `appearance`、`style`、`prohibitions`。报价和建单使用同一组字段。服务端校验仍负责计费、素材归属、可用规格和平台硬性要求。不编造地址、价格、案例或素材授权。
-- 真实人物、产品、门店优先选授权素材。edit_image 做首帧，animate_image 第一张必须是实际首帧，三视图是补充。最多三张，回读实际采用结果；缺图可在批准预算内准备明确的示意画面。
+- 真实人物、产品、门店优先选授权素材。edit_image 做首帧，animate_image 第一张必须是实际首帧，三视图是补充。图片上限含首帧，以报价返回的 supported_reference_count 及适用的角色约定为准。回读实际采用结果；缺图可在批准预算内准备明确的示意画面。同场接尾帧按[出片入口](skills/produce/SKILL.md)执行。
 - 新收费制作前运行 `python .thinknova-run.py film-preflight`。若失败，先修复该阶段再建新任务。已有任务仍可取件并用 `film --recheck` 复检。
 - 明确 ratio=9:16、时长及可用分辨率，规格以服务器报价为准。先 quote_request，再用相同参数、max_credits 和 client_request_id 建单；断网复用原请求号。任务失败后新生成另计费，不自动免费重做。
 - 门店片只使用 ThinkNova 生成视频的原生对白。禁止用本地 TTS、macOS say 或替换音轨兜底。原片无声、乱读或漏台词时说明镜头与原任务号，保留预览。裁必要空白时不得截掉台词、伪造时长或导致片长越界。
