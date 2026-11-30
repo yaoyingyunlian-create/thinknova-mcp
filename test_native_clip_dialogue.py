@@ -117,6 +117,23 @@ class NativeClipDialogueTests(unittest.TestCase):
         self.assertEqual(cut, {'start': 0.8, 'dur': 3})
         self.assertEqual(failed['status'], 'transcription_unavailable')
 
+    def test_thermal_gate_only_holds_a_confirmed_finding_for_the_same_file(self):
+        from quality_policy import thermal_review_decision, thermal_review_failure
+
+        digest = 'a' * 64
+        report = {'scope': 'thermal', 'status': 'fail', 'delivery_disposition': 'hold_segment',
+                  'task_id': 'task_one', 'source_sha256': digest,
+                  'checks': {'skin_burn_like': {'status': 'fail', 'start_ms': 900, 'end_ms': 1700},
+                             'unauthorized_logo_or_text': {'status': 'uncertain'}}}
+        clip = {'task_id': 'task_one', 'shot_review': report}
+        decision = thermal_review_decision(clip, digest)
+        self.assertEqual(decision['status'], 'hold_segment')
+        self.assertIn('clip 2: skin_burn_like (0.9–1.7s)', thermal_review_failure(2, decision))
+        self.assertEqual(thermal_review_decision(clip, 'b' * 64)['status'], 'needs_recheck')
+        clip['shot_review'] = {'scope': 'thermal', 'status': 'needs_review', 'code': 'FILM_REVIEW_ENGINE_NOT_CONFIGURED'}
+        self.assertEqual(thermal_review_decision(clip, digest),
+                         {'status': 'needs_recheck', 'reason': 'FILM_REVIEW_ENGINE_NOT_CONFIGURED'})
+
 
 if __name__ == '__main__':
     unittest.main()

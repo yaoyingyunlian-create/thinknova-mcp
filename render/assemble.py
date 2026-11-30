@@ -1076,6 +1076,18 @@ def main():
     story_narrative = revision65 and job.get('story_narrative') is True
     if store_film:
         from render.native_dialogue import inspect, script_lines
+    thermal_warnings = []
+    for index, clip in enumerate(job.get('clips', []), 1):
+        if not isinstance(clip.get('shot_review'), dict) or clip['shot_review'].get('scope') != 'thermal':
+            continue
+        source = resolve(base, clip.get('file', ''))
+        decision = quality_policy.thermal_review_decision(clip, file_digest(source) if os.path.isfile(source) else None)
+        if decision and decision['status'] == 'hold_segment':
+            raise Stop(quality_policy.thermal_review_failure(index, decision), 2)
+        if decision and decision['status'] == 'needs_recheck':
+            thermal_warnings.append({'code': 'FILM_THERMAL_REVIEW_PENDING', 'severity': 'warning',
+                                     'clip': index, 'task_no': clip.get('task_id'),
+                                     'message': str(decision['reason'])})
     story_timing = None
     if 'story_plan' in job and not story_narrative:
         raise Stop('FILM_STORY_PLAN_INVALID: use the revision 65 story profile for this plan', 2)
@@ -1503,6 +1515,7 @@ def main():
         if missing_caption_lines:
             result.update(subtitle_timing='review_required', missing_caption_lines=missing_caption_lines)
         passed, diagnostics, sheet, report = run_delivery_check(ff, fp, out, srt, options)
+        diagnostics.extend(thermal_warnings)
         if store_film and not playback_matches_timeline(result['duration_seconds'], source_edit_seconds, media_speed):
             passed = False
             message = 'Rendered media duration does not match the edited timeline and recorded playback speed. Reassemble the original clips.'

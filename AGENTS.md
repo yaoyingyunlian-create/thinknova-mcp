@@ -22,6 +22,10 @@
 
 ## 制作
 
+热疗、艾灸镜头取件时保留 `get_task/get_result.shot_review` 原样和任务号，写进对应镜头。若审查明确定位了红亮疑似伤痕、假标志/乱码或同场漂移，只处理该段，保留其他镜头。待复检、审批引擎不可用或审查对应的是其他文件时，记录提示并接回原片，不自行判定缺陷或重生成。剧本让观众看见已核实的产品或服务过程；缺展示或念了出处、制作要求，按句改一次，仍有疑点记警告，不拦报价。
+
+For thermal scenes, attach the existing task ID and original `shot_review` to its clip. Hold only the clip with a confirmed finding tied to its original digest. Record inconclusive or unavailable review for retry and keep the original task. If a script omits visible demonstration or reads source or production notes aloud, revise once and record any remaining advisory without blocking quotation.
+
 普通短剧逐镜提交结构化 `dialogue`。可指定目标秒窗、关键动作和禁物。报价后使用同一输入和指纹。剪辑先看 `source_dialogue_timing`，不要单独挪动原声去修倒序。 / For short dramas, use structured dialogue, optional time windows, key action and forbidden objects. Keep the quoted inputs and fingerprint. Read source timing before editing and keep picture and native dialogue together.
 - 普通制作有画面风格、节奏、措辞或字幕时间待优化时，保留原声并交付能正常播放的成片，注明偏差。客户的纠正写回当前项目本地规则，下一条沿用。技术故障和真实发布授权分开处理。
 - 门店三项资料缺任一项时，只问缺项。资料齐后复用客户已有资料。多项目必须选定项目，禁止混入另一项目角色和素材。若返回 `MCP_PROJECT_NOT_FOUND`，先用返回的项目键或 `get_content_rules({})` 列出当前账户项目，只续接能确认属于当前业务的项目。已有任务先按原号取件，规则缺失时先备本地稿；没有匹配项才用已核实的档案新建规则；只有关键事实未知或批准预算不可用才暂停收费制作。

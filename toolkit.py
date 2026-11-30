@@ -150,8 +150,16 @@ def film_review(job_path, recheck=False, existing=False):
     from publish.dispatch import PLATFORMS
     job_path = job_path.resolve()
     job = json.loads(job_path.read_text(encoding='utf-8-sig'))
-    from quality_policy import check_film_audio_inputs
+    from quality_policy import check_film_audio_inputs, thermal_review_decision, thermal_review_failure
     check_film_audio_inputs({**job, 'film': True})
+    if recheck or existing:
+        for index, clip in enumerate(job.get('clips', []), 1):
+            if not isinstance(clip, dict) or not isinstance(clip.get('shot_review'), dict) or clip['shot_review'].get('scope') != 'thermal':
+                continue
+            source = job_path.parent / clip.get('file', '')
+            decision = thermal_review_decision(clip, sha256(source) if source.is_file() else None)
+            if decision and decision['status'] == 'hold_segment':
+                raise ValueError(thermal_review_failure(index, decision))
     variants = job.get('platforms') or {}
     review = {}
     copy_pending = []

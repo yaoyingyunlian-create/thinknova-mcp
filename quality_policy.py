@@ -5,6 +5,37 @@ NATIVE_VERSION = 'native_dialogue_v1'
 NATIVE_WARNINGS = {'FILM_PACE_OUTSIDE_LIMIT', 'FILM_PACE_UNAVAILABLE', 'FILM_SENTENCE_PAUSE',
                    'FILM_SPEECH_GAP', 'FILM_SEGMENT_SPEECH_GAP', 'SPEECH_CHECK_PENDING',
                    'FILM_DIALOGUE_REVIEW_REQUIRED', 'FILM_CAPTION_ALIGNMENT_PENDING'}
+THERMAL_VISUAL_CHECKS = {'skin_burn_like', 'unauthorized_logo_or_text', 'same_scene_drift'}
+
+
+def thermal_review_decision(clip, source_digest):
+    review = clip.get('shot_review')
+    if not isinstance(review, dict) or review.get('scope') != 'thermal':
+        return None
+    bound = bool(clip.get('task_id') and review.get('task_id') == clip['task_id']
+                 and source_digest and review.get('source_sha256') == source_digest)
+    checks = review.get('checks')
+    if (bound and review.get('status') == 'fail' and review.get('delivery_disposition') == 'hold_segment'
+            and isinstance(checks, dict)):
+        failed = []
+        for code in sorted(THERMAL_VISUAL_CHECKS):
+            item = checks.get(code)
+            if (isinstance(item, dict) and item.get('status') == 'fail'
+                    and type(item.get('start_ms')) is int and type(item.get('end_ms')) is int
+                    and 0 <= item['start_ms'] < item['end_ms']):
+                failed.append({'check': code, 'start_ms': item['start_ms'], 'end_ms': item['end_ms']})
+        if failed:
+            return {'status': 'hold_segment', 'findings': failed}
+    if bound and review.get('status') == 'pass':
+        return {'status': 'clear'}
+    return {'status': 'needs_recheck', 'reason': review.get('code') or (
+        'FILM_VISUAL_REVIEW_BINDING_UNVERIFIED' if not bound and review.get('source_sha256') else 'FILM_VISUAL_REVIEW_PENDING')}
+
+
+def thermal_review_failure(index, decision):
+    findings = ', '.join(f"{item['check']} ({item['start_ms'] / 1000:g}–{item['end_ms'] / 1000:g}s)"
+                         for item in decision['findings'])
+    return f'FILM_THERMAL_SHOT_REVIEW_FAILED: clip {index}: {findings}'
 
 
 def native(value):
