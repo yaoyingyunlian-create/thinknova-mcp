@@ -966,6 +966,8 @@ def report_pending(preview, receipt, diagnostics, report, diagnostics_only=False
                     'contact_sheet': sheet if os.path.isfile(sheet) else None}
     if details and details.get('native_dialogue'):
         result['native_dialogue'] = details['native_dialogue']
+    if details and details.get('source_dialogue_timing'):
+        result['source_dialogue_timing'] = details['source_dialogue_timing']
     if details and details.get('missing_caption_lines'):
         result.update(missing_caption_lines=details['missing_caption_lines'], subtitle_timing='review_required',
                       next_action='Restore speech recognition and reassemble using the original clips.')
@@ -1171,8 +1173,23 @@ def main():
         prepared = []
         native_issues = []
         native_reports = []
+        source_reports = {}
         for i, c in enumerate(job["clips"]):
             print("Shot %d/%d: %s" % (i + 1, len(job["clips"]), os.path.basename(c.get("file", "?"))))
+            if not store_film and c.get('dialogue') and not c.get('voice') and c.get('audio') != 'mute':
+                from render.shot_dialogue import inspect_source, protect_cut
+                source = Path(resolve(base, c['file']))
+                if source.is_file() and not str(source).lower().endswith(IMAGE_EXT):
+                    duration, _, has_audio = probe(fp, str(source))
+                    lines = c['dialogue']
+                    if not isinstance(lines, list) or any(not isinstance(line, dict)
+                            or not isinstance(line.get('text'), str) or not line['text'].strip() for line in lines):
+                        raise Stop(f'FILM_DIALOGUE_INVALID: clip {i + 1}', 2)
+                    report = inspect_source(source, lines, job.get('speech_language'), ff, duration, has_audio,
+                                            Path(base) / '.native-dialogue', c.get('task_id'),
+                                            c.get('dialogue_critical_terms') or job.get('dialogue_critical_terms') or ())
+                    protect_cut(c, duration, report)
+                    source_reports[i] = {'clip': i + 1, **report}
             if store_film:
                 if c.get('fit', 'cover') != 'cover':
                     raise Stop(f'FILM_SOURCE_FILL_UNSUPPORTED: clip {i + 1}', 2)
@@ -1279,6 +1296,8 @@ def main():
                 lines = [line["text"] for line in c.get("dialogue", []) if isinstance(line, dict) and isinstance(line.get("text"), str) and line["text"].strip()]
             if revision64:
                 lines = script_lines(c)
+            elif i in source_reports and not job.get('srt'):
+                lines = [line['text'] for line in c['dialogue']]
             secondary = c.get('subs2')
             if secondary is not None and (
                 job.get('srt') or not isinstance(secondary, list) or len(secondary) != len(lines)
@@ -1304,6 +1323,26 @@ def main():
                                                   'reason': report.get('code') or 'FILM_CAPTION_ALIGNMENT_PENDING'})
                 elif lines:
                     caption_alignment_used = True
+                lines = []
+            if i in source_reports and not job.get('srt'):
+                report = source_reports[i]
+                offset = report['applied_cut'][0]
+                located = sorted((row for row in report['lines'] if row['status'] == 'located'),
+                                 key=lambda row: row['source_start'])
+                for row in located:
+                    begin, finish = row['source_start'] - offset, row['source_end'] - offset
+                    if 0 <= begin < finish <= dur + 0.001:
+                        cue = {'text': row['text'], 'start': t + begin, 'end': t + min(dur, finish)}
+                        if secondary is not None:
+                            cue['text2'] = secondary[row['line'] - 1]
+                        cues.append(cue)
+                        caption_alignment_used = True
+                if len(located) != len(lines):
+                    caption_alignment_pending = True
+                    known = {row['line'] for row in located}
+                    missing_caption_lines.append({'clip': i + 1, 'task_no': c.get('task_id'),
+                                                  'lines': [line for line in range(1, len(lines) + 1) if line not in known],
+                                                  'reason': report['status']})
                 lines = []
             if lines and not verified_srt:
                 shot_cues = None
@@ -1444,6 +1483,8 @@ def main():
             ]
         if native_edit:
             result['edit_timeline'] = edit_report
+        if source_reports:
+            result['source_dialogue_timing'] = list(source_reports.values())
         if story_narrative:
             first_speech = next((edit['timeline_start'] + edited_timestamp(points[0][0], cuts[i][0], internal_cuts[i])
                                  for i, (edit, points) in enumerate(zip(edit_report, windows)) if points), None)

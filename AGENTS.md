@@ -21,6 +21,8 @@
 3. python bootstrap.py setup --json；之后使用工具包 .venv 的 Python。核心制作不依赖平台登录、Google OAuth、Playwright 或另装 Chromium。Ego Lite 是客户 AI 的外部浏览器，可独立准备。
 
 ## 制作
+
+普通短剧逐镜提交结构化 `dialogue`。可指定目标秒窗、关键动作和禁物。报价后使用同一输入和指纹。剪辑先看 `source_dialogue_timing`，不要单独挪动原声去修倒序。 / For short dramas, use structured dialogue, optional time windows, key action and forbidden objects. Keep the quoted inputs and fingerprint. Read source timing before editing and keep picture and native dialogue together.
 - 普通制作有画面风格、节奏、措辞或字幕时间待优化时，保留原声并交付能正常播放的成片，注明偏差。客户的纠正写回当前项目本地规则，下一条沿用。技术故障和真实发布授权分开处理。
 - 门店三项资料缺任一项时，只问缺项。资料齐后复用客户已有资料。多项目必须选定项目，禁止混入另一项目角色和素材。若返回 `MCP_PROJECT_NOT_FOUND`，先用返回的项目键或 `get_content_rules({})` 列出当前账户项目，只续接能确认属于当前业务的项目。已有任务先按原号取件，规则缺失时先备本地稿；没有匹配项才用已核实的档案新建规则；只有关键事实未知或批准预算不可用才暂停收费制作。
 - 先按本地规则写提示词。若 MCP 声明 `creation_rule_precedence`，把已写入提示词的本地画面偏好字段列入 `local_visual_rule_fields`，仅支持 `appearance`、`style`、`prohibitions`。报价和建单使用同一组字段。服务端校验仍负责计费、素材归属、可用规格和平台硬性要求。不编造地址、价格、案例或素材授权。

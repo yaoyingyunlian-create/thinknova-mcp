@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.55",
+  "version": "thinknova-automation-toolkit-v3.1.56",
   "text_line_endings": "lf",
-  "revision": "9b4dd078176207624a29749537fd2c7cac4f9f1f7907c40801f4556f37952c4b",
+  "revision": "fa03012d986a10912b36fc7e19aaeb0d019fb377099785736609c4ebbd9911ea",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "215ec9ab1ce199d0d64a532b0285506ccc85dcb09e49a79eca7bf2f168eed8ba"
+      "sha256": "4429524254b84df58658df1da3c6998cca5e96b3d48f75f820eaf68064124057"
     },
     {
       "path": "AUTOMATION.md",
@@ -17,7 +17,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "79ba503d07834a4b061ae7289b2f80271683bf257d5875a00ee8f65151b13dfd"
+      "sha256": "6909827eda6c9e99a145c1b2290d3fada5ac121962e86dcb915fff5b19680fa9"
     },
     {
       "path": "SPARSE_DELIVERY.md",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "c24cfd1cc8c824c139e2f3156bc5c6c9488eff9280ebe938987fb35186ab5c62"
+      "sha256": "414b5b3ec0fb2d0355bdf9dfa56ce2f274e124548e339a17c56dc79fde659215"
     },
     {
       "path": "clip_recovery.py",
@@ -249,7 +249,7 @@
     },
     {
       "path": "render/assemble.py",
-      "sha256": "7e90f31514ea40078dd9259b72b99ea0e2ada9c367ced6f4e60a4392d737a4f1"
+      "sha256": "44c70cb1c133daf02cb73f2463be77803e8884e7824220b0faa3815a502249bd"
     },
     {
       "path": "render/captions.py",
@@ -298,6 +298,10 @@
     {
       "path": "render/preflight.py",
       "sha256": "5c341b54bf7e0fad0e63e75f6c0c8690df426befc0d7a3fd2d96fc299a0c4995"
+    },
+    {
+      "path": "render/shot_dialogue.py",
+      "sha256": "b9ac1557b7b4c9730f8cf0d1af29a785d3a7c1e842d1a5bd049e59b57157c447"
     },
     {
       "path": "render/speech_review.py",
@@ -445,7 +449,7 @@
     },
     {
       "path": "test_native_clip_dialogue.py",
-      "sha256": "c766ee0fa646f95e0fd24092aaec5684e0262c09d37ba902a0c79c892ca5e4ef"
+      "sha256": "bdbba70df3d3f7f25e4abbc4ee93c70145775be758b68592eb6419fe73000bc8"
     },
     {
       "path": "test_native_dialogue.py",
@@ -493,7 +497,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "42812eb450ba7db659535bdd41ffa20fd6cf94694bb87b074b5ea03e9986f3c4"
+      "sha256": "cb8459403fca71815896925635563bb921b827b286db70a7568d49c098abd6fc"
     },
     {
       "path": "update.py",

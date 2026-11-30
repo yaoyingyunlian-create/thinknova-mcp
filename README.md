@@ -30,6 +30,10 @@ Run `film-preflight` before new paid jobs to check rendering, subtitles and the 
 
 `toolkit.py doctor --json` 检查本机制作。旧 `automation.py doctor --json` 的 `automation_ready` 仅表示设备受控执行状态。普通发布在 Ego Lite 中核实成片、目标账号和现有授权，无需因设备未配对暂停。
 
+普通短剧在每个镜头的 `dialogue` 中填写 `speaker`、`text`，可附目标 `start_seconds`、`end_seconds`。报价和建单保持同稿并带回报价指纹。时间窗是生成引导。成片报告的 `source_dialogue_timing` 使用未裁剪的源片时间轴，列出实际顺序、缺句和受剪点影响的对白。保留视频原声。需要保护专名或关键事实时填写 `dialogue_critical_terms`。只在确认片头可裁时，为镜头填写 `trim_opening_dialogue: true` 和需要保留的源片 `action_window`。
+
+For short dramas, use each clip's structured `dialogue` with speaker, approved text and optional target start/end seconds. Send the same lines and quote fingerprint when creating the clip. The result's `source_dialogue_timing` reports original-media timing, line order and cut risks. Keep the original audio, and use `dialogue_critical_terms` to flag ASR differences in names or key facts. Opening trims require an explicit `trim_opening_dialogue` and a protected source `action_window`.
+
 ## 自动更新与旧安装恢复
 
 已有工作区入口时直接开工，由入口自动更新。旧安装尚未接入时，由客户助理首次运行 `python bootstrap.py update --workspace "<客户工作目录>" --json`。命令在原目录尝试安全更新；遇到源码冲突或完整性错误时自动准备官方干净副本。在客户工作目录执行不带 `--workspace` 的 `bootstrap.py update` 也会走同一条恢复流程。更新返回阶段用于定位克隆、完整性、依赖或运行环境问题。升级成功会在客户工作区安装固定入口 `.thinknova-run.py`。把既有定时任务里的工具包路径就地替换成 `python .thinknova-run.py film job.json` 等对应命令（工作目录使用客户工作区），保留现有时间、对话和请求号。以后入口自动检查并调用生效版本。新版直接执行制作、预检、诊断或发布交接命令时也先跟随工作区生效版本。用 .thinknova-run.py check-update 核对生效路径、版本和版本来源。已发布的旧脚本仍需助理首次接入，之后无需单独更新。两个官方源都不可达时，继续使用已验证的本机版本，版本状态显示未知。已知有新版但无法启用时会报告阻塞。旧 bootstrap 执行更新后如未返回 launcher，用实际生效目录的新版 bootstrap 再运行一次同一条更新命令。

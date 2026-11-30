@@ -85,6 +85,38 @@ class NativeClipDialogueTests(unittest.TestCase):
         self.assertEqual(self.check(task='task_aaaaaaaaaaaa')['status'], 'silent_audio')
         self.asr.assert_not_called()
 
+    def test_short_drama_reports_source_order_and_protects_late_dialogue(self):
+        from render.shot_dialogue import inspect_source, protect_cut
+
+        lines = [{'speaker': '游客', 'text': '我的无人机卡那儿了', 'start_seconds': 0, 'end_seconds': 3},
+                 {'speaker': '钟照雪', 'text': '人先上来东西我替你取', 'start_seconds': 5, 'end_seconds': 8}]
+        self.asr.return_value = transcript(('人先上来东西我替你取', 0.2, 2.5), ('我的无人机卡那了', 8, 9.7))
+        source_report = inspect_source(self.source, lines, 'zh', 'ffmpeg', 10, True, self.cache, 'task_fixture')
+        self.assertEqual(source_report['actual_order'], [2, 1])
+        self.assertTrue(source_report['out_of_order'])
+        self.assertEqual(source_report['lines'][0]['source_start'], 8)
+        self.assertIn('outside_target_window', source_report['lines'][0]['issues'])
+        cut = {'start': 0, 'dur': 8}
+        protect_cut(cut, 10, source_report)
+        self.assertEqual(source_report['cut_dialogue_lines'], [1])
+        self.assertGreater(cut['dur'], 9.7)
+        inspect_source(self.source, lines, 'zh', 'ffmpeg', 10, True, self.cache, 'task_fixture')
+        self.asr.assert_called_once()
+
+    def test_short_drama_repeated_line_and_asr_failure_keep_original_cut(self):
+        from render.shot_dialogue import inspect_source, protect_cut
+
+        lines = [{'speaker': '游客', 'text': '抓紧别松手'}]
+        self.asr.return_value = transcript(('抓紧别松手', 1, 2), ('抓紧别松手', 7, 9))
+        repeated = inspect_source(self.source, lines, 'zh', 'ffmpeg', 10, True, self.cache, 'task_repeat')
+        self.assertEqual(repeated['lines'][0]['status'], 'uncertain')
+        self.asr.side_effect = RuntimeError('ASR unavailable')
+        failed = inspect_source(self.source, lines, 'zh', 'ffmpeg', 10, True, self.cache, 'task_unavailable')
+        cut = {'start': 0.8, 'dur': 3}
+        protect_cut(cut, 10, failed)
+        self.assertEqual(cut, {'start': 0.8, 'dur': 3})
+        self.assertEqual(failed['status'], 'transcription_unavailable')
+
 
 if __name__ == '__main__':
     unittest.main()
