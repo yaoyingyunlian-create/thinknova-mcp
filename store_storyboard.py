@@ -1,0 +1,150 @@
+"""Validation shared by preflight and rendering for revision 81."""
+
+import math
+import re
+
+
+
+def _error(field, segment=None, shot=None):
+    location = f' segment {segment}' if segment is not None else ''
+    location += f' shot {shot}' if shot is not None else ''
+    raise ValueError(f'FILM_81_{field.upper()}_INVALID:{location}')
+
+
+def validate_segment(clip, segment, language):
+    shots = clip.get('storyboard')
+    lines = clip.get('dialogue')
+    if (clip.get('planned_seconds') != 15 or not isinstance(shots, list) or not 1 <= len(shots) <= 15
+            or not isinstance(lines, list) or not 1 <= len(lines) <= 15):
+        _error('storyboard', segment)
+    for line in lines:
+        if not isinstance(line, dict) or any(not isinstance(line.get(k), str) or not line[k].strip()
+                                            for k in ('speaker', 'text')):
+            _error('dialogue', segment)
+        if language == 'zh' and len(re.findall(r'[\u3400-\u9fff]', line['text'])) > 16:
+            _error('dialogue', segment)
+    cursor = 0
+    next_line = 1
+    for index, shot in enumerate(shots, 1):
+        if not isinstance(shot, dict):
+            _error('storyboard', segment, index)
+        start, end = shot.get('start_seconds'), shot.get('end_seconds')
+        ids = shot.get('dialogue_indexes')
+        if (any(type(x) not in (int, float) or not math.isfinite(x) for x in (start, end))
+                or abs(start - cursor) > 0.001 or not start < end <= 15
+                or any(not isinstance(shot.get(k), str) or not shot[k].strip() or len(shot[k]) > 240
+                       or re.search(r'[\x00-\x1f\x7f-\x9f]', shot[k]) for k in ('framing', 'action', 'sound'))
+                or not isinstance(ids, list) or any(type(x) is not int for x in ids)
+                or ids != list(range(next_line, next_line + len(ids)))
+                or next_line + len(ids) > len(lines) + 1
+                or (segment == index == 1 and not ids)):
+            _error('storyboard', segment, index)
+        next_line += len(ids)
+        cursor = end
+    if abs(cursor - 15) > 0.001 or next_line != len(lines) + 1:
+        _error('storyboard', segment)
+    text = ' '.join(line['text'] for line in lines)
+    cjk = len(re.findall(r'[\u3400-\u9fff]', text))
+    if language in ('zh', 'en', None, '') or cjk:
+        switches = sum(a['speaker'] != b['speaker'] for a, b in zip(lines, lines[1:]))
+        words = len(re.findall(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)*", text))
+        if cjk / 4.6 + words / 2.8 + switches * 0.25 + 0.4 > 14:
+            _error('dialogue_capacity', segment)
+
+
+def validate_film(clips, language, reversals):
+    if not isinstance(clips, list) or len(clips) not in (3, 4):
+        _error('segments')
+    total = 0
+    cast = set()
+    last_dialogue_shot = 0
+    for index, clip in enumerate(clips, 1):
+        if not isinstance(clip, dict):
+            _error('storyboard', index)
+        validate_segment(clip, index, language)
+        cast.update(line['speaker'].strip().casefold() for line in clip['dialogue'])
+        for shot in clip['storyboard']:
+            total += 1
+            if shot['dialogue_indexes']:
+                last_dialogue_shot = total
+    if len(cast) < 2:
+        _error('cast')
+    if (not isinstance(reversals, list) or len(reversals) < 2 or any(
+            not isinstance(item, dict) or type(item.get('shot')) is not int
+            or not 1 <= item['shot'] < last_dialogue_shot
+            or not isinstance(item.get('result'), str) or not item['result'].strip() for item in reversals)
+            or sorted(set(item['shot'] for item in reversals)) != [item['shot'] for item in reversals]):
+        _error('reversals')
+
+
+def validate_overlays(clips):
+    counts = {'detail': 0, 'closing': 0}
+    for index, clip in enumerate(clips, 1):
+        overlays = clip.get('product_overlays', [])
+        if not isinstance(overlays, list):
+            _error('overlay', index)
+        for item in overlays:
+            if not isinstance(item, dict):
+                _error('overlay', index)
+            start, end = item.get('start_seconds'), item.get('end_seconds')
+            kind = item.get('kind')
+            review = item.get('placement_review')
+            if (kind not in ('detail', 'closing')
+                    or (kind == 'closing' and index != len(clips))
+                    or any(type(x) not in (int, float) or not math.isfinite(x) for x in (start, end))
+                    or not 0 <= start < end <= 15
+                    or item.get('corner') not in ('top_left', 'top_right', 'bottom_left', 'bottom_right')
+                    or type(item.get('width')) is not int or not 160 <= item['width'] <= 400
+                    or item.get('shape') not in ('circle', 'rounded')
+                    or not isinstance(item.get('file'), str) or not item['file'].strip()
+                    or not isinstance(item.get('text', ''), str) or len(item.get('text', '')) > 32
+                    or (review is not None and not isinstance(review, dict))):
+                _error('overlay', index)
+            counts[kind] += 1
+    if counts['detail'] > 2 or counts['closing'] > 1:
+        _error('overlay_count')
+
+
+def select_topics(payload):
+    """Use the caller's project-local date and editor-approved cards."""
+    from datetime import date
+
+    def day(value):
+        if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+            _error('topic_date')
+        return date.fromisoformat(value)
+
+    if not isinstance(payload, dict):
+        _error('topics')
+    today = day(payload.get('date'))
+    cards = payload.get('cards', [])
+    candidates = payload.get('candidates')
+    previous = payload.get('previous') or {}
+    if not isinstance(cards, list) or not isinstance(previous, dict) or not isinstance(candidates, list) or len(candidates) != 3:
+        _error('topics')
+    valid = {}
+    seen = set()
+    for card in cards:
+        fields = ('id', 'summary', 'source', 'selling_point')
+        if (not isinstance(card, dict) or card.get('category') not in ('peer', 'meme', 'public_news')
+                or any(not isinstance(card.get(field), str) or not card[field].strip() for field in fields)
+                or card['id'] in seen):
+            _error('topic_card')
+        seen.add(card['id'])
+        published, expires = day(card.get('source_date')), day(card.get('expires_on'))
+        if card.get('editorial_check') == 'pass' and published <= today <= expires:
+            valid[card['id']] = card
+    eligible = []
+    for item in candidates:
+        fields = ('audience', 'scene', 'concern', 'selling_point', 'opening', 'story')
+        if (not isinstance(item, dict) or type(item.get('grid_cell')) is not int or not 1 <= item['grid_cell'] <= 9
+                or any(not isinstance(item.get(field), str) or not item[field].strip() for field in fields)):
+            _error('topic_candidate')
+        if any(str(item[field]).strip().casefold() == str(previous.get(field, '')).strip().casefold()
+               for field in ('grid_cell', 'scene', 'opening')):
+            continue
+        if item.get('card_id') is not None and not isinstance(item['card_id'], str):
+            _error('topic_candidate')
+        eligible.append({**item, 'card_id': item.get('card_id') if item.get('card_id') in valid else None})
+    return {'status': 'ready' if eligible else 'revise_candidates', 'selected': eligible[0] if eligible else None,
+            'eligible': eligible, 'active_cards': list(valid.values())}

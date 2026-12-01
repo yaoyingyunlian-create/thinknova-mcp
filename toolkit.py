@@ -350,6 +350,8 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init"); sub.add_parser("verify"); doctor_parser = sub.add_parser("doctor"); doctor_parser.add_argument('--json', action='store_true'); doctor_parser.add_argument('--online', action='store_true'); sub.add_parser("migrate-memory"); sub.add_parser("maintenance"); sub.add_parser("uninstall-schedule")
     archive_parser = sub.add_parser("archive"); archive_parser.add_argument("--max-lines", type=int, default=300); archive_parser.add_argument("--max-chars", type=int, default=15000)
+    topic_parser = sub.add_parser('film-topics', help='Select from three new local shop-film topics and discard expired cards')
+    topic_parser.add_argument('input', type=Path)
     reference_parser = sub.add_parser("prepare-reference", help="Resize a reference image or prepare a video tail as a new portrait JPEG")
     reference_parser.add_argument("source", type=Path)
     reference_parser.add_argument("--output", required=True, type=Path)
@@ -408,6 +410,15 @@ def main() -> int:
             return 2
         print(json.dumps(result, ensure_ascii=False))
         return 0
+    if args.command == 'film-topics':
+        from store_storyboard import select_topics
+        try:
+            payload = json.loads(args.input.read_text(encoding='utf-8-sig'))
+            print(json.dumps(select_topics(payload), ensure_ascii=False))
+            return 0
+        except (OSError, ValueError) as exc:
+            print(json.dumps({'status': 'invalid_topic_input', 'detail': str(exc)}, ensure_ascii=False))
+            return 2
     if args.command == "film-preflight":
         from render.preflight import film_preflight
         from film_recovery import film_run_id, pending_events, record_external_event
@@ -426,7 +437,11 @@ def main() -> int:
                 raise ValueError('FILM_SCRIPT_DRAFT_REQUIRED')
             if job_path and job_path.is_file():
                 draft = json.loads(job_path.read_text(encoding='utf-8-sig'))
-                if isinstance(draft, dict) and 'story_plan' in draft:
+                if isinstance(draft, dict) and draft.get('script_rules_revision') == '81':
+                    from store_storyboard import validate_film
+                    validate_film(draft.get('segments', draft.get('clips')), draft.get('speech_language'),
+                                  draft.get('reversals'))
+                elif isinstance(draft, dict) and 'story_plan' in draft:
                     from story_plan import validate_story_plan
                     story_timing = validate_story_plan(draft['story_plan'], draft.get('closing_overlay'))
                     for index, segment in enumerate(draft['story_plan']['segments'], 1):

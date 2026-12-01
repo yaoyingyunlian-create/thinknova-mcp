@@ -25,8 +25,8 @@ class DownloadTests(unittest.TestCase):
     url = 'https://api.thinknova.top/api/v1/assets/asset_A/media?signature=hidden'
 
     def run_download(self, responses, error=None):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'shot.mp4'
+        with tempfile.TemporaryDirectory(prefix='ThinkNova 测试素材 ') as directory:
+            path = Path(directory) / '片段 A.mp4'
             opener = Mock()
             opener.open.side_effect = responses
             with patch.object(media_download.urllib.request, 'build_opener', return_value=opener), patch.object(media_download.subprocess, 'run') as decode:

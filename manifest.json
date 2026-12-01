@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.60",
+  "version": "thinknova-automation-toolkit-v3.1.61",
   "text_line_endings": "lf",
-  "revision": "703d715488df7953cb7545ef04f025043bf5b587cbd4e258a5d4b196cda37626",
+  "revision": "9b9afb1b2c1c64758363de457efd89b1b6cce574674de6e4d1865f0bec36dca1",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "85c96e3f228aa954017fe9d19d55e05f251d2f875dbbda5df9a0cabde2c378bb"
+      "sha256": "38dd432a639566713c9d95ab8a5c77a08e3c81e815e65c90e81e2deb1994fa19"
     },
     {
       "path": "AUTOMATION.md",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "4491c547f3601172a04a3d94b431baf0f3b561d438c8a3467fa28195208de9ce"
+      "sha256": "0675f4b9ee87e33c8133aa717f654d9d2cd3cb5fa4fdb3fad3654ab27ca4402b"
     },
     {
       "path": "clip_recovery.py",
@@ -241,7 +241,7 @@
     },
     {
       "path": "quality_policy.py",
-      "sha256": "255ebf55127a6dbf78c326bf62f44bc40b73fef74ea75eeadeaf11593ee2290b"
+      "sha256": "0c6744d0e7e8d7a4f6886c6ce21ccd0bb0be83c036905740f539f177f04ad104"
     },
     {
       "path": "render/assemble.example.json",
@@ -249,7 +249,7 @@
     },
     {
       "path": "render/assemble.py",
-      "sha256": "1a81aace6dfa1af3f893fb2a6cb9eaca5b1bd0c90ce72cb0054feb96448dca92"
+      "sha256": "f928981baff448b00338c0074d0d3f7ca98d6f4cf74ec8262193bb079a757c2a"
     },
     {
       "path": "render/captions.py",
@@ -404,16 +404,20 @@
       "sha256": "a3cb492d22abe07a6a04e4d6e2a5bff76e1a1ad00c8dac60aebe02ee576eee05"
     },
     {
+      "path": "rules/\u95e8\u5e97\u6210\u7247_81.md",
+      "sha256": "9284a7da5b1097c31a6081121988a384f1b58bfe43b577d8c0a9453b5fccbf56"
+    },
+    {
       "path": "secure_state.py",
       "sha256": "22ec5daf1eb03aae294a87e637d6a9b81a1563ce63c3a3cd1c7afd3410b9d300"
     },
     {
       "path": "skills/edit/SKILL.md",
-      "sha256": "bc3ac7166a3ae3ea8574eaddf07786ff22d4432e7fa07caa025fde1dc5c49b56"
+      "sha256": "151342375b37bd0c13dde7be41bdf19c9a93353809a06e493f7020e9eedaa18b"
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "2328bf8d4db7bd5a92ac5df16a2972cd8d7e6081cb17e511117a0649bdd3b8ab"
+      "sha256": "2be275f2c5d5d18affa10c9ea7bcd4f22cefed02c62164fab63ae2ba807291a5"
     },
     {
       "path": "skills/produce/fook-kee-example.md",
@@ -434,6 +438,10 @@
     {
       "path": "store_film.py",
       "sha256": "873afff8393025d3c81c257c109b8074085797dcf542c12f7f014d691e7676a4"
+    },
+    {
+      "path": "store_storyboard.py",
+      "sha256": "2ec98f4a7eb668243fc64ef4314c055fe6bf9afe0fbb2cf2589f6809594193c4"
     },
     {
       "path": "story_plan.py",
@@ -457,7 +465,7 @@
     },
     {
       "path": "test_film_delivery.py",
-      "sha256": "430f66693ecbef10b0de97774d434fdfeebdc05432602fb9c5edf9fa90d5df9f"
+      "sha256": "ef89441e9276ce4c03156e2e80f19f3fabe6d9545a9a2d60c91d1b321fddbf67"
     },
     {
       "path": "test_film_recovery.py",
@@ -512,12 +520,16 @@
       "sha256": "9a46650ab748c65d9e6f52b94b57756cb0ccc6ca7cf11cdae5c9673753528672"
     },
     {
+      "path": "test_store_storyboard.py",
+      "sha256": "2df532c4e612fe824b315f99ce6966d3e3a61aa9b86732e01cf66d91b90ea13a"
+    },
+    {
       "path": "test_subtitle_layout.py",
       "sha256": "85aaf9538d8e405c16fa5d07605751495d110b060e97f10e0ddd4f38368735a7"
     },
     {
       "path": "toolkit.py",
-      "sha256": "39b10f9033fab73264c05df8266e87b0e461930976db591fb359bcb32e9ddd96"
+      "sha256": "aca2fc23ceebbc57751ed65577253b1a9540fd66683d04cca5c8003416bc7684"
     },
     {
       "path": "update.py",

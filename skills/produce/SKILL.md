@@ -5,9 +5,19 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+## 修订 81 / Revision 81
+
+新门店片在服务端返回 defaults_revision=81 时读取 [81 号规则](../../rules/门店成片_81.md) 和项目本地资料。先给三个九宫格选题，默认第一项，并查上一条的格子、场景、开场。每周用客户 AI 助理补本地题材卡，沿用已登录平台；批次先查最多四个词，遇验证立即停止此平台并转用其他平台或已有有效卡。保持窗口可见。平台搜不到也继续从店铺资料做片。题材卡可保存在客户目录的 topic-library.json；卡片字段为 id、category（peer / meme / public_news）、summary、source、source_date、expires_on、selling_point、editorial_check（通过红线自查才填 pass）。执行 film-topics input.json 时提供当地 date、cards、上一步的 previous 及三个 candidates。候选填 grid_cell（1–9）、audience、scene、concern、selling_point、opening、story 和可选 card_id。用 selected 开工，过期卡从 active_cards 排除。
+
+按「设定 + 逐镜」编剧。例如修鞋店先让顾客当面质疑脱胶，店员弯折鞋底揭示问题在旧胶层，修完再让顾客下台阶试走，发现准备丢掉的鞋还能日常穿；最后给店名和一个已确认的行动。每段 15 秒，填写连续的 storyboard 数组，镜头写 start_seconds、end_seconds、framing、action、sound 和 dialogue_indexes（从 1 起）。成片 job 设 script_rules_revision 为 81，按全片镜头顺序记录 reversals（shot、result），各段标明 planned_seconds 为 15。至少两名说话角色和两次反转。同一份对白用于报价、建单与剪辑。带 quote_id 时用同工具、原 client_request_id 和已确认 max_credits 建单。原任务继续按原快照和请求号。
+
+For new store films, read the revision 81 rules and local project materials. Prepare three nine-grid options, choose the first by default and vary the cell, location and opening. Keep an expiring local topic library; skip unavailable platforms and proceed with confirmed shop facts. Plan three or four 15-second scenes with an ordered storyboard, two speaking characters and two reversals. Use the same dialogue for quote, creation and editing. Preserve the original record when resuming an existing film.
+
+## 通用素材与恢复 / Shared references and recovery
+
 1. 读当前项目本地规则、知识和素材，再用服务端偏好补缺。只问本条片必要而且现有资料答不了的问题。真实商品、场地和人物使用已授权参考。只给模型上传本次需要的素材；本地可用原片直接剪。
 2. 门店片从一个顾虑写起。用动作或对话开场，随后解释、演过程或展示产品、给出可见结果，最后说店名及一个已确认的行动。产品近景可无对白。同一顾虑可用不同人物、场景与演法。开场不插静态图或叠店名。逐句记录说话人、台词和对应画面，换人前后要接得上。可读[福记鸡饭测试范例](fook-kee-example.md)，实际规格以项目生效版本和报价为准。
-3. 门店片保留模型原生对白。镜头提示词写清人物、景别、动作及动作结果，避免在不同字段重复写不一致的台词。按可用时长写短句，为接话和反应留空间。换场仍要保留角色的脸和服装时，用 `edit_image` 引用同一张已授权角色图做新场景首帧，再把实测 9:16 的新图放在 `animate_image` 的参考图首位。报价核对实际采用的素材、规格和含首帧的数量上限，缺失或顺序错误先修输入。普通门店使用扩展图板时，reference_roles 首项为 first_frame，其余按素材顺序填写。人物、产品可有多张，门店场景用 scene。以报价是否支持扩展图板为准。热疗同场镜头可显式传 `same_scene_expected: true` 和实际采用的地标参考图 `same_scene_reference_asset_id`。明确换场可传 `same_scene_expected: false`。
+3. 门店片保留模型原生对白。镜头提示词写清人物、景别、动作及动作结果，避免在不同字段重复写不一致的台词。按可用时长写短句，为接话和反应留空间。换场仍要保留角色的脸和服装时，用 `edit_image` 引用同一张已授权角色图做新场景首帧，再把实测 9:16 的新图放在 `animate_image` 的参考图首位。报价核对实际采用的素材、规格和含首帧的数量上限，缺失或顺序错误先修输入。普通门店使用扩展图板时，reference_roles 首项为 first_frame，其余按素材顺序填写。人物、产品可有多张，门店场景用 scene，固定道具用 prop。以报价是否支持扩展图板为准。热疗同场镜头可显式传 `same_scene_expected: true` 和实际采用的地标参考图 `same_scene_reference_asset_id`。明确换场可传 `same_scene_expected: false`。
 4. 复用 MCP 的 `editorial_advice`。主推项没展示，或台词在念资料来源、拍摄指令时，只改相关句一次，剩余表达问题记为提示。来源未知或未验证的禁项确实挡住已确认的展示目标时，准备一份 JSON，包含 `project_key`、`rules_version`、`original_prohibition`、`customer_confirmation` 及 `conflicts_with_confirmed_goal: true`。在工作区运行 `python .thinknova-run.py editorial-confirmation request.json`。只有返回 `ask_customer: true` 时向客户确认该禁项是否有意设置。记录保留原文，继续用可拍的角度。规则取自本地时，`rules_version` 可用该本地规则文件的稳定内容摘要。
 5. 只读报价使用定稿和目标规格，建单沿用原参数、预算上限、请求号和返回的指纹。取件时保留任务号、实测规格及原样审查摘要，交给[剪辑](../edit/SKILL.md)。断网回查原请求，已有任务沿用原计划。只有服务端明确提供且作品选择编号剧情时，才走该模式。
 

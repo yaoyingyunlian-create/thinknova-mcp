@@ -310,6 +310,80 @@ def norm_shot(ff, fp, base, c, idx, wk):
     return out, dur
 
 
+def apply_product_overlays(ff, base, shot, source, overlays, raw_start, cut_start, cut_end, removals, index, work, report):
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
+    source_sha = file_digest(source) if overlays else None
+    for number, item in enumerate(overlays, 1):
+        finding = {'clip': index + 1, 'overlay': number, 'status': 'skipped'}
+        report.append(finding)
+        start, end = item['start_seconds'] - raw_start, item['end_seconds'] - raw_start
+        review = item.get('placement_review') or {}
+        protected = review.get('occupied_regions')
+        # The review covers the entire proposed interval and uses output-frame coordinates.
+        if (not isinstance(protected, list) or review.get('source_sha256') != source_sha
+                or review.get('start_seconds') != item['start_seconds']
+                or review.get('end_seconds') != item['end_seconds']
+                or any(not isinstance(box, list) or len(box) != 4
+                       or any(type(value) is not int for value in box)
+                       or not (0 <= box[0] < box[2] <= W and 0 <= box[1] < box[3] <= H) for box in protected)):
+            finding['reason'] = 'placement_review_unavailable'
+            continue
+        start, end = max(start, cut_start), min(end, cut_end)
+        start, end = edited_timestamp(start, cut_start, removals), edited_timestamp(end, cut_start, removals)
+        if end - start < 0.1:
+            finding['reason'] = 'interval_trimmed'
+            continue
+        placement = None
+        for width in (item['width'], item['width'] * 2 // 3):
+            for corner in (item['corner'], item['corner'].replace('left', 'right')
+                           if 'left' in item['corner'] else item['corner'].replace('right', 'left')):
+                x = 48 if 'left' in corner else W - width - 48
+                y = 210 if 'top' in corner else H - width - 630
+                if all(right <= x or x + width <= left or bottom <= y or y + width <= top
+                       for left, top, right, bottom in protected):
+                    placement = width, x, y
+                    break
+            if placement:
+                break
+        if placement is None:
+            finding['reason'] = 'occupied'
+            continue
+        width, x, y = placement
+        badge = os.path.join(work, f'product_{index}_{number}.png')
+        try:
+            with Image.open(resolve(base, item['file'])) as original:
+                image = ImageOps.fit(original.convert('RGBA'), (width, width))
+            alpha = Image.new('L', image.size)
+            mask = ImageDraw.Draw(alpha)
+            if item['shape'] == 'circle':
+                mask.ellipse((0, 0, width - 1, width - 1), fill=255)
+            else:
+                mask.rounded_rectangle((0, 0, width - 1, width - 1), radius=width // 10, fill=255)
+            image.putalpha(alpha)
+            if item.get('text'):
+                font_path = store_font_path(store_caption_font())
+                if font_path is None:
+                    finding['reason'] = 'overlay_font_unavailable'
+                    continue
+                font = ImageFont.truetype(str(font_path), max(18, width // 13))
+                if font.getlength(item['text']) > width * 0.8:
+                    finding['reason'] = 'overlay_text_too_wide'
+                    continue
+                ImageDraw.Draw(image).text((width // 2, width * 3 // 4), item['text'], font=font,
+                                           anchor='mm', fill='white', stroke_width=2, stroke_fill='black')
+            image.save(badge)
+        except (OSError, ValueError):
+            finding['reason'] = 'overlay_image_unavailable'
+            continue
+        output = os.path.join(work, f'product_{index}_{number}.mp4')
+        graph = f"[0:v][1:v]overlay={x}:{y}:enable='gte(t,{start:.6f})*lt(t,{end:.6f})'[v]"
+        run_ff(ff, ['-i', shot, '-i', badge, '-filter_complex', graph, '-map', '[v]', '-map', '0:a',
+                    '-c:v', 'libx264', '-crf', '18', '-preset', 'fast', '-c:a', 'copy', output], 'product overlay')
+        shot = output
+        finding.update(status='applied', x=x, y=y, width=width, start_seconds=start, end_seconds=end)
+    return shot
+
+
 def apply_cutaway(ff, fp, base, shot, duration, cutaway, index, work):
     if not isinstance(cutaway, dict) or set(cutaway) != {'file', 'start', 'dur', 'at'}:
         raise Stop(f'FILM_CUTAWAY_INVALID: clip {index + 1}', 2)
@@ -589,7 +663,7 @@ def store_caption_font():
 
 
 def pick_font(job, text):
-    if job.get('script_rules_revision') in ('64', '65'):
+    if job.get('script_rules_revision') in ('64', '65', '81'):
         return store_caption_font()
     if job.get("font"):
         return job["font"]
@@ -603,7 +677,7 @@ def store_script_caption(text, font, bottom=400):
 
 
 @lru_cache(maxsize=8)
-def store_font_measure(font):
+def store_font_path(font):
     windows_fonts = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts'
     paths = {'Microsoft YaHei': windows_fonts / 'msyhbd.ttc', 'Microsoft JhengHei': windows_fonts / 'msjhbd.ttc',
              'Arial': windows_fonts / 'arialbd.ttf', 'PingFang SC': Path('/System/Library/Fonts/PingFang.ttc')}
@@ -618,6 +692,14 @@ def store_font_measure(font):
                                             check=True, timeout=6).stdout.strip())
         except (OSError, subprocess.SubprocessError):
             return None
+    return candidate
+
+
+@lru_cache(maxsize=8)
+def store_font_measure(font):
+    candidate = store_font_path(font)
+    if candidate is None:
+        return None
     try:
         from PIL import ImageFont
         return ImageFont.truetype(str(candidate), 87).getlength
@@ -636,7 +718,7 @@ def write_ass(path, job, cues, card_span, font):
            "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding")
     style = u"Style: %s,{f},%d,%s,%s,%s,&H00000000,-1,0,0,0,100,100,0,0,1,%d,0,%d,60,60,%d,1\n"
     head = u"[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, %s\n" % (W, H, fmt)
-    revision64 = job.get('script_rules_revision') in ('64', '65')
+    revision64 = job.get('script_rules_revision') in ('64', '65', '81')
     if revision64:
         size, bottom = 87, round(H * 400 / 1920)
     store_film = job.get('film_profile') == 'store_v2' or revision64
@@ -691,7 +773,8 @@ def write_ass(path, job, cues, card_span, font):
         card_style = 'Closing' if overlay else 'Card'
         if overlay:
             try:
-                story_overlay = job.get('script_rules_revision') == '65' and job.get('story_narrative') is True
+                story_overlay = (job.get('script_rules_revision') == '81'
+                                 or (job.get('script_rules_revision') == '65' and job.get('story_narrative') is True))
                 lines = [safe_subtitle_text(x, W, H, 80, job.get('closing_overlay_top', 220), 16,
                                             max_lines=2 if story_overlay else 1, allow_shrink=False,
                                             measure=store_font_measure(font) if story_overlay else None)
@@ -769,7 +852,7 @@ def validate_job(job):
         top = job.get('closing_overlay_top', 220)
         if (job.get('end_card') or not isinstance(lines, list) or not 1 <= len(lines) <= 3
                 or not all(isinstance(line, str) and line.strip()
-                           and len(line) <= (120 if job.get('story_narrative') is True else 24) for line in lines)
+                           and len(line) <= (120 if job.get('story_narrative') is True or job.get('script_rules_revision') == '81' else 24) for line in lines)
                 or type(top) is not int or not 150 <= top <= 380):
             raise Stop('FILM_CLOSING_OVERLAY_INVALID: use short lines in the upper safe area', 2)
     if 'speech_language' in job and not isinstance(job['speech_language'], str):
@@ -1071,9 +1154,24 @@ def main():
     store_film = quality_policy.store_job(job)
     if store_film:
         job['film_profile'] = 'store_v2'
-    revision64 = store_film and job.get('script_rules_revision') in ('64', '65')
+    revision64 = store_film and job.get('script_rules_revision') in ('64', '65', '81')
     revision65 = store_film and job.get('script_rules_revision') == '65'
     story_narrative = revision65 and job.get('story_narrative') is True
+    storyboard81 = store_film and job.get('script_rules_revision') == '81'
+    if storyboard81:
+        from store_storyboard import validate_film, validate_overlays
+        overlay_report = []
+        try:
+            validate_film(job.get('clips'), job.get('speech_language'), job.get('reversals'))
+            validate_overlays(job['clips'])
+        except ValueError as exc:
+            raise Stop(str(exc), 2) from exc
+        if job.get('music') or job.get('end_card') or not job.get('closing_overlay'):
+            raise Stop('FILM_81_CLOSING_OR_AUDIO_INVALID: use closing_overlay and optional ambience', 2)
+        if any(clip.get('cutaway') for clip in job['clips']):
+            raise Stop('FILM_81_USE_PRODUCT_OVERLAYS', 2)
+        job['badge'] = 'ThinkNova 生成 · Made with ThinkNova'
+        job['quality_policy'] = quality_policy.store_policy()
     if store_film:
         from render.native_dialogue import inspect_store_clip, script_lines
     thermal_warnings = []
@@ -1106,8 +1204,8 @@ def main():
     if revision64:
         if job.get('srt'):
             raise Stop('FILM_STORE_USE_SCRIPT_DIALOGUE: store subtitles are derived from dialogue', 2)
-        max_lines = 8 if revision65 or standard_production else 6
-        minimum_lines = 0 if story_narrative else (1 if standard_production else 4)
+        max_lines = 15 if storyboard81 else (8 if revision65 or standard_production else 6)
+        minimum_lines = 0 if story_narrative else (1 if standard_production or storyboard81 else 4)
         for index, clip in enumerate(job.get('clips', []), 1):
             lines = clip.get('dialogue')
             if story_narrative:
@@ -1136,16 +1234,17 @@ def main():
     if store_film:
         job.update(film=True, font_size=90, subtitle_bottom=12, subtitle_style='outline')
         from store_film import validate_beats
-        if job.get('film_schema_version') == 3:
-            counts = (3, 4) if job.get('film_type') == 'explainer' else (1, 2)
-            if not job.get('short_dialogue_seconds') or job.get('dialogue_segment_count') not in counts:
-                raise Stop('FILM_DIALOGUE_SEGMENTS_INVALID', 2)
-        else:
-            try:
-                validate_beats(job.get('clips', []), job.get('film_type'))
-            except ValueError as exc:
-                raise Stop(str(exc), 2) from exc
-        for key in (('featured_service',) if job.get('script_rules_revision') in ('59', '60', '64', '65') else ('shop_name', 'featured_service')):
+        if not storyboard81:
+            if job.get('film_schema_version') == 3:
+                counts = (3, 4) if job.get('film_type') == 'explainer' else (1, 2)
+                if not job.get('short_dialogue_seconds') or job.get('dialogue_segment_count') not in counts:
+                    raise Stop('FILM_DIALOGUE_SEGMENTS_INVALID', 2)
+            else:
+                try:
+                    validate_beats(job.get('clips', []), job.get('film_type'))
+                except ValueError as exc:
+                    raise Stop(str(exc), 2) from exc
+        for key in (('featured_service',) if job.get('script_rules_revision') in ('59', '60', '64', '65', '81') else ('shop_name', 'featured_service')):
             if not isinstance(job.get(key), str) or not job[key].strip():
                 raise Stop(f'FILM_PROFILE_REQUIRED: {key}', 2)
     validate_job(job)
@@ -1270,7 +1369,7 @@ def main():
             if not planned and job.get('end_card'):
                 minimum -= float(job['end_card'].get('dur') or 2.2)
             budget = max(0.0, sum(dur for _, dur in prepared) - minimum - 0.08)
-            if story_narrative:
+            if story_narrative or storyboard81:
                 source_seconds = sum(dur for _, dur in prepared)
                 budget = max(0.0, source_seconds - 37.5 - 0.08)
             if revision65:
@@ -1300,6 +1399,9 @@ def main():
                 if start or end < dur or internal_cuts[i]:
                     shot = trim_store_dialogue(ff, shot, start, end, internal_cuts[i], wk, i)
                     dur = edited_timestamp(end, start, internal_cuts[i])
+            if storyboard81 and c.get('product_overlays'):
+                shot = apply_product_overlays(ff, base, shot, resolve(base, c['file']), c['product_overlays'],
+                                              c.get('start', 0), start, end, internal_cuts[i], i, wk, overlay_report)
             if 'cutaway' in c:
                 shot = apply_cutaway(ff, fp, base, shot, dur, c['cutaway'], i, wk)
             parts.append(shot)
@@ -1400,7 +1502,7 @@ def main():
             parts.append(shot)
             card_span = (t, t + dur)
             t += dur
-        if job.get('short_dialogue_seconds'):
+        if job.get('short_dialogue_seconds') and not storyboard81:
             planned = job['short_dialogue_seconds']
             count = job.get('dialogue_segment_count', 1)
             explainer = job.get('film_type') == 'explainer'
@@ -1436,7 +1538,12 @@ def main():
         if music:
             print("Adding music ...")
             cur = add_music(ff, cur, music, job.get("music_db", -22), t, wk)
-        media_speed = 1.25 if story_narrative else 1.0
+        if storyboard81 and job.get('ambience'):
+            ambience = resolve(base, job['ambience'])
+            if not os.path.isfile(ambience):
+                raise Stop('FILM_81_AMBIENCE_MISSING', 2)
+            cur = add_music(ff, cur, ambience, -32, t, wk)
+        media_speed = 1.25 if story_narrative or storyboard81 else 1.0
         source_edit_seconds = t
         if media_speed != 1.0:
             cur = render_final_playback(ff, cur, os.path.join(wk, 'final-playback.mp4'), media_speed)
@@ -1450,6 +1557,12 @@ def main():
             segment_boundaries = [value / media_speed for value in segment_boundaries]
             for edit in edit_report:
                 edit['final_timeline_start'] = round(edit['timeline_start'] / media_speed, 3)
+            if storyboard81:
+                for overlay in overlay_report:
+                    if overlay['status'] == 'applied':
+                        boundary = segment_boundaries[overlay['clip'] - 2] if overlay['clip'] > 1 else 0
+                        for edge in ('start', 'end'):
+                            overlay[f'film_{edge}_seconds'] = round(boundary + overlay[f'{edge}_seconds'] / media_speed, 3)
         srt = None
         words = u"".join(c["text"] for c in cues) + u"".join(job.get("end_card", {}).get("lines", [])) + (job.get("badge") or u"")
         if job.get('closing_overlay'):
@@ -1471,7 +1584,7 @@ def main():
         STAGE = "check"
         print("Checking ...")
         options = {'outro_start': (card_span[0] if card_span else t) if job.get('film') else None,
-                   'speech_language': job.get('speech_language'), 'max_dur': job.get('max_dur'),
+                   'speech_language': job.get('speech_language'), 'max_dur': 60 if storyboard81 else job.get('max_dur'),
                    'no_outro': bool(job.get('film') and not card_span),
                    'explainer_preview': bool(job.get('explainer_preview') or job.get('film_type') == 'explainer'),
                    'separate_end_card': bool(job.get('end_card'))}
@@ -1491,6 +1604,8 @@ def main():
                   'subtitle_timing': ('estimated_unverified' if relaxed and caption_alignment_pending else 'review_required' if caption_alignment_pending else 'asr_estimated' if caption_alignment_estimated
                                       else 'aligned' if caption_alignment_used
                                       else 'provided' if job.get('srt') else 'estimated' if cues else 'not_applicable')}
+        if storyboard81:
+            result.update(product_overlays=overlay_report, source_storyboard_revision='81')
         if store_film:
             result.update(duration_seconds=probe(fp, out)[0], final_playback_rate=media_speed,
                           source_edit_seconds=round(source_edit_seconds, 3))

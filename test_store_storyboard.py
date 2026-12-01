@@ -1,0 +1,116 @@
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from store_storyboard import select_topics, validate_film, validate_overlays
+
+
+def segment(speaker):
+    return {'planned_seconds': 15, 'dialogue': [{'speaker': speaker, 'text': 'Try it.'}],
+            'storyboard': [{'start_seconds': 0, 'end_seconds': 15, 'framing': 'wide',
+                            'action': 'Opens the box', 'sound': 'Paper', 'dialogue_indexes': [1]}]}
+
+
+class StoryboardTests(unittest.TestCase):
+    def test_whole_film_requires_two_ordered_turns_and_multiple_characters(self):
+        segments = [segment('Guest'), segment('Staff'), segment('Guest')]
+        turns = [{'shot': 1, 'result': 'A box opens'}, {'shot': 2, 'result': 'An old shoe is inside'}]
+        validate_film(segments, 'en', turns)
+        with self.assertRaisesRegex(ValueError, 'FILM_81_REVERSALS_INVALID'):
+            validate_film(segments, 'en', turns[:1])
+        segments[2]['storyboard'][0]['dialogue_indexes'] = [2]
+        with self.assertRaisesRegex(ValueError, 'segment 3 shot 1'):
+            validate_film(segments, 'en', turns)
+
+    def test_topics_skip_repeats_and_expired_cards(self):
+        base = {'grid_cell': 1, 'audience': 'parents', 'scene': 'court', 'concern': 'fit',
+                'selling_point': 'size', 'opening': 'runs', 'story': 'misunderstanding'}
+        card = {'id': 'old', 'category': 'peer', 'summary': 'Review', 'source': 'example',
+                'selling_point': 'fit', 'source_date': '2026-11-01', 'expires_on': '2026-11-08',
+                'editorial_check': 'pass'}
+        next_topic = {**base, 'grid_cell': 2, 'scene': 'shop', 'opening': 'waits', 'card_id': 'old'}
+        result = select_topics({'date': '2026-12-01', 'cards': [card], 'previous': base,
+                                'candidates': [base, next_topic, {**base, 'grid_cell': 3}]})
+        self.assertEqual(result['active_cards'], [])
+        self.assertEqual(result['selected'], {**next_topic, 'card_id': None})
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'Local FFmpeg unavailable')
+    def test_overlay_uses_reviewed_space_and_retains_original_audio(self):
+        from PIL import Image
+        from render.assemble import apply_product_overlays, file_digest, probe, render_final_playback
+
+        with tempfile.TemporaryDirectory(prefix='ThinkNova 素材 ') as directory:
+            root = Path(directory)
+            video = root / '原片 A.mp4'
+            Image.new('RGB', (200, 200), 'red').save(root / '细节图.png')
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=1080x1920:r=30:d=2',
+                            '-f', 'lavfi', '-i', 'sine=440:duration=2', '-c:v', 'libx264', '-c:a', 'aac',
+                            str(video)], check=True, timeout=30)
+            item = {'kind': 'detail', 'file': '细节图.png', 'shape': 'circle', 'width': 200,
+                    'corner': 'top_left', 'start_seconds': .2, 'end_seconds': 1.5}
+            validate_overlays([{'product_overlays': [item]}])
+            report = []
+            args = ('ffmpeg', directory, str(video), str(video), [item], 0, 0, 2, [], 0, directory, report)
+            self.assertEqual(apply_product_overlays(*args), str(video))
+            self.assertEqual(report[0]['reason'], 'placement_review_unavailable')
+            item['placement_review'] = {'source_sha256': file_digest(video), 'start_seconds': .2,
+                                        'end_seconds': 1.5, 'occupied_regions': [[0, 0, 400, 500]]}
+            output = apply_product_overlays(*args)
+            self.assertEqual(report[-1]['status'], 'applied')
+            self.assertGreater(report[-1]['x'], 500)
+            faster = root / '1.25倍.mp4'
+            render_final_playback('ffmpeg', output, str(faster), 1.25)
+            duration, _, has_audio = probe('ffprobe', str(faster))
+            self.assertAlmostEqual(duration, 1.6, delta=.07)
+            self.assertTrue(has_audio)
+            from array import array
+            wav = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', '0.4', '-i', str(faster),
+                                           '-t', '0.25', '-f', 's16le', '-ac', '1', '-ar', '16000', '-'])
+            samples = array('h', wav)
+            positive_crossings = sum(a <= 0 < b for a, b in zip(samples, samples[1:]))
+            self.assertAlmostEqual(positive_crossings * 4, 440, delta=12)
+
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'Local media tools unavailable')
+    def test_revision81_assemble_converts_source_dialogue_to_final_time_once(self):
+        import json
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from render import assemble
+
+        with tempfile.TemporaryDirectory(prefix='ThinkNova 逐镜 ') as directory:
+            root = Path(directory)
+            source = root / '样片 01.mp4'
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x284:rate=24',
+                            '-f', 'lavfi', '-i', 'sine=440:sample_rate=48000', '-t', '15',
+                            '-c:v', 'libx264', '-c:a', 'aac', str(source)], check=True, timeout=30)
+            clips = [{**segment(speaker), 'file': source.name, 'task_id': f'task_store_81_{index}'}
+                     for index, speaker in enumerate(('Guest', 'Staff', 'Guest'), 1)]
+            job = root / 'job.json'
+            job.write_text(json.dumps({
+                'film': True, 'film_profile': 'store_v2', 'script_rules_revision': '81', 'speech_language': 'en',
+                'featured_service': 'Shoes', 'closing_overlay': ['Stop by our shop'], 'out': 'result.mp4', 'clips': clips,
+                'reversals': [{'shot': 1, 'result': 'A box opens'}, {'shot': 2, 'result': 'An old shoe is inside'}],
+            }), encoding='utf-8')
+            speech = [SimpleNamespace(words=[SimpleNamespace(word='Try it', start=.25, end=14.5)])]
+            def checked(_ff, _fp, candidate, _srt, options):
+                self.assertEqual(options['final_playback_rate'], 1.25)
+                self.assertEqual(options['max_dur'], 60)
+                return True, [], str(Path(candidate).with_suffix('.jpg')), ''
+
+            with patch.object(sys, 'argv', ['assemble.py', str(job), '--json']), \
+                    patch('speech_recovery.recognize', return_value=(speech, None)), \
+                    patch.object(assemble, 'run_delivery_check', side_effect=checked), \
+                    patch.object(assemble, 'emit') as emit:
+                self.assertEqual(assemble.main(), 0)
+            result = emit.call_args.args[0]
+            self.assertAlmostEqual(result['duration_seconds'], result['source_edit_seconds'] / 1.25, delta=.16)
+            self.assertGreater(result['duration_seconds'], 30)
+            self.assertLess(result['duration_seconds'], 40)
+            cues = assemble.parse_srt(str(root / 'result.srt'))
+            self.assertEqual([item['text'] for item in cues], ['Try it.'] * 3)
+            self.assertTrue(all(cue['end'] < result['duration_seconds'] for cue in cues))
