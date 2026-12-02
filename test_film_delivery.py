@@ -45,6 +45,29 @@ class DownloadTests(unittest.TestCase):
                 self.assertFalse(path.with_suffix('.part').exists())
             return opener
 
+    def test_chinese_path_download_decodes_real_media(self):
+        import shutil
+        import subprocess
+
+        if not shutil.which('ffmpeg'):
+            self.skipTest('FFmpeg is unavailable')
+        with tempfile.TemporaryDirectory(prefix='ThinkNova 中文目录 ') as directory:
+            root = Path(directory)
+            fixture = root / '模拟源片.mp4'
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=64x64:d=1',
+                            '-c:v', 'libx264', str(fixture)], check=True, timeout=20)
+            content = fixture.read_bytes()
+            midpoint = len(content) // 2
+            opener = Mock()
+            opener.open.side_effect = [Response(content[:midpoint], len(content)),
+                Response(content[midpoint:], len(content) - midpoint, 206,
+                         f'bytes {midpoint}-{len(content)-1}/{len(content)}')]
+            target = root / '视频 01.mp4'
+            with patch.object(media_download.urllib.request, 'build_opener', return_value=opener):
+                media_download.download(self.url, target, 'task_test')
+            self.assertEqual(target.read_bytes(), content)
+            self.assertFalse(target.with_suffix('.part').exists())
+
     def test_complete_and_500_recovery(self):
         self.run_download([Response(b'abcd', 4)])
         self.run_download([HTTPError(self.url, 500, '', {}, None), Response(b'abcd', 4)])

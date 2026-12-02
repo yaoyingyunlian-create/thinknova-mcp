@@ -1148,6 +1148,8 @@ def main():
         return recheck(argv[1], overwrite)
     job, base = load_job(argv)
     try:
+        from store_storyboard import use_quoted_revision
+        use_quoted_revision(job)
         quality_policy.check_film_audio_inputs(job)
     except ValueError as exc:
         raise Stop(str(exc), 2) from exc

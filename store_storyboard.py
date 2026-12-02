@@ -11,6 +11,24 @@ def _error(field, segment=None, shot=None):
     raise ValueError(f'FILM_81_{field.upper()}_INVALID:{location}')
 
 
+def use_quoted_revision(job):
+    """A saved receipt can identify either the compatible or the storyboard contract."""
+    clips = job.get('clips', job.get('segments'))
+    if not isinstance(clips, list) or not clips:
+        return
+    records = [clip.get('generation_quote', {}) if isinstance(clip, dict) else {} for clip in clips]
+    if any(not isinstance(record, dict) for record in records):
+        _error('quote_revision')
+    versions = [record['script_rules_revision'] for record in records if 'script_rules_revision' in record]
+    if not versions:
+        return
+    if any(version not in ('64', '65', '81') for version in versions) or len(set(versions)) != 1:
+        _error('quote_revision')
+    if len(versions) != len(clips) and job.get('script_rules_revision') != versions[0]:
+        _error('quote_revision')
+    job['script_rules_revision'] = versions[0]
+
+
 def validate_segment(clip, segment, language):
     shots = clip.get('storyboard')
     lines = clip.get('dialogue')

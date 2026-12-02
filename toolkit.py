@@ -437,6 +437,9 @@ def main() -> int:
                 raise ValueError('FILM_SCRIPT_DRAFT_REQUIRED')
             if job_path and job_path.is_file():
                 draft = json.loads(job_path.read_text(encoding='utf-8-sig'))
+                if isinstance(draft, dict):
+                    from store_storyboard import use_quoted_revision
+                    use_quoted_revision(draft)
                 if isinstance(draft, dict) and draft.get('script_rules_revision') == '81':
                     from store_storyboard import validate_film
                     validate_film(draft.get('segments', draft.get('clips')), draft.get('speech_language'),

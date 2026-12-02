@@ -9,9 +9,15 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 新门店片在服务端返回 defaults_revision=81 时读取 [81 号规则](../../rules/门店成片_81.md) 和项目本地资料。先给三个九宫格选题，默认第一项，并查上一条的格子、场景、开场。每周用客户 AI 助理补本地题材卡，沿用已登录平台；批次先查最多四个词，遇验证立即停止此平台并转用其他平台或已有有效卡。保持窗口可见。平台搜不到也继续从店铺资料做片。题材卡可保存在客户目录的 topic-library.json；卡片字段为 id、category（peer / meme / public_news）、summary、source、source_date、expires_on、selling_point、editorial_check（通过红线自查才填 pass）。执行 film-topics input.json 时提供当地 date、cards、上一步的 previous 及三个 candidates。候选填 grid_cell（1–9）、audience、scene、concern、selling_point、opening、story 和可选 card_id。用 selected 开工，过期卡从 active_cards 排除。
 
-按「设定 + 逐镜」编剧。例如修鞋店先让顾客当面质疑脱胶，店员弯折鞋底揭示问题在旧胶层，修完再让顾客下台阶试走，发现准备丢掉的鞋还能日常穿；最后给店名和一个已确认的行动。每段 15 秒，填写连续的 storyboard 数组，镜头写 start_seconds、end_seconds、framing、action、sound 和 dialogue_indexes（从 1 起）。成片 job 设 script_rules_revision 为 81，按全片镜头顺序记录 reversals（shot、result），各段标明 planned_seconds 为 15。至少两名说话角色和两次反转。同一份对白用于报价、建单与剪辑。带 quote_id 时用同工具、原 client_request_id 和已确认 max_credits 建单。原任务继续按原快照和请求号。
+按「设定 + 逐镜」编剧。例如修鞋店先让顾客当面质疑脱胶，店员弯折鞋底揭示问题在旧胶层，修完再让顾客下台阶试走，发现准备丢掉的鞋还能日常穿；最后给店名和一个已确认的行动。每段 15 秒，填写连续的 storyboard 数组，镜头写 start_seconds、end_seconds、framing、action、sound 和 dialogue_indexes（从 1 起）。成片 job 设 script_rules_revision 为 81，按全片镜头顺序记录 reversals（shot、result），各段标明 planned_seconds 为 15。至少两名说话角色和两次反转。同一份对白用于报价、建单与剪辑。带 quote_id 时用同工具、原 client_request_id 和已确认 max_credits 建单。原任务继续按原快照和请求号。旧客户端不带 storyboard、也不声明 script_rules_revision 时可沿用原普通门店契约。报价返回的 script_rules_revision 才是这条作品的实用修订；可将该字段保存在各 clip 的 generation_quote 中，预检和剪辑自动使用，一条作品不能混用修订。只为新版额外提交 script_rules_revision: "81"。
 
-For new store films, read the revision 81 rules and local project materials. Prepare three nine-grid options, choose the first by default and vary the cell, location and opening. Keep an expiring local topic library; skip unavailable platforms and proceed with confirmed shop facts. Plan three or four 15-second scenes with an ordered storyboard, two speaking characters and two reversals. Use the same dialogue for quote, creation and editing. Preserve the original record when resuming an existing film.
+For new store films, read the revision 81 rules and local project materials. Prepare three nine-grid options, choose the first by default and vary the cell, location and opening. Keep an expiring local topic library; skip unavailable platforms and proceed with confirmed shop facts. Write every revision 81 store film as a short drama with an opposing character. Use three or four 15-second scenes with an ordered storyboard, two speaking characters and two reversals. Respond to the objection with one selling point per line, and leave a question or expectation at the end of each scene. Use the same dialogue for quote, creation and editing. Preserve the original record when resuming an existing film.
+
+## 报价引用 / Quote references
+
+81 号三图线路可用两张图：reference_asset_ids: ["asset_first", "asset_cast"]，continuity_asset_id: "asset_cast"。首帧置首，人物图须在当前账户及项目内授权。整条片复用同一 32 位十六进制 film_run_id 和人物图，每段使用不同的稳定 client_request_id 和从 1 起的 film_segment_number；film_segment_count 为 3 或 4。旧线路两图示例省略 reference_roles。首帧实际比例的容差是 abs(width / height - 9/16) ≤ 0.003。其余参考图若有独立比例范围，以该线路的报价与素材诊断为准。
+
+On a legacy three-image route, place the actual first frame first and the approved cast board second, and use the same cast asset as continuity_asset_id across the film. The two-image example omits reference_roles. Keep one film_run_id per film and a distinct stable request ID per segment. A legacy request omits both storyboard and script_rules_revision. Save the quote's actual script_rules_revision with each clip under generation_quote so preflight and editing use the corresponding contract. Use a measured first frame within 0.003 of 9:16.
 
 ## 通用素材与恢复 / Shared references and recovery
 
@@ -31,14 +37,14 @@ For new store films, read the revision 81 rules and local project materials. Pre
 
 ## 设定＋逐镜示例 / Setting and shots
 
-用虚构的榆木修鞋店举例。同一场景可安排证据镜头和人物反应。先按计划规格给动作、换人和反应留空间。报价返回的时长有变化时，重新分配镜头，再用同一稿报价。对手和反击适合夸张短剧，普通题材可用顾客真实的犹豫开场，第一句由一个角色向另一个角色提出具体麻烦或质疑。
+用虚构的榆木修鞋店举例。同一场景可安排证据镜头和人物反应。先按计划规格给动作、换人和反应留空间。报价返回的时长有变化时，重新分配镜头，再用同一稿报价。81 号门店片每条都按短剧写，都要有提出质疑的对手。第一句由一个角色向另一个角色提出具体麻烦或质疑。卖点在回应质疑时说，一个卖点一句。每段留一个「接下来会怎样」。下表只演示其中一段的分镜写法。
 
 **设定 / Setting**：店员短发、深蓝围裙，顾客下班经过，手里拎着开胶的鞋。开场摆出具体麻烦，结果展示鞋底贴合。提交视频提示词时用「镜头编号＋预计时间＋景别」写可见画面，逐句原文按同序放入 `dialogue`。字幕取同一份稿，按取回视频的实测对白定位。
 
 | 镜头 | 画面 | 对白 |
 | --- | --- | --- |
-| 镜头 1 · 0–3 秒 · 特写 | 顾客刚迈步，鞋底翘起，赶紧停下并转向店员。 | 顾客：师傅，这鞋底开了，明早还得穿，来得及吗？ |
-| 镜头 2 · 3–7 秒 · 中近景 | 店员接鞋，指给顾客看开胶的边。 | 店员：鞋底还能用，我把松开的边重新贴好。 |
+| 镜头 1 · 0–3 秒 · 特写 | 顾客刚迈步，鞋底翘起，赶紧停下并转向店员。 | 顾客：鞋底开了，明早还来得及穿吗？ |
+| 镜头 2 · 3–7 秒 · 中近景 | 店员接鞋，指给顾客看开胶的边。 | 店员：鞋底还能用，我把松边贴牢。 |
 | 镜头 3 · 7–10 秒 · 手部近景 | 店员清理松边，把鞋底压合。 | 无对白，保留操作。 |
 | 镜头 4 · 10–12 秒 · 中景 | 顾客接过修好的鞋，弯折鞋尖，看鞋底仍贴合。 | 顾客：这下鞋底不翘了。 |
 | 镜头 5 · 12–15 秒 · 中近景 | 店员放回鞋，把示例收尾字叠在正常画面上。 | 店员：榆木修鞋，私信发「鞋底」。 |

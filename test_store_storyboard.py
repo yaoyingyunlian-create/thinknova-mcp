@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from store_storyboard import select_topics, validate_film, validate_overlays
+from store_storyboard import select_topics, use_quoted_revision, validate_film, validate_overlays
 
 
 def segment(speaker):
@@ -14,6 +14,15 @@ def segment(speaker):
 
 
 class StoryboardTests(unittest.TestCase):
+    def test_assembly_uses_saved_quote_revision_and_refuses_mixed_clips(self):
+        legacy = {'generation_quote': {'script_rules_revision': '64'}}
+        revised = {'generation_quote': {'script_rules_revision': '81'}}
+        job = {'script_rules_revision': '81', 'clips': [legacy, legacy]}
+        use_quoted_revision(job)
+        self.assertEqual(job['script_rules_revision'], '64')
+        with self.assertRaisesRegex(ValueError, 'FILM_81_QUOTE_REVISION_INVALID'):
+            use_quoted_revision({'clips': [legacy, revised]})
+
     def test_whole_film_requires_two_ordered_turns_and_multiple_characters(self):
         segments = [segment('Guest'), segment('Staff'), segment('Guest')]
         turns = [{'shot': 1, 'result': 'A box opens'}, {'shot': 2, 'result': 'An old shoe is inside'}]
