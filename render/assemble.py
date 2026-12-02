@@ -766,7 +766,8 @@ def write_ass(path, job, cues, card_span, font):
         else:
             primary = safe_subtitle_text(cue['text'], W, H, size, upper, padding)
         rows.append(f'Dialogue: 0,{start},{end},Sub,,0,0,{upper},,{primary}')
-    if job.get("badge"):
+    legacy_brand_badge = job.get('script_rules_revision') == '81' and job.get('badge') == 'ThinkNova 生成 · Made with ThinkNova'
+    if job.get("badge") and not legacy_brand_badge:
         rows.append(u"Dialogue: 0,%s,%s,Badge,,0,0,0,,%s" % (ass_time(0), ass_time(card_span[0] if card_span else job["_total"]), ass_escape(job["badge"])))
     if card_span:
         overlay = job.get('closing_overlay')
@@ -1172,7 +1173,6 @@ def main():
             raise Stop('FILM_81_CLOSING_OR_AUDIO_INVALID: use closing_overlay and optional ambience', 2)
         if any(clip.get('cutaway') for clip in job['clips']):
             raise Stop('FILM_81_USE_PRODUCT_OVERLAYS', 2)
-        job['badge'] = 'ThinkNova 生成 · Made with ThinkNova'
         job['quality_policy'] = quality_policy.store_policy()
     if store_film:
         from render.native_dialogue import inspect_store_clip, script_lines
