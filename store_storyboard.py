@@ -113,7 +113,7 @@ def validate_overlays(clips):
                     or not 0 <= start < end <= 15
                     or item.get('corner') not in ('top_left', 'top_right', 'bottom_left', 'bottom_right')
                     or type(item.get('width')) is not int or not 160 <= item['width'] <= 400
-                    or item.get('shape') not in ('circle', 'rounded')
+                    or item.get('shape') not in ('circle', 'rounded', 'original')
                     or not isinstance(item.get('file'), str) or not item['file'].strip()
                     or not isinstance(item.get('text', ''), str) or len(item.get('text', '')) > 32
                     or (review is not None and not isinstance(review, dict))):

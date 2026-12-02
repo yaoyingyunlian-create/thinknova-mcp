@@ -69,6 +69,16 @@ class StoryboardTests(unittest.TestCase):
             output = apply_product_overlays(*args)
             self.assertEqual(report[-1]['status'], 'applied')
             self.assertGreater(report[-1]['x'], 500)
+            logo = Image.new('RGBA', (200, 50))
+            logo.paste((255, 0, 0, 255), (3, 2, 197, 48))
+            logo.save(root / 'logo.png')
+            item.update(file='logo.png', shape='original', kind='closing')
+            validate_overlays([{'product_overlays': [item]}])
+            output = apply_product_overlays(*args)
+            self.assertEqual(report[-1]['status'], 'applied')
+            with Image.open(root / 'product_0_1.png') as stamp:
+                self.assertEqual(stamp.getbbox(), (3, 77, 197, 123))
+                self.assertEqual(stamp.getpixel((100, 100)), (255, 0, 0, 255))
             faster = root / '1.25倍.mp4'
             render_final_playback('ffmpeg', output, str(faster), 1.25)
             duration, _, has_audio = probe('ffprobe', str(faster))

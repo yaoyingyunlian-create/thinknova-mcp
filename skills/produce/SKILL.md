@@ -11,6 +11,12 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 Before creating the first frame, describe the setting, staff role, clothing and what each person holds, using the shop facts and the shot action. Prefer approved shop and staff references. Without a uniform reference, use plausible role-appropriate clothing without inventing branded uniforms or credentials. Keep props that serve the action or were requested by the customer; describe where empty hands rest. Before quoting the video, inspect the actual first frame without captions. If distracting props or clothing suggest another business, correct that frame and carry the confirmed look into subsequent shots. A beauty customer may hold the featured product; a grocery shopper may need a basket, and a cook may wear an apron. Preserve intentional contrasts specified by the customer.
 
+## 客户品牌 / Customer branding
+
+客户品牌露出可选。优先从项目知识库取已确认的品牌名（含大小写与拼写），可自然用于对白或片尾；从本项目素材库选已获准使用的官方 Logo，在剪辑时短暂叠加原图，保持比例、颜色和透明背景，避开脸、产品重点和字幕。已有包装或招牌清楚露出品牌时无需重复。仅有品牌名可只用文字，没有合适资料就照常出片。沿用客户对品牌露出的偏好，不让生成模型重画 Logo。 修订 81 使用现有 product_overlays，shape 填 original，沿用贴图时段、数量和避让规则。
+
+Customer branding is optional. Use the verified project brand name with its approved spelling in dialogue or closing text. If appropriate, briefly overlay the approved original logo from the project library during editing, preserving its proportions, colors and transparency and keeping faces, key product details and captions clear. Skip redundant branding if the packaging or sign already identifies the brand. A verified name alone is sufficient; proceed without branding if neither asset is available. Honor project preferences and do not ask the generator to redraw logos. For revision 81 use product_overlays with shape set to original, within the existing placement, timing and count limits.
+
 ## 修订 81 / Revision 81
 
 新门店片在服务端返回 defaults_revision=81 时读取 [81 号规则](../../rules/门店成片_81.md) 和项目本地资料。先给三个九宫格选题，默认第一项，并查上一条的格子、场景、开场。每周用客户 AI 助理补本地题材卡，沿用已登录平台；批次先查最多四个词，遇验证立即停止此平台并转用其他平台或已有有效卡。保持窗口可见。平台搜不到也继续从店铺资料做片。题材卡可保存在客户目录的 topic-library.json；卡片字段为 id、category（peer / meme / public_news）、summary、source、source_date、expires_on、selling_point、editorial_check（通过红线自查才填 pass）。执行 film-topics input.json 时提供当地 date、cards、上一步的 previous 及三个 candidates。候选填 grid_cell（1–9）、audience、scene、concern、selling_point、opening、story 和可选 card_id。用 selected 开工，过期卡从 active_cards 排除。

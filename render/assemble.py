@@ -352,14 +352,19 @@ def apply_product_overlays(ff, base, shot, source, overlays, raw_start, cut_star
         badge = os.path.join(work, f'product_{index}_{number}.png')
         try:
             with Image.open(resolve(base, item['file'])) as original:
-                image = ImageOps.fit(original.convert('RGBA'), (width, width))
-            alpha = Image.new('L', image.size)
-            mask = ImageDraw.Draw(alpha)
-            if item['shape'] == 'circle':
-                mask.ellipse((0, 0, width - 1, width - 1), fill=255)
-            else:
-                mask.rounded_rectangle((0, 0, width - 1, width - 1), radius=width // 10, fill=255)
-            image.putalpha(alpha)
+                if item['shape'] == 'original':
+                    mark = ImageOps.contain(original.convert('RGBA'), (width, width))
+                    image = Image.new('RGBA', (width, width))
+                    image.alpha_composite(mark, ((width - mark.width) // 2, (width - mark.height) // 2))
+                else:
+                    image = ImageOps.fit(original.convert('RGBA'), (width, width))
+                    alpha = Image.new('L', image.size)
+                    mask = ImageDraw.Draw(alpha)
+                    if item['shape'] == 'circle':
+                        mask.ellipse((0, 0, width - 1, width - 1), fill=255)
+                    else:
+                        mask.rounded_rectangle((0, 0, width - 1, width - 1), radius=width // 10, fill=255)
+                    image.putalpha(alpha)
             if item.get('text'):
                 font_path = store_font_path(store_caption_font())
                 if font_path is None:
