@@ -5,6 +5,10 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+只从 rules 合并客户明确要求的改动，勿将 effective_rules 的默认值存成偏好。登记已有明确用途授权的项目素材时，若连接声明 save_content_rules.operation=register_assets，只传 project_key、operation、authorization_reference 和 rules.authorized_asset_ids；缺该能力时继续使用已授权素材。将来源不明且实际妨碍当次拍摄的旧限制集中确认一次。
+
+Merge customer changes into stored rules only. Never copy effective defaults into preferences. For an already authorized project use, register only the project key, register_assets operation, authorization reference and asset IDs when the connector advertises that operation. Otherwise reuse approved assets. Ask once about unknown legacy restrictions only when they affect this film.
+
 ## 首帧场景与造型 / First-frame setting and styling
 
 做首帧前，按本店资料和本镜动作写清场所、岗位、服装和手里拿什么。优先使用已授权的实店及员工参考；缺工服照时，按岗位选朴素可信的着装，不虚构品牌制服或专业资质。只保留任务需要或客户指定的道具，写清空手时手放哪里。视频报价前检查实际首帧：遮住字幕也应看得出人物在什么店做什么；抢眼的无关道具或错装先改这一帧，再沿用已确认造型接镜。 例如美容咨询可让顾客拿本镜介绍的产品、顾问穿店内工作装；超市选购时购物篮合理，餐饮备餐时围裙合理。客户明确要求的剧情反差照原设定执行。
@@ -24,6 +28,10 @@ Customer branding is optional. Use the verified project brand name with its appr
 按「设定 + 逐镜」编剧。例如修鞋店先让顾客当面质疑脱胶，店员弯折鞋底揭示问题在旧胶层，修完再让顾客下台阶试走，发现准备丢掉的鞋还能日常穿；最后给店名和一个已确认的行动。每段 15 秒，填写连续的 storyboard 数组，镜头写 start_seconds、end_seconds、framing、action、sound 和 dialogue_indexes（从 1 起）。成片 job 设 script_rules_revision 为 81，按全片镜头顺序记录 reversals（shot、result），各段标明 planned_seconds 为 15。至少两名说话角色和两次反转。同一份对白用于报价、建单与剪辑。带 quote_id 时用同工具、原 client_request_id 和已确认 max_credits 建单。原任务继续按原快照和请求号。旧客户端不带 storyboard、也不声明 script_rules_revision 时可沿用原普通门店契约。报价返回的 script_rules_revision 才是这条作品的实用修订；可将该字段保存在各 clip 的 generation_quote 中，预检和剪辑自动使用，一条作品不能混用修订。只为新版额外提交 script_rules_revision: "81"。
 
 For new store films, read the revision 81 rules and local project materials. Prepare three nine-grid options, choose the first by default and vary the cell, location and opening. Keep an expiring local topic library; skip unavailable platforms and proceed with confirmed shop facts. Write every revision 81 store film as a short drama with an opposing character. Use three or four 15-second scenes with an ordered storyboard, two speaking characters and two reversals. Respond to the objection with one selling point per line, and leave a question or expectation at the end of each scene. Use the same dialogue for quote, creation and editing. Preserve the original record when resuming an existing film.
+
+每段一个主要地点，写清地点和动作。剧情可换场或回到先前地点；同场连续动作沿用实测尾帧。 花店三段示例：柜台接到急单 → 工作台换花材 → 取花处交给顾客。
+
+Give each segment one main location and an action. Change or revisit locations as the story requires; continue the same action from the observed last frame. Flower shop example: take a rush order at the counter, change stems at the workbench, then hand over the bouquet at pickup.
 
 ## 报价引用 / Quote references
 

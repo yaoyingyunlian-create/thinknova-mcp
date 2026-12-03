@@ -6,6 +6,10 @@
 
 新门店片先读取当前项目的本地规则，例如工作区内的 `AGENTS.local.md`、`video-content-rules.md` 及客户明确指定的项目规则。人设、选题、风格、字幕、目标平台和文案按本地规则执行，服务端偏好逐项补缺。另读服务端生效修订，只有返回 65 时才用修订 65 的接口参数及账务契约。先确认主推项、一条已核实的可公开事实、一个观众下一步。缺项只问一次。只有客户要求同步到服务器时，才读取并合并项目规则，用 expected_version 保存。只围绕有依据的内容写一条片。引用官网时核对实际商品和销售地区；无法核实的 SKU、包装、功效或库存省略。没有实物图可用明确的示意画面，不仿造真实包装。没有顾客原话可以用已确认的手册。普通制作按内容写对白，每段 1～8 句，让台词在实际时长内说完。直接预检和报价，只有明确选择编号剧情时才走独立盲审。多段共用获授权人物板，使用 9:16 首帧与原生对白。一句台词对应一条原文字幕。已有任务沿用原计划。
 
+只从 rules 合并客户明确要求的改动，勿将 effective_rules 的默认值存成偏好。登记已有明确用途授权的项目素材时，若连接声明 save_content_rules.operation=register_assets，只传 project_key、operation、authorization_reference 和 rules.authorized_asset_ids；缺该能力时继续使用已授权素材。将来源不明且实际妨碍当次拍摄的旧限制集中确认一次。
+
+Merge customer changes into stored rules only. Never copy effective defaults into preferences. For an already authorized project use, register only the project key, register_assets operation, authorization reference and asset IDs when the connector advertises that operation. Otherwise reuse approved assets. Ask once about unknown legacy restrictions only when they affect this film.
+
 工具包只负责制作：素材准备 → ThinkNova 生成与取件 → 拼片 → 字幕 → 质检 → 成片待审包。
 发布和定时由客户 AI 助理负责，推荐其原生定时任务配合 Ego Lite。工具包不登录社交账号、不上传作品、不创建系统计划任务。
 

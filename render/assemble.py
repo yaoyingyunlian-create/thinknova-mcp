@@ -985,6 +985,28 @@ def file_digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest() if hasattr(hashlib, 'file_digest') else hashlib.sha256(stream.read()).hexdigest()
 
 
+@contextlib.contextmanager
+def staged_artifact(source, target):
+    if os.name != 'nt':
+        yield source
+        return
+    # A same-volume move from a private mkdtemp directory retains its ACL.
+    # Create the file in the delivery directory so Windows inherits its ACL.
+    staging = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(os.path.abspath(target)),
+                                         prefix='.delivery-', delete=False) as output:
+            staging = output.name
+            with open(source, 'rb') as original:
+                shutil.copyfileobj(original, output)
+        if file_digest(source) != file_digest(staging):
+            raise Stop('Delivery copy failed integrity verification')
+        yield staging
+    finally:
+        if staging and os.path.exists(staging):
+            os.unlink(staging)
+
+
 def deliver(video, srt, sheet, output, options, result, warnings, overwrite, report=''):
     ensure_output_available(output, overwrite)
     _, target_srt, target_sheet, target_receipt, target_report = delivery_targets(output)
@@ -1000,23 +1022,26 @@ def deliver(video, srt, sheet, output, options, result, warnings, overwrite, rep
                        **{key: result[key] for key in ('script_rules_revision', 'story_narrative', 'toolkit_version',
                                                           'final_playback_rate', 'story_cadence', 'story_timing') if key in result},
                        **quality_policy.receipt(options.get('quality_policy', {}), warnings)}, stream)
-    # Clear any previous receipt before replacing the artifacts. A partial delivery
-    # cannot inherit a passing receipt from an earlier output.
-    if overwrite and os.path.isfile(target_receipt):
-        os.remove(target_receipt)
-    os.replace(video, output)
+    artifacts = [(video, output)]
     if srt:
-        os.replace(srt, target_srt)
-    elif overwrite and os.path.isfile(target_srt):
-        os.remove(target_srt)
+        artifacts.append((srt, target_srt))
     if os.path.isfile(sheet):
-        os.replace(sheet, target_sheet)
+        artifacts.append((sheet, target_sheet))
     if film:
-        os.replace(report_file, target_report)
-        os.replace(receipt, target_receipt)
+        artifacts.extend([(report_file, target_report), (receipt, target_receipt)])
+    with contextlib.ExitStack() as stack:
+        ready = [(stack.enter_context(staged_artifact(src, dst)), dst) for src, dst in artifacts]
+        if overwrite and os.path.isfile(target_receipt):
+            os.remove(target_receipt)
+        if not srt and overwrite and os.path.isfile(target_srt):
+            os.remove(target_srt)
+        if not film and overwrite and os.path.isfile(target_report):
+            os.remove(target_report)
+        # Publish the matching receipt last, only after every artifact is ready.
+        for staged, destination in ready:
+            os.replace(staged, destination)
+    if film:
         result.update(delivery_state='awaiting_review', film_receipt=target_receipt, check_report=target_report)
-    elif overwrite and os.path.isfile(target_report):
-        os.remove(target_report)
     emit(dict(result, status='succeeded', output=output, machine_check='pass', visual_review='pending',
               warnings=warnings, contact_sheet=target_sheet))
     return 0
