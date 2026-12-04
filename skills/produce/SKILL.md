@@ -12,12 +12,15 @@ Merge customer changes into stored rules only. Never copy effective defaults int
 无人值守遇到旧偏好冲突时保留原限制。按项目、字段及值摘要只提示一次；有兼容拍法就继续，例如不露脸时用背影和原声。确实无法兼顾时只暂停该片的新收费生成，保留已有原单。已有作品按版本、排期和平台回执核对；已发保留记录，未发且合规继续原排期，冲突时记明差异。来源未知保持待核。
 Unattended runs retain the restriction, deduplicate notices by project, field and value digest, and continue with a compatible plan. Pause paid generation for this film only if unresolved. Reconcile existing works by their original receipts.
 
-## 赛事 / 活动（event_promo）
+仅当项目资料 shop_profile.category 明确为 event_promo，才读取同目录 event-promo.md 的说明、示例和自查项。普通门店三段换三个地点：顾客生活中遇到具体麻烦 → 到店看到实际服务或使用过程 → 回到生活中看到可核实的变化。各段换景别，事实依客户资料，不虚构功效。
+Only load event-promo.md for an explicit shop_profile.category of event_promo. For ordinary shops show a real-life problem, the in-store process and an observable result in a different everyday setting. Use the authorized shop/site photo as first-frame reference where relevant; preserve brand originals in post.
+所有行业拍真实门店或场地时，优先用对应的授权照片作实际首帧或竖版重构参考，回读报价图序。模型避免乱画字，客户已确认品牌照用。
 
-用客户已确认的赛事资料写三段三个地点。示例：组屋楼下，队友招手，他却赶着上班；回到家，家人递上球衣，他决定出门；到真实场馆，队友聚拢、看台起立，他直视镜头喊出赛事名，以「现场见」或「关注」收尾。只在已确认招募时说报名。实拍比赛用授权素材，生成画面优先拍场边和人物反应。
-真实场馆或门店镜头优先用获准照片作首帧。若需重构画幅，以 edit_image 引用该图，核对地标，再将新首帧放在 animate_image 首位并回读报价图序。避免模型伪造文字与标志；真实场馆按照片还原，品牌以原图叠加。复看三处：场外地域线索、人物为何下决心、真实场馆高潮和原声喊名。
-修订 81 的 film job 可填 event_promo 对象。logo_file 取项目准用原图；opening_review 和 closing_review 分别对应开场、末段的 placement_review（源文件 source_sha256、原片 start_seconds、end_seconds、occupied_regions）。剪辑复用贴图避让与倍速时间轴，检查 product_overlays 内 applied 或 skipped 及原因。有主办方署名时将确认名称写进 closing_overlay，末段保留运动画面。
-For event promos use three locations: local life and obstacle, personal decision, then the real venue and crowd climax. Speak the verified event name and one CTA. Use the authorized venue image as the first frame or source for its verified portrait edit. Composite the original logo and review both placements.
+## 每天首次制作及更新后自检 / First-production review
+
+首次起稿与报价前运行 film-preflight，使用项目工作区、project_key、实际 rules_version；项目另有指定规则文件时用 local_rule_files 提供工作区内相对路径。为新稿填写 creative_record（work_id、date、locations 三个地点、customer_type、opening_line）。读取 creative_review 返回的历史，在语义上比较开场地点、顾客类型和首句；换同义词或仅改称呼仍算重复，先改稿再报价。无需重做已付费旧片。
+当提示自检，读本地规则原文及账号已保存偏好，逐条核对场景、人物、景别、故事套路与品牌/场地限制。填写自检报告：原文、来源、可定位的原始记录、拟改文字及差异。相似措辞、单个来源标签均不足；客户原话、来源不明、事实、隐私及许可原样保留。有人时确认差异后保存。无人时仅对有原始写入记录且能对上旧默认原文或 AI 生成记录的创作锁定做最小调整；先存原文快照与差异，保留原暂停状态。账号写入只合并已保存字段并使用 expected_version，版本冲突回读后停止写入。先将审核后的报告交给 film-preflight 的 --creative-review-report。报告 JSON 包含 fingerprint 和 findings 数组；每项写 field、original、proposed、source、evidence（证据引用列表）、decision。auto_adjust 仅用于 scene/cast/shot/story，source 须为 legacy_default 或 ai_summary，分别核读写入记录和来源原件，涉及隐私许可一律保留，保存前核对快照。报告只登记审核，不替店主授权。若文件或版本已变化，重新比对。其他已授权兼容方案按原计划继续。
+At first production after an update and each local day, review the actual project and account rules. Keep exact source evidence and a before/after diff. Unknown or protected items stay intact. Never resume paused automation. Compare the last seven delivered works for meaning before quoting. Save the review against the returned fingerprint.
 
 ## 首帧场景与造型 / First-frame setting and styling
 

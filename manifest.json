@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.67",
+  "version": "thinknova-automation-toolkit-v3.1.68",
   "text_line_endings": "lf",
-  "revision": "587715642c0a8b45c9983314ae1e1755ed20b1febb36f1e9dc8a7ab7c25753fb",
+  "revision": "765545487608986c101061348e04866883fae0c988f027d74ac6af8fa52a4e13",
   "files": [
     {
       "path": ".gitignore",
@@ -49,11 +49,15 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "716b4820da4aeb350ec2fc02e34536234aee93fe5cbc416aa3815cd083c7010f"
+      "sha256": "9d9274ebb5c5a004d2852004a50228fabef4546fdb66152afa6ec586839dc022"
     },
     {
       "path": "clip_recovery.py",
       "sha256": "0423031b50b4fb9681b64a04a08f1469f2eaac5ad07cd473f33acb51344d7dd2"
+    },
+    {
+      "path": "creative_review.py",
+      "sha256": "e3bb7652e1577d10b6e73a9afe5bf486a348195790403d9d2e0d09ba9f096e4d"
     },
     {
       "path": "day_preparation.py",
@@ -417,7 +421,11 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "db77d4bc94f04e74f77261ed0988905080d6c40c7bd229e8a82f09a160d5e42f"
+      "sha256": "69e5f8bac9acc422fda418958015f1313801b0226af30dc3d094c37f98810ac8"
+    },
+    {
+      "path": "skills/produce/event-promo.md",
+      "sha256": "10f3d56c0b311ef5c2f86dc3421847e1ce23b1740e7e57542e81e0558302e717"
     },
     {
       "path": "skills/produce/fook-kee-example.md",
@@ -458,6 +466,10 @@
     {
       "path": "test_controlled_youtube.py",
       "sha256": "be6cfc48fd2cf36b202dd854d1b60c76d4c8233d4f329c3832d1d298f26c4fb0"
+    },
+    {
+      "path": "test_creative_review.py",
+      "sha256": "5414f9a62731a439262e084b3c9c8d0ff945d45049fb60ef600bbb5e49a0d40a"
     },
     {
       "path": "test_ego_runtime.py",
@@ -529,7 +541,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "d3bce84566a4fbd0971d141b9cbf44c1f94126861385270e33a7afc67d047b75"
+      "sha256": "6d20a82a9779e9448ad202696cddcdd42be82f6ac4d1af8491e07ed1f3147fa6"
     },
     {
       "path": "update.py",

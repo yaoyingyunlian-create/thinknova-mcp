@@ -245,6 +245,8 @@ def film_review(job_path, recheck=False, existing=False):
         if field in receipt:
             package[field] = receipt[field]
     atomic(output, package)
+    from creative_review import review as creative_review
+    creative_review(job_path, job, package.get('toolkit_version'), delivered=True)
     return {**package, 'review_package': str(output), 'diagnostic_events': result.get('diagnostic_events', []), 'run_id': result['run_id']}
 
 
@@ -388,6 +390,7 @@ def main() -> int:
     editorial_parser.add_argument("input", type=Path)
     film_preflight_parser = sub.add_parser("film-preflight", help="Test local rendering, captions and speech before creating paid jobs")
     film_preflight_parser.add_argument('job', type=Path, nargs='?', help='Film job path for queuing diagnostic events')
+    film_preflight_parser.add_argument('--creative-review-report', type=Path, help='Save the completed review against its current fingerprint')
     film_preflight_parser.add_argument('--script-only', action='store_true', help='Check draft dialogue and segment durations without a media or network probe')
     film_parser = sub.add_parser("film", help="Render and prepare a local film for review")
     film_parser.add_argument("job", type=Path)
@@ -507,6 +510,20 @@ def main() -> int:
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     result = {'status': 'blocked', 'stage': 'media', 'error': 'FILM_LOCAL_PREFLIGHT_FAILED'}
         result.update(script_report)
+        if result.get('status') == 'ready' and job_path and job_path.is_file():
+            from creative_review import review as creative_review
+            try:
+                review_report = (json.loads(args.creative_review_report.read_text(encoding='utf-8-sig'))
+                                 if args.creative_review_report else None)
+                version = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))['version']
+                checked = creative_review(job_path, draft, version, review_report)
+                result['creative_review'] = checked
+                if checked.get('repeated'):
+                    result.update(status='blocked', error='FILM_CREATIVE_REPEAT',
+                                  next_action='revise_new_draft_before_quote')
+            except (OSError, ValueError, LocalStateBusy) as exc:
+                code = 'FILM_CREATIVE_REPORT_CONFLICT' if str(exc) == 'FILM_CREATIVE_REPORT_CONFLICT' else 'FILM_CREATIVE_REVIEW_UNAVAILABLE'
+                result.update(status='blocked', error=code, detail=str(exc))
         if story_timing is not None:
             result['story_timing'] = story_timing
         if job_path:
