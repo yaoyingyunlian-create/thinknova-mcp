@@ -33,6 +33,17 @@ def segment(speaker):
 
 
 class StoryboardTests(unittest.TestCase):
+    def test_external_export_cannot_pass_revision_81_by_duration(self):
+        from quality_policy import check_playback_receipt
+        valid = dict(script_rules_revision='81', source_edit_seconds=50,
+                     duration_seconds=40, final_playback_rate=1.25)
+        check_playback_receipt(81, valid)
+        for invalid in ({}, dict(valid, final_playback_rate=1.0), dict(valid, source_edit_seconds=40),
+                        dict(valid, source_edit_seconds=None), dict(valid, duration_seconds=float('nan'))):
+            with self.assertRaisesRegex(ValueError, 'FILM_81_PLAYBACK_UNVERIFIED'):
+                check_playback_receipt('81', invalid)
+        check_playback_receipt('64', {})
+
     def test_assembly_uses_saved_quote_revision_and_refuses_mixed_clips(self):
         legacy = {'generation_quote': {'script_rules_revision': '64'}}
         revised = {'generation_quote': {'script_rules_revision': '81'}}
@@ -130,7 +141,7 @@ class StoryboardTests(unittest.TestCase):
                      for index, speaker in enumerate(('Guest', 'Staff', 'Guest'), 1)]
             job = root / 'job.json'
             job.write_text(json.dumps({
-                'film': True, 'film_profile': 'store_v2', 'script_rules_revision': '81', 'speech_language': 'en',
+                'script_rules_revision': 81, 'speech_language': 'en',
                 'featured_service': 'Shoes', 'closing_overlay': ['Stop by our shop'], 'out': 'result.mp4', 'clips': clips,
                 'reversals': [{'shot': 1, 'result': 'A box opens'}, {'shot': 2, 'result': 'An old shoe is inside'}],
             }), encoding='utf-8')
@@ -149,6 +160,10 @@ class StoryboardTests(unittest.TestCase):
             self.assertAlmostEqual(result['duration_seconds'], result['source_edit_seconds'] / 1.25, delta=.16)
             self.assertGreater(result['duration_seconds'], 30)
             self.assertLess(result['duration_seconds'], 40)
+            from quality_policy import check_playback_receipt
+            proof = json.loads((root / 'result.mp4.film.json').read_text(encoding='utf-8'))
+            check_playback_receipt('81', proof)
+            self.assertEqual(proof['duration_seconds'], result['duration_seconds'])
             cues = assemble.parse_srt(str(root / 'result.srt'))
             self.assertEqual([item['text'] for item in cues], ['Try it.'] * 3)
             self.assertTrue(all(cue['end'] < result['duration_seconds'] for cue in cues))

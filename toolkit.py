@@ -150,6 +150,8 @@ def film_review(job_path, recheck=False, existing=False):
     from publish.dispatch import PLATFORMS
     job_path = job_path.resolve()
     job = json.loads(job_path.read_text(encoding='utf-8-sig'))
+    from store_storyboard import resolve_film_profile
+    resolve_film_profile(job)
     from quality_policy import check_film_audio_inputs, thermal_review_decision, thermal_review_failure
     check_film_audio_inputs({**job, 'film': True})
     if recheck or existing:
@@ -202,6 +204,8 @@ def film_review(job_path, recheck=False, existing=False):
     digest = sha256(video)
     if receipt.get('machine_check') != 'pass' or receipt.get('sha256') != digest:
         raise ValueError('FILM_REVIEW_RECEIPT_INVALID')
+    from quality_policy import check_playback_receipt
+    check_playback_receipt(job.get('script_rules_revision'), receipt)
     if existing:
         result['run_id'], result['diagnostic_events'] = delivery_context(job_path, digest)
     supplied_cover = job.get('cover')
@@ -228,6 +232,8 @@ def film_review(job_path, recheck=False, existing=False):
                'film_receipt': str(Path(result['film_receipt'])), 'video': str(video), 'sha256': digest,
                'cover': str(cover) if cover.is_file() else None,
                'contact_sheet': result.get('contact_sheet'), 'platforms': review, 'run_id': result['run_id'], 'project_key': job.get('project_key')}
+    if receipt.get('script_rules_revision'):
+        package['script_rules_revision'] = receipt['script_rules_revision']
     output = video.with_name(video.stem + '.review-package.json')
     if 'edit_timeline' in result:
         package['edit_timeline'] = result['edit_timeline']

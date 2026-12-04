@@ -1,4 +1,6 @@
 """Versioned store-film decisions. Unknown recognition is a warning under policy 58."""
+import math
+
 HARD_CODES = {'S1', 'S1a', 'S1b', 'S1d', 'FILM_STORE_RESOLUTION', 'FILM_DURATION',
               'MEDIA_DECODE_FAILED', 'MEDIA_BLACK', 'S3_NEAR_SILENT', 'FILM_DIALOGUE_MISMATCH'}
 NATIVE_VERSION = 'native_dialogue_v1'
@@ -6,6 +8,17 @@ NATIVE_WARNINGS = {'FILM_PACE_OUTSIDE_LIMIT', 'FILM_PACE_UNAVAILABLE', 'FILM_SEN
                    'FILM_SPEECH_GAP', 'FILM_SEGMENT_SPEECH_GAP', 'SPEECH_CHECK_PENDING',
                    'FILM_DIALOGUE_REVIEW_REQUIRED', 'FILM_CAPTION_ALIGNMENT_PENDING'}
 THERMAL_VISUAL_CHECKS = {'skin_burn_like', 'unauthorized_logo_or_text', 'same_scene_drift'}
+
+
+def check_playback_receipt(revision, proof):
+    if str(revision) != '81' and str(proof.get('script_rules_revision')) != '81':
+        return
+    source = proof.get('source_edit_seconds')
+    output = proof.get('duration_seconds')
+    if (str(proof.get('script_rules_revision')) != '81' or proof.get('final_playback_rate') != 1.25
+            or not all(type(n) in (int, float) and math.isfinite(n) and n > 0 for n in (source, output))
+            or abs(output - source / 1.25) > max(0.35, source / 1.25 * 0.01)):
+        raise ValueError('FILM_81_PLAYBACK_UNVERIFIED: render the original clips with film job.json')
 
 
 def thermal_review_decision(clip, source_digest):

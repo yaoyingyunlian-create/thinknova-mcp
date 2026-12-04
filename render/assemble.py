@@ -1013,6 +1013,10 @@ def deliver(video, srt, sheet, output, options, result, warnings, overwrite, rep
     film = options['outro_start'] is not None
     receipt = os.path.join(os.path.dirname(video), 'delivery-receipt.json')
     if film:
+        try:
+            quality_policy.check_playback_receipt(options.get('script_rules_revision'), result)
+        except ValueError as exc:
+            raise Stop(str(exc), 2) from exc
         report_file = os.path.join(os.path.dirname(video), 'delivery-check.txt')
         with open(report_file, 'w', encoding='utf-8') as stream:
             stream.write(report)
@@ -1020,7 +1024,7 @@ def deliver(video, srt, sheet, output, options, result, warnings, overwrite, rep
             json.dump({'sha256': file_digest(video), 'state': 'awaiting_review',
                        'machine_check': 'pass', 'outro_start': options['outro_start'],
                        **{key: result[key] for key in ('script_rules_revision', 'story_narrative', 'toolkit_version',
-                                                          'final_playback_rate', 'story_cadence', 'story_timing') if key in result},
+                                                          'final_playback_rate', 'source_edit_seconds', 'duration_seconds', 'story_cadence', 'story_timing') if key in result},
                        **quality_policy.receipt(options.get('quality_policy', {}), warnings)}, stream)
     artifacts = [(video, output)]
     if srt:
@@ -1179,8 +1183,8 @@ def main():
         return recheck(argv[1], overwrite)
     job, base = load_job(argv)
     try:
-        from store_storyboard import use_quoted_revision
-        use_quoted_revision(job)
+        from store_storyboard import resolve_film_profile
+        resolve_film_profile(job)
         quality_policy.check_film_audio_inputs(job)
     except ValueError as exc:
         raise Stop(str(exc), 2) from exc
@@ -1577,7 +1581,7 @@ def main():
                 raise Stop('FILM_81_AMBIENCE_MISSING', 2)
             cur = add_music(ff, cur, ambience, -32, t, wk)
         media_speed = 1.25 if story_narrative or storyboard81 else 1.0
-        source_edit_seconds = t
+        source_edit_seconds = probe(fp, cur)[0] if storyboard81 else t
         if media_speed != 1.0:
             cur = render_final_playback(ff, cur, os.path.join(wk, 'final-playback.mp4'), media_speed)
             t /= media_speed
@@ -1628,6 +1632,7 @@ def main():
             options['segment_boundaries'] = segment_boundaries
         if store_film:
             options.update(film_profile='store_v2', shop_name=job.get('shop_name',''), featured_service=job['featured_service'], quality_policy=job.get('quality_policy', {}))
+            options['script_rules_revision'] = job.get('script_rules_revision')
             options['final_playback_rate'] = media_speed
             options['expected_final_seconds'] = t
         if revision64:

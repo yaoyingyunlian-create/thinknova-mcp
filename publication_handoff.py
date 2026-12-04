@@ -104,6 +104,11 @@ def reserve(workspace, package_path, plan, platform, observed_account, verified_
         return {'status': 'quality_blocked', 'reason_code': 'PUBLICATION_PROOF_UNREADABLE'}
     if proof.get('machine_check') != 'pass' or digest != proof.get('sha256') or digest != package.get('sha256'):
         return {'status': 'quality_blocked'}
+    from quality_policy import check_playback_receipt
+    try:
+        check_playback_receipt(package.get('script_rules_revision'), proof)
+    except ValueError:
+        return {'status': 'quality_blocked', 'reason_code': 'FILM_81_PLAYBACK_UNVERIFIED'}
     copy = (package.get('platforms') or {}).get(platform)
     if not isinstance(copy, dict):
         return {'status': 'copy_required'}

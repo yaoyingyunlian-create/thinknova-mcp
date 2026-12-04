@@ -13,6 +13,8 @@ def _error(field, segment=None, shot=None):
 
 def use_quoted_revision(job):
     """A saved receipt can identify either the compatible or the storyboard contract."""
+    if job.get('script_rules_revision') == 81:
+        job['script_rules_revision'] = '81'
     clips = job.get('clips', job.get('segments'))
     if not isinstance(clips, list) or not clips:
         return
@@ -27,6 +29,14 @@ def use_quoted_revision(job):
     if len(versions) != len(clips) and job.get('script_rules_revision') != versions[0]:
         _error('quote_revision')
     job['script_rules_revision'] = versions[0]
+
+
+def resolve_film_profile(job):
+    use_quoted_revision(job)
+    if job.get('script_rules_revision') == '81':
+        if job.get('film_profile', 'store_v2') != 'store_v2':
+            raise ValueError('FILM_81_PROFILE_CONFLICT: use store_v2 for the quoted revision')
+        job.update(film=True, film_profile='store_v2')
 
 
 def validate_segment(clip, segment, language):

@@ -257,7 +257,13 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         obsolete_profile = store_film and options.get('film_profile') != 'store_v2'
         stale_captions = options.get('caption_alignment_pending') and (
             saved.get('missing_caption_lines') or store_film)
-        if obsolete_profile or (stale_captions and not options.get('native_audio_issues')
+        from quality_policy import check_playback_receipt
+        try:
+            check_playback_receipt(job.get('script_rules_revision'), saved)
+            obsolete_playback = False
+        except ValueError:
+            obsolete_playback = True
+        if obsolete_profile or obsolete_playback or (stale_captions and not options.get('native_audio_issues')
                                 and not saved.get('native_audio_issues')):
             clips = job.get('clips', [])
             missing = [index for index, clip in enumerate(clips, 1)
