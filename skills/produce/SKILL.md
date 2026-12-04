@@ -9,6 +9,16 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 Merge customer changes into stored rules only. Never copy effective defaults into preferences. For an already authorized project use, register only the project key, register_assets operation, authorization reference and asset IDs when the connector advertises that operation. Otherwise reuse approved assets. Ask once about unknown legacy restrictions only when they affect this film.
 
+无人值守遇到旧偏好冲突时保留原限制。按项目、字段及值摘要只提示一次；有兼容拍法就继续，例如不露脸时用背影和原声。确实无法兼顾时只暂停该片的新收费生成，保留已有原单。已有作品按版本、排期和平台回执核对；已发保留记录，未发且合规继续原排期，冲突时记明差异。来源未知保持待核。
+Unattended runs retain the restriction, deduplicate notices by project, field and value digest, and continue with a compatible plan. Pause paid generation for this film only if unresolved. Reconcile existing works by their original receipts.
+
+## 赛事 / 活动（event_promo）
+
+用客户已确认的赛事资料写三段三个地点。示例：组屋楼下，队友招手，他却赶着上班；回到家，家人递上球衣，他决定出门；到真实场馆，队友聚拢、看台起立，他直视镜头喊出赛事名，以「现场见」或「关注」收尾。只在已确认招募时说报名。实拍比赛用授权素材，生成画面优先拍场边和人物反应。
+真实场馆或门店镜头优先用获准照片作首帧。若需重构画幅，以 edit_image 引用该图，核对地标，再将新首帧放在 animate_image 首位并回读报价图序。避免模型伪造文字与标志；真实场馆按照片还原，品牌以原图叠加。复看三处：场外地域线索、人物为何下决心、真实场馆高潮和原声喊名。
+修订 81 的 film job 可填 event_promo 对象。logo_file 取项目准用原图；opening_review 和 closing_review 分别对应开场、末段的 placement_review（源文件 source_sha256、原片 start_seconds、end_seconds、occupied_regions）。剪辑复用贴图避让与倍速时间轴，检查 product_overlays 内 applied 或 skipped 及原因。有主办方署名时将确认名称写进 closing_overlay，末段保留运动画面。
+For event promos use three locations: local life and obstacle, personal decision, then the real venue and crowd climax. Speak the verified event name and one CTA. Use the authorized venue image as the first frame or source for its verified portrait edit. Composite the original logo and review both placements.
+
 ## 首帧场景与造型 / First-frame setting and styling
 
 做首帧前，按本店资料和本镜动作写清场所、岗位、服装和手里拿什么。优先使用已授权的实店及员工参考；缺工服照时，按岗位选朴素可信的着装，不虚构品牌制服或专业资质。只保留任务需要或客户指定的道具，写清空手时手放哪里。视频报价前检查实际首帧：遮住字幕也应看得出人物在什么店做什么；抢眼的无关道具或错装先改这一帧，再沿用已确认造型接镜。 例如美容咨询可让顾客拿本镜介绍的产品、顾问穿店内工作装；超市选购时购物篮合理，餐饮备餐时围裙合理。客户明确要求的剧情反差照原设定执行。

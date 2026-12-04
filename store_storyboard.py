@@ -95,6 +95,35 @@ def validate_film(clips, language, reversals):
         _error('reversals')
 
 
+def add_event_logo(job, report=None):
+    event = job.get('event_promo')
+    if event is None:
+        return
+    clips = job['clips']
+    if not isinstance(event, dict) or len(clips) != 3:
+        _error('event_promo')
+    if not event.get('logo_file'):
+        return
+    for clip, key, kind, width in ((clips[0], 'opening_review', 'detail', 180),
+                                   (clips[-1], 'closing_review', 'closing', 360)):
+        review = event.get(key)
+        if review is None:
+            if report is not None:
+                report.append(dict(clip=1 if kind == 'detail' else len(clips), status='skipped',
+                                   reason='placement_review_unavailable', placement=key))
+            continue
+        if not isinstance(review, dict):
+            _error(key)
+        overlay = dict(kind=kind, shape='original', file=event['logo_file'], width=width,
+                       corner='top_right', start_seconds=review.get('start_seconds'),
+                       end_seconds=review.get('end_seconds'), placement_review=review)
+        overlays = clip.setdefault('product_overlays', [])
+        if not isinstance(overlays, list):
+            _error('overlay')
+        if overlay not in overlays:
+            overlays.append(overlay)
+
+
 def validate_overlays(clips):
     counts = {'detail': 0, 'closing': 0}
     for index, clip in enumerate(clips, 1):

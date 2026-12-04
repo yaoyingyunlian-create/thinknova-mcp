@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.65",
+  "version": "thinknova-automation-toolkit-v3.1.66",
   "text_line_endings": "lf",
-  "revision": "67cb8ab8f9130ed1430dc82c68e0b0cbb6c688f490c10024bac598d70bb32f0b",
+  "revision": "cc606e29f417648bbb805388e9c62c6b8701be705a43abc5237ae9a383b7055f",
   "files": [
     {
       "path": ".gitignore",
@@ -17,7 +17,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "093210d37a8c18ca8a27ce825096effdac5ce8e3f3d156c7ea3b16821b96f58e"
+      "sha256": "18407a909f3a9bcef89d064bc1978591e0cfdd6648daed74e68c02bc35802832"
     },
     {
       "path": "SPARSE_DELIVERY.md",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "4ecf1241ae7c6360d592531ef8269dcb7d5a0b5131a6108a2a8104c8b9ca56c8"
+      "sha256": "a526d17184b5120819789193ed14fd19b2412e14a5e05eb2f12b4534b043ed26"
     },
     {
       "path": "clip_recovery.py",
@@ -249,7 +249,7 @@
     },
     {
       "path": "render/assemble.py",
-      "sha256": "20eb4a4fbf16450be736b0fe5250bec5684cb2810224f7dc20b8362fead9da60"
+      "sha256": "0cf21c016d2b3e99944eae17103d5e4520f94fb038541adc29e2eaf3fca6566d"
     },
     {
       "path": "render/captions.py",
@@ -417,7 +417,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "2f5fa831288e13ee87c6f8f6d1a2d9e644de13ede19cf57ba9a3c783a7faaf1e"
+      "sha256": "db77d4bc94f04e74f77261ed0988905080d6c40c7bd229e8a82f09a160d5e42f"
     },
     {
       "path": "skills/produce/fook-kee-example.md",
@@ -441,7 +441,7 @@
     },
     {
       "path": "store_storyboard.py",
-      "sha256": "7663adf7ddb5b81f5efa9bd6913081af9a7489a44e0450735d1908e636f39293"
+      "sha256": "408596dd15f9d30f0ba6f682dc527282764b840dabb0895bcad36b8c4e33dcf8"
     },
     {
       "path": "story_plan.py",
@@ -521,7 +521,7 @@
     },
     {
       "path": "test_store_storyboard.py",
-      "sha256": "b33ef2c464ba6082ff60cf7df9398dfa0d4523318676207df9aac1a3d0637955"
+      "sha256": "8ae47df14d151551d253327da6c0f1edff86aa601a9acf2dd514ea51953d55be"
     },
     {
       "path": "test_subtitle_layout.py",

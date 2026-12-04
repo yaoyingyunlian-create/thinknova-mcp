@@ -1,5 +1,7 @@
 # ThinkNova 视频制作工具包
 
+[![ThinkNova MCP connector](https://glama.ai/mcp/connectors/top.thinknova.api/think-nova/badges/score.svg)](https://glama.ai/mcp/connectors/top.thinknova.api/think-nova)
+
 日常入口 / Daily skills：[出片 / Produce](skills/produce/SKILL.md)、[剪辑 / Edit](skills/edit/SKILL.md)、[发布 / Publish](skills/publish/SKILL.md)。[历史快照 / Archived skills](rules/legacy-skills/README.md)用于按原版本恢复。
 
 新门店片按修订 64 制作。主推项、一条已核实的可公开事实和收尾动作由客户确认后写进项目规则。新脚本逐段 4–6 句，盲审通过再报价，字幕使用逐句原文。服务器日计划携带与台词摘要绑定的盲审结果；本机自带计划可用 Codex 独立盲审和限一次改稿。已有任务按原规则续跑。

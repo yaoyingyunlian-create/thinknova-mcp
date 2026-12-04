@@ -1192,10 +1192,11 @@ def main():
     story_narrative = revision65 and job.get('story_narrative') is True
     storyboard81 = store_film and job.get('script_rules_revision') == '81'
     if storyboard81:
-        from store_storyboard import validate_film, validate_overlays
+        from store_storyboard import add_event_logo, validate_film, validate_overlays
         overlay_report = []
         try:
             validate_film(job.get('clips'), job.get('speech_language'), job.get('reversals'))
+            add_event_logo(job, overlay_report)
             validate_overlays(job['clips'])
         except ValueError as exc:
             raise Stop(str(exc), 2) from exc

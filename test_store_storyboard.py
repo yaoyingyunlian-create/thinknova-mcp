@@ -2,6 +2,25 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+
+
+class EventLogoTest(unittest.TestCase):
+    def test_reviewed_opening_and_closing_use_same_original(self):
+        from store_storyboard import add_event_logo, validate_overlays
+        review = dict(source_sha256='a' * 64, start_seconds=0, end_seconds=2, occupied_regions=[])
+        closing = dict(review, source_sha256='b' * 64, start_seconds=12, end_seconds=15)
+        job = dict(clips=[{}, {}, {}], event_promo=dict(logo_file='brand.png',
+                   opening_review=review, closing_review=closing))
+        add_event_logo(job)
+        add_event_logo(job)
+        validate_overlays(job['clips'])
+        first, middle, last = job['clips']
+        self.assertFalse(middle)
+        self.assertEqual(len(first['product_overlays']), 1)
+        self.assertEqual(last['product_overlays'][0]['placement_review'], closing)
+        self.assertEqual(last['product_overlays'][0]['shape'], 'original')
+        self.assertEqual(first['product_overlays'][0]['file'], last['product_overlays'][0]['file'])
+
 from pathlib import Path
 
 from store_storyboard import select_topics, use_quoted_revision, validate_film, validate_overlays
