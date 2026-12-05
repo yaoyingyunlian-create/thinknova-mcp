@@ -24,7 +24,7 @@ import sys
 
 def main():
     args = sys.argv[1:]
-    opts = {"--lufs": "-14", "--tp": "-1", "--lra": "11", "--ffmpeg": None}
+    opts = {"--lufs": "-14", "--tp": "-1", "--lra": "11", "--ffmpeg": None, "--end-seconds": None}
     pos, i = [], 0
     while i < len(args):
         if args[i] in opts and i + 1 < len(args):
@@ -44,6 +44,12 @@ def main():
         print("Output must be a different file from the input.")
         return 1
     ff = opts["--ffmpeg"] or os.environ.get("FFMPEG") or shutil.which("ffmpeg") or "ffmpeg"
+    limit = []
+    if opts["--end-seconds"] is not None:
+        seconds = float(opts["--end-seconds"])
+        if not math.isfinite(seconds) or seconds <= 0:
+            return 2
+        limit = ["-t", str(seconds)]
     I, TP, LRA = opts["--lufs"], opts["--tp"], opts["--lra"]
 
     print("Pass 1/2: measuring ...")
@@ -68,7 +74,7 @@ def main():
           % (I, TP, LRA, meas["input_i"], meas["input_tp"], meas["input_lra"],
              meas["input_thresh"], meas["target_offset"]))
     p2 = subprocess.run([ff, "-hide_banner", "-y", "-i", src, "-map", "0:v?", "-map", "0:a:0",
-                         "-c:v", "copy", "-af", af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                         *limit, "-c:v", "copy", "-af", af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                          "-movflags", "+faststart", dst], capture_output=True)
     if p2.returncode != 0:
         print((p2.stderr or b"").decode("utf-8", "replace")[-1500:])

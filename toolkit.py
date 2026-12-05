@@ -343,6 +343,13 @@ def prepare_video_tail(source: Path, output: Path, min_edge: int = 256, max_edge
 
 
 def main() -> int:
+    if os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
+        git_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/mingit/cmd'
+        if (git_bin / 'git.exe').is_file():
+            os.environ['PATH'] = str(git_bin) + os.pathsep + os.environ.get('PATH', '')
+        media_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/ffmpeg-bin'
+        if (media_bin / 'ffmpeg.exe').is_file() and (media_bin / 'ffprobe.exe').is_file():
+            os.environ['PATH'] = str(media_bin) + os.pathsep + os.environ.get('PATH', '')
     if sys.argv[1:2] == ['publication-receipt']:
         from browser_receipt import main as receipt_main
         return receipt_main(sys.argv[2:])
@@ -374,6 +381,7 @@ def main() -> int:
     film_events_parser.add_argument("--outcome", choices=("started", "passed", "failed"))
     film_events_parser.add_argument("--code", default="")
     film_events_parser.add_argument("--task-no")
+    film_events_parser.add_argument("--request-context", type=Path, help="Local JSON of asset scope, input and consent version for a denied request")
     replacement_parser = sub.add_parser("film-replacement", help="Prepare one authorized, quoted replacement request")
     replacement_parser.add_argument("job", type=Path)
     replacement_parser.add_argument("decision", type=Path)
@@ -453,6 +461,24 @@ def main() -> int:
                     from store_storyboard import validate_film
                     validate_film(draft.get('segments', draft.get('clips')), draft.get('speech_language'),
                                   draft.get('reversals'))
+                    clips = draft.get('segments', draft.get('clips'))
+                    event = (draft.get('shop_profile') or {}).get('category') == 'event_promo'
+                    from unicodedata import normalize
+                    seen_turns = set()
+                    repeated_shots = []
+                    for turn in draft['reversals']:
+                        key = ''.join(ch for ch in normalize('NFKC', turn['result']).casefold() if ch.isalnum())
+                        if not key or key in seen_turns:
+                            repeated_shots.append(turn['shot'])
+                        seen_turns.add(key)
+                    script_report['story_review'] = {
+                        'mode': 'event_promo' if event else 'store', 'revise_repeated_results_at_shots': repeated_shots,
+                        'inspect_before_quote': (
+                            ['visible dilemma', 'decision to enter', 'event-day climax']
+                            if event else ['everyday problem', 'visible intervention in store', 'result back in everyday life']),
+                        'segment_count': len(clips), 'reversal_shots': [turn['shot'] for turn in draft['reversals']],
+                        'next_action': 'Check that each reversal changes the situation. Revise only weak shots before quoting.',
+                    }
                 elif isinstance(draft, dict) and 'story_plan' in draft:
                     from story_plan import validate_story_plan
                     story_timing = validate_story_plan(draft['story_plan'], draft.get('closing_overlay'))
@@ -593,11 +619,22 @@ def main() -> int:
         from film_recovery import film_run_id, pending_events, record_external_event
         from local_state import LocalStateBusy
         try:
+            digest = None
+            if args.request_context:
+                from hashlib import sha256
+                context = json.loads(args.request_context.read_text(encoding='utf-8-sig'))
+                if not isinstance(context, dict) or not context:
+                    raise ValueError('FILM_REQUEST_CONTEXT_INVALID')
+                digest = sha256(json.dumps(context, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
             if args.record_stage:
                 record_external_event(ROOT, args.job.resolve(), args.record_stage, args.outcome,
-                                      args.code, args.task_no, segment=args.segment)
+                                      args.code, args.task_no, segment=args.segment, fingerprint=digest)
             events = pending_events(args.job.resolve(), set(args.ack))
-            print(json.dumps({'run_id': film_run_id(args.job.resolve()), 'events': events}, ensure_ascii=False))
+            result = {'run_id': film_run_id(args.job.resolve()), 'events': events}
+            if digest:
+                from film_recovery import denied_request
+                result['skip_authorization_request'] = denied_request(args.job.resolve(), digest)
+            print(json.dumps(result, ensure_ascii=False))
             return 0
         except (OSError, ValueError, LocalStateBusy):
             print('{"error":"FILM_EVENTS_UNAVAILABLE"}')

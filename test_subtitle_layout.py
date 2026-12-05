@@ -13,6 +13,54 @@ class SubtitleLayoutTests(unittest.TestCase):
             result = safe_subtitle_text(text, 1080, 1920, 72, 537)
             self.assertIn(r'\N', result)
             self.assertLessEqual(result.count(r'\N'), 1)
+    def test_balanced_localized_lines_keep_script_graphemes(self):
+        import unicodedata
+        examples = ['每天现烤，七点出第一炉。', '每天現烤，七點出第一爐。', '毎日焼きたてのパンです。',
+                    '오늘 아침에 구운 빵입니다.', 'Fresh bread every day.', 'Pain frais chaque jour.',
+                    'Pan del di\u0301a a diario.', 'Frisches Brot am Morgen.', 'Roti segar setiap pagi.',
+                    'Ba\u0301nh mi\u0300 mới mỗi ngày.', 'ขนมปังอบใหม่ทุกเช้า']
+        for sentence in examples:
+            def measure(line):
+                return sum(0 if unicodedata.combining(c) else 2 if ord(c)>255 else 1 for c in line)
+            room = measure(sentence)-3
+            rendered = safe_subtitle_text(sentence, room+136, 1920, 60, 350, measure=measure)
+            rows = rendered.split('}',1)[1].split(r'\N')
+            self.assertEqual(len(rows), 2, sentence)
+            self.assertEqual(''.join(rows).replace(' ', ''), sentence.replace(' ', ''))
+            for row in rows:
+                self.assertLessEqual(measure(row), room)
+                self.assertGreater(sum(c.isalnum() for c in row), 1)
+                self.assertFalse(unicodedata.combining(row[0]))
+
+    @unittest.skipUnless(__import__('shutil').which('ffmpeg'), 'FFmpeg required for frame inspection')
+    def test_localized_render_stays_inside_frame(self):
+        import subprocess
+        from PIL import Image
+        phrases = ['每天现烤，七点出第一炉。', 'Baked fresh every morning.', '毎朝焼きたてです。',
+                   '매일 아침 갓 구운 빵입니다.', 'Roti segar setiap pagi.', 'ขนมปังอบใหม่ทุกเช้า',
+                   'Ba\u0301nh mi\u0300 mới mỗi ngày.', 'Pan recién hecho cada día.']
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            cues = [{'start':i, 'end':i+1, 'text':phrase} for i, phrase in enumerate(phrases)]
+            assemble.write_ass(str(folder/'subs.ass'), {'film_profile':'store_v2','script_rules_revision':'81'},
+                               cues, None, 'Microsoft YaHei')
+            subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','color=black:s=1080x1920:r=1:d=8',
+                            '-vf','ass=subs.ass','-frames:v','8','frame-%d.png'],cwd=folder,check=True,timeout=40)
+            for i in range(1,9):
+                with Image.open(folder/f'frame-{i}.png') as frame:
+                    bounds = frame.convert('L').point(lambda value: 255 if value > 120 else 0).getbbox()
+                    self.assertIsNotNone(bounds, phrases[i-1])
+                    self.assertGreaterEqual(bounds[0], 55)
+                    self.assertLessEqual(bounds[2], 1025)
+
+    def test_quiet_edits_protect_story_and_budget(self):
+        clip = {'storyboard':[{'start_seconds':0,'end_seconds':15,'trim_silence':True}]}
+        speech = [(0,1), (7,9)]
+        cuts, report = assemble.plan_quiet_edits([(2,6)], clip, speech, .8, 1.25)
+        self.assertAlmostEqual(cuts[0][1]-cuts[0][0], .8)
+        for changed, words in [({'storyboard':[]},speech), (clip,[(4,5)]), (clip,[])]:
+            self.assertFalse(assemble.plan_quiet_edits([(2,6)], changed, words, 2, 1.25)[0])
+
     def test_unrenderable_text_rejected(self):
         with self.assertRaisesRegex(ValueError, 'SUBTITLE_TOO_LONG'):
             safe_subtitle_text('字' * 1000, 1080, 1920, 72, 537)

@@ -42,6 +42,23 @@ class FilmRecoveryTests(unittest.TestCase):
             self.assertEqual((last['stage'], last['outcome'], last['code']), ('delivery', 'passed', 'FILM_DELIVERED'))
             self.assertEqual(len(call('film-events', job, '--ack', last['event_id'])['events']), 2)
 
+    def test_denial_survives_ack_and_only_suppresses_matching_scope(self):
+        from film_recovery import record_external_event, denied_request
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp) / 'film.json'
+            def deny(digest):
+                record_external_event(Path(__file__).parent, job, 'preflight', 'failed',
+                                      'CLIENT_APPROVAL_DENIED', fingerprint=digest)
+            deny('a'*64)
+            deny('a'*64)
+            events = pending_events(job)
+            self.assertEqual(len(events), 1)
+            pending_events(job, [events[0]['event_id']])
+            deny('a'*64)
+            self.assertEqual(pending_events(job), [])
+            self.assertTrue(denied_request(job, 'a'*64))
+            self.assertFalse(denied_request(job, 'b'*64))
+
     def test_captions_keep_existing_dialogue(self):
         job = {'clips': [{'dialogue': [{'text': '这是一个需要拆分的字幕测试'}]}]}
         revised = caption_repair(job)

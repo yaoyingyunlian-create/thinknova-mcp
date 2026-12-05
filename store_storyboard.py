@@ -175,15 +175,15 @@ def select_topics(payload):
         _error('topics')
     today = day(payload.get('date'))
     cards = payload.get('cards', [])
-    candidates = payload.get('candidates')
+    candidates = payload.get('candidates', [])
     previous = payload.get('previous') or {}
-    if not isinstance(cards, list) or not isinstance(previous, dict) or not isinstance(candidates, list) or len(candidates) != 3:
+    if not isinstance(cards, list) or not isinstance(previous, dict) or not isinstance(candidates, list) or len(candidates) not in (0, 3):
         _error('topics')
     valid = {}
     seen = set()
     for card in cards:
         fields = ('id', 'summary', 'source', 'selling_point')
-        if (not isinstance(card, dict) or card.get('category') not in ('peer', 'meme', 'public_news')
+        if (not isinstance(card, dict) or card.get('category') not in ('peer', 'meme', 'public_news', 'local')
                 or any(not isinstance(card.get(field), str) or not card[field].strip() for field in fields)
                 or card['id'] in seen):
             _error('topic_card')
@@ -202,6 +202,13 @@ def select_topics(payload):
             continue
         if item.get('card_id') is not None and not isinstance(item['card_id'], str):
             _error('topic_candidate')
-        eligible.append({**item, 'card_id': item.get('card_id') if item.get('card_id') in valid else None})
-    return {'status': 'ready' if eligible else 'revise_candidates', 'selected': eligible[0] if eligible else None,
+        if item.get('card_id') not in valid:
+            continue
+        eligible.append(dict(item))
+    last = payload.get('last_successful_refresh')
+    last_day = day(last) if last else None
+    if last_day and last_day > today:
+        _error('topic_date')
+    refresh_due = not valid or not last_day or (today - last_day).days >= 7
+    return {'refresh_due': refresh_due, 'status': ('collect_topics' if not valid else 'ready' if eligible else 'revise_candidates'), 'selected': eligible[0] if eligible else None,
             'eligible': eligible, 'active_cards': list(valid.values())}

@@ -16,6 +16,15 @@ Unattended runs retain the restriction, deduplicate notices by project, field an
 Only load event-promo.md for an explicit shop_profile.category of event_promo. For ordinary shops show a real-life problem, the in-store process and an observable result in a different everyday setting. Use the authorized shop/site photo as first-frame reference where relevant; preserve brand originals in post.
 所有行业拍真实门店或场地时，优先用对应的授权照片作实际首帧或竖版重构参考，回读报价图序。模型避免乱画字，客户已确认品牌照用。
 
+首次制作默认只保存本机资料。客户明确要长期保存时先读已存版本，以 save_content_rules(operation=merge, expected_version=当前版本) 只提交同意保存的字段。素材许可单独核对。本机 context.json 记录本次操作、段号、素材号、项目和许可版本。拒绝后执行 film-events JOB --request-context context.json --record-stage preflight --outcome failed --code CLIENT_APPROVAL_DENIED。巡检先执行 film-events JOB --request-context context.json，skip_authorization_request 为 true 时跳过同一请求；许可变化才更新版本。
+For one film keep the shop profile local. For approved persistent updates merge only the agreed fields against the read version. Record a denied request and retry only after its inputs or consent change.
+
+普通多段片从成功原单 get_result(task_id, include_film_tail=true) 取 film_tail.asset_id，供同账户、同项目、同 film_run_id 下一段作为第一张参考图；继续携带原 continuity_asset_id 和获准人物图。编号剧情沿用审核尾帧。报价先按实际线路确认规格，建单只发 quote_id、原 client_request_id、获准 max_credits。
+For ordinary store films request the original task’s managed film tail. Use it as the next first frame in the same film, retaining the authorized identity board. Use the quoted route and the three receipt fields for creation.
+
+报价前逐镜核对具体麻烦、改变局面的行动和看得见的结果。两次反转各自改变局势。普通门店用生活问题、店内过程和回到生活的结果；只有 event_promo 使用人物下决心和活动当天高潮。改写薄弱镜头。在本机剪辑稿中把明确可缩短的空镜标 trim_silence=true，有动作或刻意停顿的镜头保留。
+Before quoting, verify a specific problem, a visible intervention and its result. Each reversal must change the situation. Mark only visually disposable beats as trim_silence in the local edit job. Protect deliberate pauses and action.
+
 ## 每天首次制作及更新后自检 / First-production review
 
 首次起稿与报价前运行 film-preflight，使用项目工作区、project_key、实际 rules_version；项目另有指定规则文件时用 local_rule_files 提供工作区内相对路径。为新稿填写 creative_record（work_id、date、locations 三个地点、customer_type、opening_line）。读取 creative_review 返回的历史，在语义上比较开场地点、顾客类型和首句；换同义词或仅改称呼仍算重复，先改稿再报价。无需重做已付费旧片。
@@ -36,11 +45,11 @@ Customer branding is optional. Use the verified project brand name with its appr
 
 ## 修订 81 / Revision 81
 
-新门店片在服务端返回 defaults_revision=81 时读取 [81 号规则](../../rules/门店成片_81.md) 和项目本地资料。先给三个九宫格选题，默认第一项，并查上一条的格子、场景、开场。每周用客户 AI 助理补本地题材卡，沿用已登录平台；批次先查最多四个词，遇验证立即停止此平台并转用其他平台或已有有效卡。保持窗口可见。平台搜不到也继续从店铺资料做片。题材卡可保存在客户目录的 topic-library.json；卡片字段为 id、category（peer / meme / public_news）、summary、source、source_date、expires_on、selling_point、editorial_check（通过红线自查才填 pass）。执行 film-topics input.json 时提供当地 date、cards、上一步的 previous 及三个 candidates。候选填 grid_cell（1–9）、audience、scene、concern、selling_point、opening、story 和可选 card_id。用 selected 开工，过期卡从 active_cards 排除。
+新门店片在服务端返回 defaults_revision=81 时读取 [81 号规则](../../rules/门店成片_81.md) 和项目本地资料。先给三个九宫格选题，默认第一项，并查上一条的格子、场景、开场。每周用客户 AI 助理补本地题材卡，沿用已登录平台；批次先查最多四个词，遇验证立即停止此平台并转用其他平台或已有有效卡。保持窗口可见。首次空库先采集；上次成功补库满 7 天在本次制作中补库，记录 last_successful_refresh。平台不可用时记缺口，用有出处的本地资料补卡（category=local）。题材卡可保存在客户目录的 topic-library.json；卡片字段为 id、category（peer / meme / public_news / local）、summary、source、source_date、expires_on、selling_point、editorial_check（通过红线自查才填 pass）。执行 film-topics input.json 时提供当地 date、cards、上一步的 previous 及三个 candidates。候选填 grid_cell（1–9）、audience、scene、concern、selling_point、opening、story 和有效 card_id。用 selected 开工，过期卡从 active_cards 排除。
 
 按「设定 + 逐镜」编剧。例如修鞋店先让顾客当面质疑脱胶，店员弯折鞋底揭示问题在旧胶层，修完再让顾客下台阶试走，发现准备丢掉的鞋还能日常穿；最后给店名和一个已确认的行动。每段 15 秒，填写连续的 storyboard 数组，镜头写 start_seconds、end_seconds、framing、action、sound 和 dialogue_indexes（从 1 起）。成片 job 设 script_rules_revision 为 81，按全片镜头顺序记录 reversals（shot、result），各段标明 planned_seconds 为 15。至少两名说话角色和两次反转。同一份对白用于报价、建单与剪辑。带 quote_id 时用同工具、原 client_request_id 和已确认 max_credits 建单。原任务继续按原快照和请求号。旧客户端不带 storyboard、也不声明 script_rules_revision 时可沿用原普通门店契约。报价返回的 script_rules_revision 才是这条作品的实用修订；可将该字段保存在各 clip 的 generation_quote 中，预检和剪辑自动使用，一条作品不能混用修订。只为新版额外提交 script_rules_revision: "81"。
 
-For new store films, read the revision 81 rules and local project materials. Prepare three nine-grid options, choose the first by default and vary the cell, location and opening. Keep an expiring local topic library; skip unavailable platforms and proceed with confirmed shop facts. Write every revision 81 store film as a short drama with an opposing character. Use three or four 15-second scenes with an ordered storyboard, two speaking characters and two reversals. Respond to the objection with one selling point per line, and leave a question or expectation at the end of each scene. Use the same dialogue for quote, creation and editing. Preserve the original record when resuming an existing film.
+For new store films, read the revision 81 rules and local project materials. Prepare three nine-grid options, choose the first by default and vary the cell, location and opening. Seed the library on the first run, refresh seven days after the last successful collection, and select candidates referencing a valid card_id. When platforms are unavailable, seed cards from sourced shop material and record the gap. Write every revision 81 store film as a short drama with an opposing character. Use three or four 15-second scenes with an ordered storyboard, two speaking characters and two reversals. Respond to the objection with one selling point per line, and leave a question or expectation at the end of each scene. Use the same dialogue for quote, creation and editing. Preserve the original record when resuming an existing film.
 
 每段一个主要地点，写清地点和动作。剧情可换场或回到先前地点；同场连续动作沿用实测尾帧。 花店三段示例：柜台接到急单 → 工作台换花材 → 取花处交给顾客。
 
@@ -60,7 +69,7 @@ On a legacy three-image route, place the actual first frame first and the approv
 4. 复用 MCP 的 `editorial_advice`。主推项没展示，或台词在念资料来源、拍摄指令时，只改相关句一次，剩余表达问题记为提示。来源未知或未验证的禁项确实挡住已确认的展示目标时，准备一份 JSON，包含 `project_key`、`rules_version`、`original_prohibition`、`customer_confirmation` 及 `conflicts_with_confirmed_goal: true`。在工作区运行 `python .thinknova-run.py editorial-confirmation request.json`。只有返回 `ask_customer: true` 时向客户确认该禁项是否有意设置。记录保留原文，继续用可拍的角度。规则取自本地时，`rules_version` 可用该本地规则文件的稳定内容摘要。
 5. 只读报价使用定稿和目标规格，建单沿用原参数、预算上限、请求号和返回的指纹。取件时保留任务号、实测规格及原样审查摘要，交给[剪辑](../edit/SKILL.md)。断网回查原请求，已有任务沿用原计划。只有服务端明确提供且作品选择编号剧情时，才走该模式。
 
-同场拍下一段，使用上一段原片的实际尾帧。普通门店流程运行 `python .thinknova-run.py prepare-reference shot.mp4 --video-tail --output next-first.jpg`，程序从原片取帧并居中裁成严格 9:16。检查尾帧、按项目授权上传，把该图放在下一段参考图首位。在报价允许时，同段继续带上已授权的人物和商品图。编号剧情用审核返回的 `tail_asset_id`；`continuity_asset_id` 仍填授权人物板或连续性参考资产号。
+同场拍下一段，使用上一段原片的实际尾帧。普通门店优先使用原单返回的 film_tail.asset_id 作为下一段参考图首位。需要本机核构图时可用 prepare-reference 独立预览。在报价允许时，同段继续带上已授权的人物和商品图。编号剧情用审核返回的 `tail_asset_id`；`continuity_asset_id` 仍填授权人物板或连续性参考资产号。
 
 运营读到 `store_film_defaults.preview` 时用于审阅。普通样片继续按实际生效的 `defaults_revision` 报价、建单和剪辑。
 
@@ -86,7 +95,7 @@ On a legacy three-image route, place the actual first frame first and the approv
 
 Read confirmed local facts, rules and references first. Build one concern into a visible explanation, process, outcome, and single next action. Pair each approved line with a visible shot. Use the current project's rules and quoted specifications. For a verified semantic conflict with an unverified customer restriction, record the exact text with the editorial-confirmation command, ask once when it returns ask_customer, and continue with a permissible angle. Retain native speech and reuse original request IDs and artifacts. For a new scene with the same character and wardrobe, call edit_image with the same authorized character reference and use the resulting portrait frame first in animate_image. Check the applied references and effective specifications in the quote. Keep the approved lines identical in the quote, creation and edit.
 
-For consecutive clips in the same scene, use the preceding clip’s real last frame. In the standard workflow, use `prepare-reference shot.mp4 --video-tail --output next-first.jpg`, review the exact 9:16 crop, upload it as approved project material, and put it first in the next request. Numbered stories use the reviewed tail_asset_id. A continuity_asset_id refers to an authorized reference asset. Use approved cast and product references within the quoted total, including the first frame.
+For consecutive clips in the same scene, use the preceding clip’s real last frame. For an ordinary film use the managed film_tail.asset_id as the next first frame. Use prepare-reference for a local visual check. Numbered stories use the reviewed tail_asset_id. A continuity_asset_id refers to an authorized reference asset. Use approved cast and product references within the quoted total, including the first frame.
 
 Use an optional local selling-point card when useful. Record the audience and occasion, one concern, verified selling points and sources, a visible use and outcome, and one approved call to action. Keep sources in the writer’s notes. In the example above, the opening shows the sole coming loose and has the customer ask the shopkeeper a concrete question, the repair demonstrates the method, the flex test shows the result, and the customer gets one next step. Choose shot count and timing to fit the quoted clip.
 

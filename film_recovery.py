@@ -97,6 +97,12 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
         event_id = (hashlib.sha256(json.dumps([state['run_id'], stage, outcome, code, task_no, segment, fingerprint,
                                               previous_failure if outcome != 'failed' else None]).encode()).hexdigest()[:32]
                     if fingerprint else uuid.uuid4().hex)
+        if (fingerprint and outcome == 'failed'
+                and code in ('MCP_REFERENCE_NOT_AUTHORIZED','MCP_PROJECT_REFERENCE_NOT_AUTHORIZED','CLIENT_APPROVAL_DENIED')):
+            denied = state.setdefault('denied_requests', [])
+            if fingerprint in denied:
+                return
+            denied.append(fingerprint)
         if event_id == previous_failure or any(event['event_id'] == event_id for event in state['events']):
             return
         try:
@@ -116,6 +122,14 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
         if outcome == 'failed':
             state['last_failure_event_id'] = event_id
         atomic(state_path, state)
+
+
+def denied_request(job_path, fingerprint):
+    path = job_path.with_name('.' + job_path.name + '.film-state.json')
+    with state_lock(path):
+        if not path.exists():
+            return False
+        return fingerprint in json.loads(path.read_text(encoding='utf-8')).get('denied_requests', [])
 
 
 def pending_events(job_path, acknowledged=()):

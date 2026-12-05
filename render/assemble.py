@@ -515,6 +515,69 @@ def plan_store_dialogue_edits(durations, windows, budget, *, trim_opening=False)
     return list(zip(starts, ends)), cuts, gaps
 
 
+def low_level_intervals(ff, path, minimum):
+    cmd = [ff, '-nostdin', '-hide_banner', '-i', str(path), '-map', '0:a:0',
+           '-af', f'silencedetect=noise=-35dB:d={minimum}', '-f', 'null', '-']
+    try:
+        probe = subprocess.run(cmd, capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if probe.returncode:
+        return None
+    log = probe.stderr.decode('utf-8', 'replace')
+    return [(max(0.0, float(end) - float(duration)), float(end))
+            for end, duration in re.findall(r'silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)', log)
+            if float(duration) > minimum]
+
+
+def plan_quiet_edits(intervals, clip, speech, budget, speed):
+    """Only remove a verified blank inside a disposable visual beat."""
+    cuts, report = [], []
+    if intervals is None:
+        return cuts, [{'reason': 'audio_probe_unavailable'}]
+    for left, right in intervals:
+        record = {'start': left, 'end': right, 'final_seconds_before': round((right-left)/speed, 3)}
+        report.append(record)
+        if clip.get('start') or clip.get('speed', 1) != 1:
+            record['reason'] = 'preserve_existing_edit'
+            continue
+        if not speech:
+            record['reason'] = 'speech_alignment_unavailable'
+            continue
+        if clip.get('cutaway') or clip.get('action_window') or clip.get('product_overlays'):
+            record['reason'] = 'preserve_action_or_pause'
+            continue
+        available = []
+        for shot in clip.get('storyboard', []):
+            if shot.get('trim_silence') is not True:
+                continue
+            begin = max(left + 0.2, shot['start_seconds'] + 0.2)
+            finish = min(right - 0.2, shot['end_seconds'] - 0.2)
+            if begin < finish:
+                available.append((begin, finish))
+        if not available:
+            record['reason'] = 'preserve_action_or_pause'
+            continue
+        if any(left + 0.2 < b and a < right - 0.2 for a, b in speech):
+            record['reason'] = 'protect_dialogue'
+            continue
+        # Keep a margin around adjacent words, even when ASR and the acoustic
+        # detector differ slightly about the beginning or end of a pause.
+        after_word = max((b + 0.2 for a, b in speech if a < left + 0.2), default=left)
+        before_word = min((a - 0.2 for a, b in speech if b > right - 0.2), default=right)
+        available = [(max(a, after_word), min(b, before_word)) for a, b in available]
+        begin, finish = max(available, key=lambda pair: pair[1] - pair[0])
+        remove = min(budget, finish - begin, right - left - 1.2 * speed)
+        if remove < 0.04:
+            record['reason'] = 'protect_duration_or_word_boundary'
+            continue
+        middle = (begin + finish) / 2
+        cuts.append((middle - remove/2, middle + remove/2))
+        budget -= remove
+        record.update(reason='trimmed', removed_seconds=remove)
+    return cuts, report
+
+
 def edited_timestamp(timestamp, start, removals):
     return timestamp - start - sum(max(0, min(timestamp, right) - left) for left, right in removals)
 
@@ -910,11 +973,12 @@ def playback_matches_timeline(measured, source_seconds, speed):
     return abs(measured - expected) <= max(0.35, expected * 0.01)
 
 
-def render_final_playback(ff, source, output, speed):
+def render_final_playback(ff, source, output, speed, source_seconds=None):
     if speed == 1.0:
         return source
-    run_ff(ff, ['-nostdin', '-i', source, '-filter:v', f'setpts=PTS/{speed}',
-                '-filter:a', f'atempo={speed}', '-r', str(FPS),
+    limit = ['-t', str(source_seconds / speed)] if source_seconds is not None else []
+    run_ff(ff, ['-nostdin', '-i', source, *limit, '-filter:v', f'settb=AVTB,setpts=(PTS-STARTPTS)/{speed},fps={FPS}',
+                '-filter:a', f'atempo={speed}',
                 '-c:v', 'libx264', '-crf', '18', '-pix_fmt', 'yuv420p',
                 '-c:a', 'aac', '-movflags', '+faststart', output], 'final playback speed')
     return output
@@ -1409,7 +1473,12 @@ def main():
             if story_narrative or storyboard81:
                 source_seconds = sum(dur for _, dur in prepared)
                 budget = max(0.0, source_seconds - 37.5 - 0.08)
-            if revision65:
+            if storyboard81:
+                for i, (shot, _) in enumerate(prepared):
+                    quiet = low_level_intervals(ff, shot, 1.2 * 1.25)
+                    internal_cuts[i], gap_report[i] = plan_quiet_edits(quiet, job['clips'][i], reliable[i], budget, 1.25)
+                    budget -= sum(b-a for a, b in internal_cuts[i])
+            elif revision65:
                 cuts, internal_cuts, gap_report = plan_store_dialogue_edits(
                     [dur for _, dur in prepared], reliable, budget, trim_opening=story_narrative)
             else:
@@ -1429,7 +1498,7 @@ def main():
                                     'original_gap_seconds': original_gap, 'gap_before_seconds': gap,
                                     'status': 'checked' if reliable[i] else
                                     ('speech_alignment_uncertain' if points else 'speech_unavailable')})
-                if revision65:
+                if revision65 or storyboard81:
                     edit_report[-1].update(internal_cuts=internal_cuts[i], dialogue_gaps=gap_report[i])
                 if i in visual_windows:
                     edit_report[-1].update(status='protected_visual_action', action_window=visual_windows[i])
@@ -1583,7 +1652,7 @@ def main():
         media_speed = 1.25 if story_narrative or storyboard81 else 1.0
         source_edit_seconds = probe(fp, cur)[0] if storyboard81 else t
         if media_speed != 1.0:
-            cur = render_final_playback(ff, cur, os.path.join(wk, 'final-playback.mp4'), media_speed)
+            cur = render_final_playback(ff, cur, os.path.join(wk, 'final-playback.mp4'), media_speed, source_edit_seconds if storyboard81 else None)
             t /= media_speed
             job['_total'] = t
             for cue in cues:
@@ -1615,7 +1684,8 @@ def main():
 
         STAGE = "loudness"
         print("Loudness ...")
-        p = subprocess.run([sys.executable, os.path.join(HERE, "loudnorm.py"), cur, out, "--ffmpeg", ff], stdout=sys.stderr)
+        p = subprocess.run([sys.executable, os.path.join(HERE, "loudnorm.py"), cur, out, "--ffmpeg", ff,
+                            *(["--end-seconds", str(source_edit_seconds / media_speed)] if storyboard81 else [])], stdout=sys.stderr)
         if p.returncode != 0:
             raise Stop("loudnorm.py failed (see above).", 3)
         STAGE = "check"
@@ -1677,6 +1747,10 @@ def main():
         if store_film:
             result.update(script_rules_revision=job.get('script_rules_revision'), story_narrative=story_narrative,
                           toolkit_version=json.loads((Path(HERE).parent / 'manifest.json').read_text(encoding='utf-8'))['version'])
+        if storyboard81:
+            quiet = low_level_intervals(ff, out, 1.2)
+            result['final_quiet_intervals'] = {'threshold_db': -35, 'minimum_seconds': 1.2,
+                'status': 'measured' if quiet is not None else 'unavailable', 'intervals': quiet}
         if missing_caption_lines:
             result.update(subtitle_timing='review_required', missing_caption_lines=missing_caption_lines)
         passed, diagnostics, sheet, report = run_delivery_check(ff, fp, out, srt, options)

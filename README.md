@@ -1,5 +1,7 @@
 # ThinkNova 视频制作工具包
 
+Windows 首次安装可从客户工作目录运行工具包的 `install.cmd`。它在当前 PowerShell 进程调用同一安装和本机检查。Windows users can launch install.cmd from the customer workspace to run the installer and local checks.
+
 [![ThinkNova MCP connector](https://glama.ai/mcp/connectors/top.thinknova.api/think-nova/badges/score.svg)](https://glama.ai/mcp/connectors/top.thinknova.api/think-nova)
 
 日常入口 / Daily skills：[出片 / Produce](skills/produce/SKILL.md)、[剪辑 / Edit](skills/edit/SKILL.md)、[发布 / Publish](skills/publish/SKILL.md)。[历史快照 / Archived skills](rules/legacy-skills/README.md)用于按原版本恢复。

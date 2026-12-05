@@ -153,6 +153,7 @@ def ass_time(t):
 def safe_subtitle_text(text, width, height, size, bottom, outline=8, max_lines=2, allow_shrink=True, measure=None):
     """Conservative two-line ASS layout; never silently crop unreadable cues."""
     import math
+    import unicodedata
     values = [width, height, size, bottom, outline]
     if not all(math.isfinite(float(value)) for value in values) or width <= 120 or size < 24 or outline < 0 or not 0 <= bottom < height:
         raise ValueError('SUBTITLE_LAYOUT_INVALID: invalid canvas, size or margins')
@@ -161,7 +162,7 @@ def safe_subtitle_text(text, width, height, size, bottom, outline=8, max_lines=2
     top = min(int(size), int(height / 8))
     for fitted in range(top, 23 if allow_shrink else top - 1, -1):
         capacity = int((width - 120 - 2 * outline) / (fitted * 1.15))
-        if capacity < 1: continue
+        if capacity < 1 and not measure: continue
         fits = (lambda line: measure(line) <= width - 120 - 2 * outline) if measure else (lambda line: len(line) <= capacity)
         lines = []
         for paragraph in clean.splitlines() or ['']:
@@ -172,10 +173,32 @@ def safe_subtitle_text(text, width, height, size, bottom, outline=8, max_lines=2
                     limit -= 1
                 if not limit:
                     break
-                cut = paragraph.rfind(' ', 0, limit + 1)
-                if cut < max(1, limit // 2): cut = limit
-                lines.append(paragraph[:cut].strip())
-                paragraph = paragraph[cut:].strip()
+                # Balance a two-line cue at legal typographic boundaries.
+                # Try word boundaries before falling back to splitting a long token.
+                choices = []
+                for pos in range(1, limit + 1):
+                    left, right = paragraph[:pos].rstrip(), paragraph[pos:].lstrip()
+                    if not left or not right or not fits(left) or not fits(right):
+                        continue
+                    nxt, prev = paragraph[pos], paragraph[pos - 1]
+                    if (unicodedata.category(nxt).startswith('M') or nxt in ('\u200d', '\ufe0f')
+                            or prev == '\u200d' or unicodedata.combining(prev) == 9
+                            or 0x1f3fb <= ord(nxt) <= 0x1f3ff
+                            or right[0] in '，。、！？：；）》”’.,!?:;)]' or left[-1] in '（《“‘(['):
+                        continue
+                    word_split = (prev.isalnum() and nxt.isalnum()
+                                  and all(unicodedata.east_asian_width(ch) not in ('W','F') for ch in (prev,nxt)))
+                    score = abs((measure(left) - measure(right)) if measure else len(left) - len(right))
+                    if left[-1] in '，。、！？；：,.!?;:' and min(len(left), len(right)) >= len(paragraph) / 3:
+                        score *= 0.25
+                    choices.append((word_split, score, pos))
+                if choices:
+                    pos = min(choices)[2]
+                    lines.append(paragraph[:pos].rstrip())
+                    paragraph = paragraph[pos:].lstrip()
+                    continue
+                # No safe two-line break at this size. Try the next allowed size.
+                break
             if paragraph: lines.append(paragraph)
         if len(lines) <= max_lines and all(fits(line) for line in lines) and len(lines) * fitted * 1.4 + outline * 2 < height - bottom - 60:
             return '{\\fs%d}' % fitted + r'\N'.join(lines)

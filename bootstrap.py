@@ -21,7 +21,8 @@ SETUP_PHASE = 'not_started'
 def refresh_path():
     if os.name == 'nt':
         import winreg
-        paths = [os.environ.get('PATH', '')]
+        paths = [str(Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/ffmpeg-bin'),
+                 str(Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/mingit/cmd'), os.environ.get('PATH', '')]
         for hive, key in ((winreg.HKEY_CURRENT_USER, 'Environment'), (winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Control\Session Manager\Environment')):
             try:
                 with winreg.OpenKey(hive, key) as handle:
@@ -34,9 +35,11 @@ def refresh_path():
 def install_missing(name):
     """Use the host's existing package manager; never download an unofficial installer."""
     system = platform.system()
-    if system == 'Windows' and shutil.which('winget'):
-        package = {'git': 'Git.Git', 'node': 'OpenJS.NodeJS.LTS', 'ffmpeg': 'Gyan.FFmpeg'}[name]
-        command = ['winget', 'install', '--exact', '--id', package, '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity']
+    if system == 'Windows' and name in ('ffmpeg', 'git'):
+        command = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'install.ps1'),
+                   '-PrepareFFmpeg' if name == 'ffmpeg' else '-PrepareGit']
+    elif system == 'Windows' and name == 'node':
+        raise RuntimeError('OPTIONAL_DEPENDENCY_PENDING: node')
     elif system == 'Darwin' and shutil.which('brew'):
         command = ['brew', 'install', {'git': 'git', 'node': 'node', 'ffmpeg': 'ffmpeg'}[name]]
     elif system == 'Linux' and shutil.which('apt-get'):
@@ -87,6 +90,11 @@ def git(*args, timeout=60):
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
     result = subprocess.run(['git', '-c', 'core.autocrlf=false', *args], cwd=ROOT,
                             env=env, capture_output=True, text=True, encoding='utf-8', timeout=timeout)
+    if (result.returncode and os.name == 'nt' and args and args[0] in ('ls-remote', 'fetch')
+            and re.search(r'SEC_E_NO_CREDENTIALS|schannel', result.stderr, re.I)):
+        result = subprocess.run(['git', '-c', 'core.autocrlf=false', '-c', 'http.sslBackend=openssl',
+                                 '-c', 'http.sslVerify=true', *args], cwd=ROOT, env=env, capture_output=True,
+                                text=True, encoding='utf-8', errors='replace', timeout=timeout)
     if result.returncode: raise RuntimeError(result.stderr.strip() or 'Git command failed; update status unknown.')
     return result.stdout.rstrip('\r\n')
 
@@ -316,8 +324,16 @@ def recovery_report(workspace):
             candidate = Path(tempfile.mkdtemp(prefix='tn-', dir=candidate_parent))
             env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
             report['recovery_stage'] = 'clone'
-            subprocess.run(['git', '-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', 'clone', '--branch', 'main', '--single-branch',
-                            remote['source'], str(candidate)], env=env, capture_output=True, check=True, timeout=120)
+            clone = ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', 'clone', '--branch', 'main',
+                     '--single-branch', remote['source'], str(candidate)]
+            try:
+                subprocess.run(['git', *clone], env=env, capture_output=True, check=True, timeout=120)
+            except subprocess.CalledProcessError as error:
+                if (os.name != 'nt' or any(candidate.iterdir())
+                        or not re.search(rb'SEC_E_NO_CREDENTIALS|schannel', error.stderr or b'', re.I)):
+                    raise
+                subprocess.run(['git', '-c', 'http.sslBackend=openssl', '-c', 'http.sslVerify=true', *clone],
+                               env=env, capture_output=True, check=True, timeout=120)
             report['recovery_stage'] = 'integrity'
             head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=candidate, timeout=15).decode().strip()
             if head != remote['latest_commit'] or failures(candidate):
@@ -395,6 +411,7 @@ def setup(json_output=False):
 
 
 def main():
+    refresh_path()
     parser = argparse.ArgumentParser(description=__doc__, epilog='recover checks the official version, prepares a verified short-path copy when needed, preserves customer state, then updates the workspace pointer.')
     parser.add_argument('command', choices=['setup', 'repair', 'check', 'update', 'prepare-update', 'recover'])
     parser.add_argument('--workspace', type=Path, help='Customer workspace for automatic recovery if updating is blocked')

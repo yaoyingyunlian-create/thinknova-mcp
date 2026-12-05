@@ -73,7 +73,17 @@ class StoryboardTests(unittest.TestCase):
         result = select_topics({'date': '2026-12-01', 'cards': [card], 'previous': base,
                                 'candidates': [base, next_topic, {**base, 'grid_cell': 3}]})
         self.assertEqual(result['active_cards'], [])
-        self.assertEqual(result['selected'], {**next_topic, 'card_id': None})
+        self.assertIsNone(result['selected'])
+        self.assertTrue(result['refresh_due'])
+        self.assertEqual(result['status'], 'collect_topics')
+
+    def test_local_topic_replenishment_boundary(self):
+        card = {'id':'bakery','summary':'Opening day','source':'shop-notes.md','selling_point':'bread',
+                'category':'local','source_date':'2026-12-01','expires_on':'2026-12-20','editorial_check':'pass'}
+        payload = {'date':'2026-12-07','last_successful_refresh':'2026-12-01','cards':[card]}
+        self.assertFalse(select_topics(payload)['refresh_due'])
+        self.assertTrue(select_topics(dict(payload, date='2026-12-08'))['refresh_due'])
+        self.assertEqual(select_topics({'date':'2026-12-01','cards':[]})['status'], 'collect_topics')
 
     @unittest.skipUnless(shutil.which('ffmpeg'), 'Local FFmpeg unavailable')
     def test_overlay_uses_reviewed_space_and_retains_original_audio(self):
