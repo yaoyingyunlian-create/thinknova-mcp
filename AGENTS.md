@@ -2,6 +2,20 @@
 
 按当前步骤只读一个技能入口：[出片](skills/produce/SKILL.md) → [剪辑](skills/edit/SKILL.md) → [发布](skills/publish/SKILL.md)。旧任务恢复按原规则版本或历史快照。 / Read the current stage only: produce, edit, or publish. Use archived snapshots for resumptions.
 
+## 新稿质量 90 / New-draft quality 90
+
+新制作先确认 `get_content_rules.quality_policy.revision == "90"`（按服务端声明类型读取）及生成工具 schema 提供 `quality_policy_revision`，再在新稿、报价和建单显式带字符串 `quality_policy_revision: "90"`。服务端未提供则报告升级待就绪，不假称启用、不自动降级收费。90 覆盖下文旧修订的一条事实、容量通过即可报价等宽松建议；已有 job、任务与 v1 原样恢复，不追溯。
+
+New production must first confirm that get_content_rules advertises quality_policy revision 90 and the generation tool schema exposes quality_policy_revision. Explicitly carry the string "90" in the new draft, quote and creation. Otherwise report upgrade pending; do not claim activation or silently downgrade paid production. Quality 90 overrides the older one-fact and capacity-only advice below. Resume existing jobs and v1 unchanged.
+
+按[90 契约](rules/quality90.md)复用主推、至少三条有出处的已确认可公开事实和确认收尾；来源可引用已有 background_sources，不迁移 confirmed_facts 的分组字符串数组。先用 `film-review-template JOB` 生成摘要绑定的待填报告，再运行 `film-preflight JOB --script-only`。15 秒段至少三句有效不同对白、两个有效不同镜头，并复用 81 的源时间覆盖校验。报告只验证结构与绑定，非自动理解，审稿人身份与 independent 声明均未验证。失败改一次仍失败停止该稿报价；unknown 待核，不靠关键词直接拒绝。
+
+Reuse the featured service, three distinct sourced confirmed public facts and an approved closing under the quality 90 contract. Cite existing background_sources without migrating grouped string arrays. Generate a bound template with film-review-template JOB, complete it and run film-preflight JOB --script-only. Each 15-second segment requires three effective distinct lines and two distinct valid shots with revision 81 source-time coverage. Reports validate structure and binding only, not meaning or reviewer identity, including claimed independent reviews. Revise once on failure, then stop quoting that draft if it still fails; unknown requires review, not keyword rejection.
+
+普通新版使用报价支持的 81；编号剧情先确认 story_narrative 能力及 `supported_story_plan_versions` 含 2，再选同根四字段的 v2。默认 story_plan_version 仍为 1，不强切旧稿。v2+90 各段传现有 storyboard，不传 script_rules_revision=81，不因本地包升级擅自启用 65 灰度。官方故事结构优先于可证的 AI 旧默认；客户明确要求、来源未知、隐私许可保留，冲突暂停该稿报价。每日 1–2 条、合计不超过 400 积分是预算指导而非程序硬限；MCP 实际 daily_limit 低于 400 时以实际为准，仍须核对报价与授权。
+
+Use quoted revision 81 for the ordinary new route. Numbered v2 additionally requires advertised story_narrative capability and supported_story_plan_versions containing 2; the default remains v1. Send storyboard per v2+90 segment without script_rules_revision=81. Installing this package does not activate revision 65 rollout. Official story structure takes precedence over evidenced old AI defaults; preserve explicit customer requirements, unknown-source rules, privacy and permissions, and pause that draft's quote on conflict. One to two daily films with a total at most 400 credits is budget guidance, not a program-enforced limit. A lower actual MCP daily_limit takes precedence; verify quotes and authorization.
+
 普通制作先读客户知识库和素材库，选题写稿，按预算生成，拼好成片后交付。已有可用素材时直接复用。
 
 新门店片先读取当前项目的本地规则，例如工作区内的 `AGENTS.local.md`、`video-content-rules.md` 及客户明确指定的项目规则。人设、选题、风格、字幕、目标平台和文案按本地规则执行，服务端偏好逐项补缺。另读服务端生效修订，只有返回 65 时才用修订 65 的接口参数及账务契约。先确认主推项、一条已核实的可公开事实、一个观众下一步。缺项只问一次。只有客户要求同步到服务器时，才读取并合并项目规则，用 expected_version 保存。只围绕有依据的内容写一条片。引用官网时核对实际商品和销售地区；无法核实的 SKU、包装、功效或库存省略。没有实物图可用明确的示意画面，不仿造真实包装。没有顾客原话可以用已确认的手册。普通制作按内容写对白，每段 1～8 句，让台词在实际时长内说完。直接预检和报价，只有明确选择编号剧情时才走独立盲审。多段共用获授权人物板，使用 9:16 首帧与原生对白。一句台词对应一条原文字幕。已有任务沿用原计划。

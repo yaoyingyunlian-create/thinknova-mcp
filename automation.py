@@ -155,6 +155,13 @@ def inspect_store_dialogue(lines, directory):
 
 
 def preflight_store_script(plan, rules, directory, steps):
+    if 'quality_policy_revision' in plan and not any(
+            re.fullmatch(r'(?:task|quote_credits)_\d+', key) for key in steps):
+        from quality90 import preflight as quality90_preflight
+        checked = quality90_preflight(plan)
+        atomic(directory / 'quality90-preflight.json', checked)
+        if checked['status'] != 'ready':
+            raise RuntimeError(checked['error'] + ': ' + checked['next_action'])
     if plan.get('script_rules_revision') not in ('64', '65'):
         return
     advisory = plan['script_rules_revision'] == '64'

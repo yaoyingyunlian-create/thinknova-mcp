@@ -40,7 +40,8 @@ def review(job_path, job, version, report=None, delivered=False):
     patterns = {'scene': ('固定场景', '只能在', '只在店内', 'same location'),
                 'cast': ('固定人物', '同一组人物', '固定造型', 'same cast'),
                 'shot': ('固定构图', '固定景别', '不露脸', 'fixed framing'),
-                'story': ('固定套路', '顾客问', 'same story'),
+                'story': ('固定套路', '顾客问', 'same story', '三个剧情节点', '三個劇情節點',
+                          '由画面推进', '由畫面推進', 'three story nodes', 'advance through visuals'),
                 'brand_or_site': ('no logos', 'mood only', 'not an actual venue')}
     snapshots = {}
     signature = [str(date.today()), version, job.get('rules_version'), project]
@@ -130,4 +131,7 @@ def review(job_path, job, version, report=None, delivered=False):
         return {'status':'checked' if state.get('fingerprint') == fingerprint else 'review_due',
                 'fingerprint':fingerprint, 'recent_deliveries':history, 'repeated':repeats,
                 'local_candidates': hints if state.get('fingerprint') != fingerprint else [],
-                'record_status':'provided' if record else 'unknown'}
+                'record_status':'provided' if record else 'unknown',
+                'conflicts': [finding for finding in ((state.get('report') or {}).get('findings', [])
+                              if state.get('fingerprint') == fingerprint else [])
+                              if finding.get('decision') in ('conflict', 'pause_quote')]}

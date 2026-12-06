@@ -6,6 +6,20 @@ from creative_review import review
 
 
 class ProductionReview(unittest.TestCase):
+    def test_structure_weakening_hint_unknown_and_conflict_do_not_rewrite(self):
+        rules = self.root / 'AGENTS.local.md'
+        original = '三個劇情節點，由畫面推進。'
+        rules.write_text(original, encoding='utf-8')
+        result = review(self.path, self.job, '90')
+        self.assertTrue(any(row['category'] == 'story' and row['provenance'] == 'unverified'
+                            for row in result['local_candidates']))
+        finding = dict(field='story', original=original, proposed='按官方故事结构待确认',
+                       source='unknown', decision='pause_quote', evidence=['AGENTS.local.md:1'])
+        result = review(self.path, self.job, '90', dict(fingerprint=result['fingerprint'], findings=[finding]))
+        self.assertEqual(result['conflicts'], [finding])
+        self.assertEqual(rules.read_text(encoding='utf-8'), original)
+        self.assertEqual(review(self.path, self.job, '91')['conflicts'], [])
+
     def setUp(self):
         self.workspace = tempfile.TemporaryDirectory()
         self.addCleanup(self.workspace.cleanup)

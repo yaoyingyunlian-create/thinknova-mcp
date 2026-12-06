@@ -39,10 +39,10 @@ def resolve_film_profile(job):
         job.update(film=True, film_profile='store_v2')
 
 
-def validate_segment(clip, segment, language):
+def validate_segment(clip, segment, language, duration=15):
     shots = clip.get('storyboard')
     lines = clip.get('dialogue')
-    if (clip.get('planned_seconds') != 15 or not isinstance(shots, list) or not 1 <= len(shots) <= 15
+    if (clip.get('planned_seconds') != duration or not isinstance(shots, list) or not 1 <= len(shots) <= 15
             or not isinstance(lines, list) or not 1 <= len(lines) <= 15):
         _error('storyboard', segment)
     for line in lines:
@@ -59,7 +59,7 @@ def validate_segment(clip, segment, language):
         start, end = shot.get('start_seconds'), shot.get('end_seconds')
         ids = shot.get('dialogue_indexes')
         if (any(type(x) not in (int, float) or not math.isfinite(x) for x in (start, end))
-                or abs(start - cursor) > 0.001 or not start < end <= 15
+                or abs(start - cursor) > 0.001 or not start < end <= duration
                 or any(not isinstance(shot.get(k), str) or not shot[k].strip() or len(shot[k]) > 240
                        or re.search(r'[\x00-\x1f\x7f-\x9f]', shot[k]) for k in ('framing', 'action', 'sound'))
                 or not isinstance(ids, list) or any(type(x) is not int for x in ids)
@@ -69,14 +69,14 @@ def validate_segment(clip, segment, language):
             _error('storyboard', segment, index)
         next_line += len(ids)
         cursor = end
-    if abs(cursor - 15) > 0.001 or next_line != len(lines) + 1:
+    if abs(cursor - duration) > 0.001 or next_line != len(lines) + 1:
         _error('storyboard', segment)
     text = ' '.join(line['text'] for line in lines)
     cjk = len(re.findall(r'[\u3400-\u9fff]', text))
     if language in ('zh', 'en', None, '') or cjk:
         switches = sum(a['speaker'] != b['speaker'] for a, b in zip(lines, lines[1:]))
         words = len(re.findall(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)*", text))
-        if cjk / 4.6 + words / 2.8 + switches * 0.25 + 0.4 > 14:
+        if cjk / 4.6 + words / 2.8 + switches * 0.25 + 0.4 > duration - 1:
             _error('dialogue_capacity', segment)
 
 

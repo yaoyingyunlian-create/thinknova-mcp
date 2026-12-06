@@ -7,6 +7,10 @@ BEATS = ('concern', 'explanation', 'process', 'result', 'action')
 LINE_KEYS = ('speaker', 'text', 'kind', 'visual')
 
 
+def effective_line(value):
+    return ''.join(c for c in unicodedata.normalize('NFKC', value).casefold() if c.isalnum())
+
+
 def validate_story_plan(plan, closing=None):
     def text(value, limit):
         return (isinstance(value, str) and 0 < len(value) <= limit and value == value.strip()
@@ -17,14 +21,21 @@ def validate_story_plan(plan, closing=None):
         raise ValueError(f'FILM_STORY_PLAN_INVALID: {field}{suffix}')
 
     if (not isinstance(plan, dict) or set(plan) != {'version', 'concern', 'segments', 'beats'}
-            or type(plan['version']) is not int or plan['version'] != 1 or not text(plan['concern'], 240)):
+            or type(plan['version']) is not int or plan['version'] not in (1, 2) or not text(plan['concern'], 240)):
         invalid('story_plan')
+    v2 = plan['version'] == 2
     segments, beats = plan['segments'], plan['beats']
     if not isinstance(segments, list) or len(segments) not in (3, 4):
         invalid('story_plan.segments')
-    if not isinstance(beats, list) or len(beats) != len(BEATS):
+    if not isinstance(beats, list) or (not v2 and len(beats) != len(BEATS)):
+        invalid('story_plan.beats')
+    kinds = [beat.get('type') if isinstance(beat, dict) else None for beat in beats]
+    if v2 and (any(kind not in BEATS for kind in kinds) or len(set(kinds)) != len(kinds)
+               or not {'concern', 'result', 'action'}.issubset(kinds)
+               or kinds != [kind for kind in BEATS if kind in kinds]):
         invalid('story_plan.beats')
     exchange = False
+    speakers = set()
     for index, segment in enumerate(segments, 1):
         if (not isinstance(segment, dict) or set(segment) != {'duration_seconds', 'dialogue'}
                 or type(segment['duration_seconds']) is not int or not 10 <= segment['duration_seconds'] <= 15
@@ -33,17 +44,25 @@ def validate_story_plan(plan, closing=None):
         previous = None
         for line in segment['dialogue']:
             if (not isinstance(line, dict) or set(line) != set(LINE_KEYS)
-                    or line['speaker'] not in ('staff', 'customer')
-                    or line['kind'] not in ('question', 'answer', 'statement')
-                    or not text(line['text'], 120) or not text(line['visual'], 480)):
+                    or (not v2 and line.get('speaker') not in ('staff', 'customer'))
+                    or (v2 and (not text(line.get('speaker'), 50) or re.search(r'[:：]', line['speaker'])))
+                    or line.get('kind') not in ('question', 'answer', 'statement')
+                    or not text(line.get('text'), 120) or not text(line.get('visual'), 480)):
                 invalid('story_plan.segments.dialogue', index)
+            speakers.add(line['speaker'])
             if previous and previous['kind'] == 'question' and line['kind'] == 'answer' and previous['speaker'] != line['speaker']:
                 exchange = True
             previous = line
-    if not exchange:
+        if v2:
+            normalized = [effective_line(line['text']) for line in segment['dialogue']]
+            if (not normalized or any(not value for value in normalized)
+                    or len(set(normalized)) != len(normalized)
+                    or (segment['duration_seconds'] == 15 and len(normalized) < 3)):
+                invalid('story_plan.segments.dialogue', index)
+    if (not v2 and not exchange) or (v2 and len({effective_line(s) for s in speakers}) < 2):
         invalid('story_plan.dialogue_exchange')
     previous_position = (0, 0)
-    for kind, beat in zip(BEATS, beats):
+    for kind, beat in zip(kinds if v2 else BEATS, beats):
         if (not isinstance(beat, dict) or set(beat) != {'type', 'segment', 'line', 'visual'}
                 or beat['type'] != kind or type(beat['segment']) is not int or not 1 <= beat['segment'] <= len(segments)
                 or type(beat['line']) is not int or not text(beat['visual'], 480)):
@@ -56,7 +75,7 @@ def validate_story_plan(plan, closing=None):
             invalid(f'story_plan.beats.{kind}', segment)
         previous_position = position
     last = segments[-1]['dialogue']
-    if (not last or previous_position != (len(segments), len(last)) or last[-1]['speaker'] != 'staff'
+    if (not last or previous_position != (len(segments), len(last)) or (not v2 and last[-1]['speaker'] != 'staff')
             or (closing is not None and closing != [last[-1]['text']])):
         invalid('story_plan.beats.action', len(segments))
     for index, segment in enumerate(segments, 1):
@@ -66,7 +85,7 @@ def validate_story_plan(plan, closing=None):
             direct_action = re.search(r'^(?:请|欢迎|记得)?\s*(?:到店|来店|私信|WhatsApp|PM\b|DM\b)|'
                                       r'^(?:please\s+)?(?:visit us|visit the shop|send us|message us|contact us)|'
                                       r'想.{0,12}(?:就|可)\s*(?:到店|来店|私信)', line['text'], re.I)
-            if (re.search(r'评论区|留言区|評論區|留言區|comment below|leave (?:a |your )?comment|in the comments', line['text'], re.I)
+            if not v2 and (re.search(r'评论区|留言区|評論區|留言區|comment below|leave (?:a |your )?comment|in the comments', line['text'], re.I)
                     or ((index, offset) != previous_position and (line['text'] == last[-1]['text'] or direct_action))):
                 invalid('story_plan.viewer_action', index)
     source = sum(segment['duration_seconds'] for segment in segments)

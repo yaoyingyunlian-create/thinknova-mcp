@@ -396,6 +396,8 @@ def main() -> int:
     sub.add_parser("publication-receipt", help="Record browser results and queue MCP OAuth receipt sync")
     editorial_parser = sub.add_parser("editorial-confirmation", help="Record an unverified rule conflict once without blocking production")
     editorial_parser.add_argument("input", type=Path)
+    review_template_parser = sub.add_parser('film-review-template', help='Print a draft-bound quality90 review template; no semantic review')
+    review_template_parser.add_argument('job', type=Path)
     film_preflight_parser = sub.add_parser("film-preflight", help="Test local rendering, captions and speech before creating paid jobs")
     film_preflight_parser.add_argument('job', type=Path, nargs='?', help='Film job path for queuing diagnostic events')
     film_preflight_parser.add_argument('--creative-review-report', type=Path, help='Save the completed review against its current fingerprint')
@@ -436,6 +438,20 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(json.dumps({'status': 'invalid_topic_input', 'detail': str(exc)}, ensure_ascii=False))
             return 2
+    if args.command == 'film-review-template':
+        from quality90 import review_template
+        try:
+            draft = json.loads(args.job.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError) as error:
+            print(json.dumps(dict(status='blocked', error='FILM_SCRIPT_DRAFT_INVALID',
+                                  missing_fields=['job: readable JSON object required'], detail=str(error))))
+            return 2
+        if not isinstance(draft, dict):
+            print(json.dumps(dict(status='blocked', error='FILM_SCRIPT_DRAFT_INVALID',
+                                  missing_fields=['job: JSON object required'])))
+            return 2
+        print(json.dumps(review_template(draft), ensure_ascii=True, indent=2))
+        return 0
     if args.command == "film-preflight":
         from render.preflight import film_preflight
         from film_recovery import film_run_id, pending_events, record_external_event
@@ -449,14 +465,19 @@ def main() -> int:
         from store_film import DialogueCapacityError, check_dialogue_capacity
         story_timing = None
         script_report = {}
+        quality90_report = None
         try:
             if args.script_only and (job_path is None or not job_path.is_file()):
                 raise ValueError('FILM_SCRIPT_DRAFT_REQUIRED')
             if job_path and job_path.is_file():
                 draft = json.loads(job_path.read_text(encoding='utf-8-sig'))
+                if not isinstance(draft, dict):
+                    raise ValueError('FILM_SCRIPT_DRAFT_INVALID: job must be a JSON object')
                 if isinstance(draft, dict):
                     from store_storyboard import use_quoted_revision
                     use_quoted_revision(draft)
+                    from quality90 import preflight as quality90_preflight
+                    quality90_report = quality90_preflight(draft)
                 if isinstance(draft, dict) and draft.get('script_rules_revision') == '81':
                     from store_storyboard import validate_film
                     validate_film(draft.get('segments', draft.get('clips')), draft.get('speech_language'),
@@ -522,10 +543,14 @@ def main() -> int:
             code = str(error).split(':', 1)[0]
             result = {'status': 'blocked', 'stage': 'script', 'error': code if re.fullmatch(r'FILM_[A-Z_]+', code)
                       else 'FILM_STORY_PLAN_INVALID', 'detail': str(error)}
+            if code == 'FILM_SCRIPT_DRAFT_INVALID':
+                result['missing_fields'] = ['job: JSON object required']
         else:
             if script_report.get('capacity'):
                 result = {'status': 'blocked', 'stage': 'script', 'error': 'FILM_DIALOGUE_CAPACITY',
                           'next_action': 'revise_flagged_lines_before_quote'}
+            elif quality90_report is not None and quality90_report['status'] != 'ready':
+                result = {'status': 'blocked', 'stage': 'quality90'}
             elif args.script_only:
                 result = {'status': 'ready', 'stage': 'script_capacity'}
                 if script_report.get('blind_review') == 'not_checked':
@@ -536,6 +561,12 @@ def main() -> int:
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     result = {'status': 'blocked', 'stage': 'media', 'error': 'FILM_LOCAL_PREFLIGHT_FAILED'}
         result.update(script_report)
+        if quality90_report is not None:
+            result['quality90'] = quality90_report
+            if quality90_report['status'] != 'ready':
+                result.update(status='blocked', stage='quality90', error=quality90_report['error'],
+                              missing_fields=quality90_report['missing_fields'],
+                              next_action=quality90_report['next_action'])
         if result.get('status') == 'ready' and job_path and job_path.is_file():
             from creative_review import review as creative_review
             try:
@@ -547,6 +578,9 @@ def main() -> int:
                 if checked.get('repeated'):
                     result.update(status='blocked', error='FILM_CREATIVE_REPEAT',
                                   next_action='revise_new_draft_before_quote')
+                if draft.get('quality_policy_revision') == '90' and checked.get('conflicts'):
+                    result.update(status='blocked', error='FILM_CREATIVE_RULE_CONFLICT',
+                                  next_action='pause_quote_preserve_customer_rules')
             except (OSError, ValueError, LocalStateBusy) as exc:
                 code = 'FILM_CREATIVE_REPORT_CONFLICT' if str(exc) == 'FILM_CREATIVE_REPORT_CONFLICT' else 'FILM_CREATIVE_REVIEW_UNAVAILABLE'
                 result.update(status='blocked', error=code, detail=str(exc))
@@ -732,7 +766,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     workspace_commands = {
-        'film', 'film-preflight', 'film-events', 'film-replacement', 'editorial-confirmation',
+        'film', 'film-preflight', 'film-review-template', 'film-events', 'film-replacement', 'editorial-confirmation',
         'prepare-reference', 'publication-handoff', 'publication-receipt', 'validate-week',
     }
     dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)

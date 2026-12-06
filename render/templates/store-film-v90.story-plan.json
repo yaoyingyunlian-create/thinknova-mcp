@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "concern": "虚构示例：顾客担心鞋底开胶，同行朋友以为必须买新鞋。",
+  "segments": [
+    {
+      "duration_seconds": 15,
+      "dialogue": [
+        {"speaker": "顾客", "text": "鞋底又开了。", "kind": "statement", "visual": "顾客提起鞋底松开的旧鞋。"},
+        {"speaker": "朋友", "text": "先别扔。", "kind": "statement", "visual": "朋友扶住准备扔鞋的手。"},
+        {"speaker": "修鞋师", "text": "先看旧胶层。", "kind": "statement", "visual": "修鞋师弯折鞋底展示旧胶层。"}
+      ]
+    },
+    {
+      "duration_seconds": 15,
+      "dialogue": [
+        {"speaker": "修鞋师", "text": "旧胶先清掉。", "kind": "statement", "visual": "修鞋师清理旧胶。"},
+        {"speaker": "顾客", "text": "原来不是底坏了。", "kind": "statement", "visual": "顾客看着完整的鞋底。"},
+        {"speaker": "朋友", "text": "还能继续穿。", "kind": "statement", "visual": "朋友指向修复的鞋底。"}
+      ]
+    },
+    {
+      "duration_seconds": 15,
+      "dialogue": [
+        {"speaker": "顾客", "text": "走起来稳了。", "kind": "statement", "visual": "顾客穿鞋走下一级台阶。"},
+        {"speaker": "修鞋师", "text": "这双留住了。", "kind": "statement", "visual": "修鞋师看着顾客试走。"},
+        {"speaker": "朋友", "text": "带旧鞋到店看看。", "kind": "statement", "visual": "朋友拿起自己的旧鞋。"}
+      ]
+    }
+  ],
+  "beats": [
+    {"type": "concern", "segment": 1, "line": 1, "visual": "鞋底开胶，顾客准备扔掉。"},
+    {"type": "process", "segment": 2, "line": 1, "visual": "清理旧胶而不是换掉鞋底。"},
+    {"type": "result", "segment": 3, "line": 1, "visual": "顾客穿着修好的鞋试走。"},
+    {"type": "action", "segment": 3, "line": 3, "visual": "朋友拿着自己的旧鞋准备进店。"}
+  ]
+}
