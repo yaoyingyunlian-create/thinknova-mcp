@@ -36,6 +36,14 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(validate(dict(quality_policy_revision='91', prohibitions='不拍顾客正脸'))['status'], 'blocked')
         self.assertEqual(validate(dict(quality_policy_revision='91', privacy_review_required=True))['status'], 'blocked')
 
+    def test_original_restrictions_cannot_skip_typed_mapping_in_eight_languages(self):
+        originals = ('不拍顾客正脸', 'No customer face', 'Jangan tunjuk muka', '顔は禁止',
+                     '얼굴 금지', 'không lộ mặt', 'ไม่เห็นหน้า', 'no mostrar rostro')
+        for original in originals:
+            job = dict(quality_policy_revision='91', restrictions=[dict(original=original, speaker='owner',
+                       date='2026-12-07', source='owner-original')])
+            self.assertEqual(validate(job)['error'], 'FILM_PRIVACY_REQUIREMENTS_UNMAPPED')
+
     def test_draft_does_not_fabricate_media_pass(self):
         result = validate(self.job)
         self.assertTrue(result['first_frame_review_required'])

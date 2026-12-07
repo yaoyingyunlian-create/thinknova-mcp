@@ -41,9 +41,12 @@ def validate(job, media=False, base=None):
         return None
     raw = job.get('privacy_requirements')
     if raw is None:
-        known = json.dumps({key: job.get(key) for key in ('prohibitions', 'customer_restrictions', 'visual_constraints')},
+        known = json.dumps({key: job.get(key) for key in ('prohibitions', 'customer_restrictions', 'visual_constraints', 'restrictions')},
                            ensure_ascii=False)
-        if job.get('privacy_review_required') or re.search(r'不.{0,8}[脸臉]|no.{0,20}face|hide.{0,12}face', known, re.I):
+        if job.get('privacy_review_required') or re.search(
+                r'不.{0,8}[脸臉]|no.{0,20}face|hide.{0,12}face|jangan.{0,20}muka|'
+                r'顔.{0,8}(?:禁止|出さ)|얼굴.{0,8}(?:금지|않)|không.{0,16}(?:mặt|khuôn)|'
+                r'ไม่.{0,16}หน้า|no.{0,12}rostro', known, re.I):
             return blocked('FILM_PRIVACY_REQUIREMENTS_UNMAPPED')
         return None
     try:

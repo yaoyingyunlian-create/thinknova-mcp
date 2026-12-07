@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.71-rc.1",
   "text_line_endings": "lf",
-  "revision": "c0a495d9a027dfcd695c2ceda7688a839bbe3897bc99930398ed175158523d1e",
+  "revision": "eb8fe921eabab2e072b69c60df9c79735af386896e685ba534320c0480e67786",
   "files": [
     {
       "path": ".gitignore",
@@ -133,7 +133,7 @@
     },
     {
       "path": "privacy91.py",
-      "sha256": "31ef71e4cf92e71df0ff1108ea845e1586c9dd9001ea28eb365d631decb89aa9"
+      "sha256": "bd81dd93ba9af5a9d7e50f77b9ca07c7ba5d10e2ce9cd620e8726508832bb589"
     },
     {
       "path": "publication_handoff.py",
@@ -569,7 +569,7 @@
     },
     {
       "path": "test_privacy91.py",
-      "sha256": "c8375c1f7943252429de044d011b0adea80437665671f789fc2d33298237e0e4"
+      "sha256": "417ca68e577c3a07b3ddbddbe41434973bb5fafdb72e4f504bfa84be146e57d0"
     },
     {
       "path": "test_publication_handoff.py",
