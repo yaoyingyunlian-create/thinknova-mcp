@@ -91,7 +91,7 @@ def get_opts(argv):
          "--min-cuts": "3", "--max-chars": None, "--max-lines": "1", "--max-gap": "3",
          "--max-tail": "4.5", "--ffmpeg": None, "--ffprobe": None, "--srt": None,
          "--sheet": None, "--lang": None, "--model": "small", "--outro-start": None, "--planned-film-seconds": None, "--expected-final-seconds": None, "--store-boundaries": None, "--shop-name": None, "--featured-service": None}
-    flags = {"--speech", "--allow-silent", "--film", "--store-film", "--v3-dialogue", "--no-outro", "--explainer-preview", "--separate-end-card", "--quality-58", "--native-dialogue", "--dialogue-checked-per-clip", "--store-final-playback", "--standard-production"}
+    flags = {"--speech", "--allow-silent", "--film", "--store-film", "--v3-dialogue", "--no-outro", "--explainer-preview", "--separate-end-card", "--quality-58", "--native-dialogue", "--dialogue-checked-per-clip", "--store-final-playback", "--standard-production", "--quality-91"}
     pos, on, i = [], set(), 0
     while i < len(argv):
         a = argv[i]
@@ -436,6 +436,15 @@ def main():
         print("ffprobe could not read the file.")
         return 1
     dur = s1_spec(meta, o)
+    if '--quality-91' in on:
+        from render.check_quality91 import final_check
+        try:
+            intervals = final_check(ff, path, dur)
+            INFO.append('revision 91: final -35dB silence checked, including head, tail and joins')
+        except ValueError as exc:
+            # Never downgrade revision 91 delivery guards under native/58 policy.
+            code, _, message = str(exc).partition(':')
+            FAILS.append((code, message.strip()))
     o["film"] = "--film" in on
     o["store_film"] = "--store-film" in on
     o["explainer_preview"] = "--explainer-preview" in on
@@ -447,7 +456,7 @@ def main():
         if '--store-final-playback' in on and o['store_film']:
             if dur > 60:
                 fail('FILM_DURATION', 'store film exceeds 60 seconds after final playback speed')
-            elif not 30 <= dur <= 40:
+            elif '--quality-91' not in on and not 30 <= dur <= 40:
                 warn('FILM_DURATION_TARGET', 'target 30–40 seconds after final playback speed')
             edited = o.get('--expected-final-seconds')
             if edited is not None:
@@ -476,6 +485,9 @@ def main():
         elif o['explainer_preview']:
             if not 45 <= dur <= 60:
                 fail('FILM_DURATION', 'explainer preview requires 45–60 seconds')
+        elif '--quality-91' in on:
+            if not 0 < dur <= 60:
+                FAILS.append(('FILM_DURATION', 'revision 91 requires a positive film at most 60 seconds'))
         elif not 30 <= dur <= 40:
             fail("FILM_DURATION", "duration %.2fs is outside 30–40s" % dur)
         try:

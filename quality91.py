@@ -1,0 +1,482 @@
+"""Opt-in 91 draft and publication evidence gates, without provider calls."""
+import hashlib
+import json
+import re
+
+from quality90 import DIGEST_FIELDS, FACT_GROUPS, filled
+from story_plan import effective_line, validate_story_plan, check_story_segments
+from store_storyboard import validate_film
+
+
+CHECKS = ('single_selling_card', 'specific_opening_trouble', 'segment_density',
+          'opponent_and_two_reversals', 'selling_point_once_in_reply',
+          'spoken_instructions', 'action_without_benefit', 'confirmed_closing',
+          'factual_integrity', 'layperson_understanding', 'story_progression')
+EVENT_CHECKS = ('event_name_and_type', 'confirmed_single_action', 'layperson_conflict_reversal')
+PUBLICATION_CHECKS = ('opening_not_outcome_or_selling_point', 'detail_and_audience_question',
+                      'no_engagement_bait', 'sourced_product_facts', 'no_unapproved_claims_or_contact',
+                      'topic_roles_and_language', 'customer_text_and_brand_preserved')
+EXTRA_FIELDS = ('film_form', 'knowledge_cards', 'selected_card_id', 'selection_reason',
+                'restrictions', 'review_context_sources', 'event_profile', 'privacy_requirements',
+                'required_identifiers', 'topic_card', 'topic_cards', 'topic_selection', 'selected_topic',
+                'constraints', 'characters', 'cast', 'reference_assets', 'continuity_asset_id',
+                'prohibitions', 'customer_restrictions', 'visual_constraints', 'privacy_review_required')
+
+
+def sha256(value):
+    raw = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def draft_sha256(job):
+    return sha256({key: job[key] for key in (*DIGEST_FIELDS, *EXTRA_FIELDS) if key in job})
+
+
+def generation_arguments(job, segment, args):
+    """Carry 91 into the actual quote request, without calling a paid reviewer."""
+    if job.get('quality_policy_revision') != '91':
+        return args
+    result = dict(args, quality_policy_revision='91', film_form=form(job))
+    for field in ('film_run_id', 'project_key'):
+        if filled(job.get(field)):
+            result[field] = job[field]
+    if form(job) not in ('shop', 'genre', 'event_promo'):
+        raise ValueError('FILM_QUALITY_FORM_INVALID')
+    if job.get('privacy_requirements') is not None:
+        receipt = segment.get('privacy_receipt_id')
+        if not isinstance(receipt, str) or not re.fullmatch(r'[a-f0-9]{48}', receipt):
+            raise ValueError('FILM_PRIVACY_FIRST_FRAME_RECEIPT_REQUIRED')
+        result.update(privacy_requirements=job['privacy_requirements'], privacy_receipt_id=receipt)
+    elif segment.get('privacy_receipt_id') is not None:
+        result['privacy_receipt_id'] = segment['privacy_receipt_id']
+    return result
+
+
+def source_clips(job, base):
+    from pathlib import Path
+    from file_integrity import sha256 as file_sha256
+    clips = job.get('clips', job.get('segments', []))
+    bindings = []
+    for clip in clips if isinstance(clips, list) else []:
+        if not isinstance(clip, dict):
+            continue
+        report = clip.get('privacy_review')
+        report = report if isinstance(report, dict) else {}
+        source = Path(base) / clip['file'] if filled(clip.get('file')) else None
+        bindings.append(dict(task_id=clip.get('task_id', clip.get('task_no')),
+                             asset_id=clip.get('asset_id', report.get('asset_id')),
+                             source_sha256=file_sha256(source) if source and source.is_file() else None,
+                             file=str(source.resolve()) if source else None))
+    return bindings
+
+
+def publication_privacy_recheck(package, get_result=None):
+    """The host must inject its current OAuth tool call, never device credentials or JSON."""
+    if package.get('quality_policy_revision') != '91' or package.get('privacy_requirements') is None:
+        return None
+    clips = package.get('source_clips')
+    if not isinstance(clips, list) or not clips:
+        return dict(status='blocked', error='FILM_PRIVACY_SOURCE_TASKS_REQUIRED', next_action='review_required')
+    tasks = [clip.get('task_id') for clip in clips if isinstance(clip, dict)]
+    if len(tasks) != len(clips) or any(not isinstance(task, str) or not task.startswith('task_') for task in tasks):
+        return dict(status='blocked', error='FILM_PRIVACY_SOURCE_TASKS_REQUIRED', next_action='review_required')
+    for clip in clips:
+        if (not filled(clip.get('asset_id')) or not isinstance(clip.get('source_sha256'), str)
+                or not re.fullmatch(r'[a-f0-9]{64}', clip['source_sha256'])):
+            return dict(status='blocked', error='FILM_PRIVACY_SOURCE_TASKS_REQUIRED', next_action='review_required')
+    if not callable(get_result):
+        return dict(status='blocked', error='FILM_PRIVACY_AUTHENTICATED_RECHECK_REQUIRED',
+                    next_action='use_current_oauth_get_result', task_ids=tasks)
+    import time
+    try:
+        from privacy91 import digest
+        required = digest(package['privacy_requirements'])
+        for clip, task_id in zip(clips, tasks):
+            from file_integrity import sha256 as file_sha256
+            from pathlib import Path
+            if not filled(clip.get('file')) or file_sha256(Path(clip['file'])) != clip['source_sha256']:
+                return dict(status='blocked', error='FILM_PRIVACY_SOURCE_CHANGED', next_action='review_required')
+            # Always call: no saved status, receipt or boolean can substitute for this read.
+            response = get_result({'task_id': task_id})
+            report = response.get('privacy_review') if isinstance(response, dict) else None
+            if (not isinstance(report, dict) or report.get('status') != 'pass'
+                    or report.get('review_source') != 'managed_engine' or report.get('stage') != 'video'
+                    or report.get('task_id') != task_id or report.get('asset_id') != clip.get('asset_id')
+                    or report.get('source_sha256') != clip.get('source_sha256')
+                    or report.get('film_run_id') != package.get('film_run_id')
+                    or report.get('project_key') != package.get('project_key')
+                    or report.get('requirements_sha256') != required
+                    or not isinstance(report.get('receipt_id'), str)
+                    or not re.fullmatch(r'[a-f0-9]{48}', report['receipt_id'])
+                    or type(report.get('expires_at')) not in (int, float) or report['expires_at'] <= time.time()
+                    or report.get('sampled_review') is not True or report.get('every_frame_verified') is not False):
+                return dict(status='blocked', error='FILM_PRIVACY_AUTHENTICATED_RECHECK_REQUIRED',
+                            task_id=task_id, next_action='review_required')
+    except (ImportError, OSError, ValueError, TypeError, RuntimeError):
+        return dict(status='blocked', error='FILM_PRIVACY_AUTHENTICATED_RECHECK_UNAVAILABLE', next_action='review_required')
+    return dict(status='ready', live_get_result_checked=True, sampled_review=True, every_frame_verified=False)
+
+
+def form(job):
+    shop = job.get('shop_profile')
+    category = shop.get('category') if isinstance(shop, dict) else None
+    return 'event_promo' if category == 'event_promo' else job.get('film_form', 'shop')
+
+
+def review_context(job):
+    """Allowlist only. Never send the job wholesale or attach creation history."""
+    shop = job.get('shop_profile') or {}
+    shop = shop if isinstance(shop, dict) else {}
+    segments = job.get('segments', job.get('clips'))
+    draft = []
+    if isinstance(segments, list):
+        for segment in segments:
+            draft.append({key: segment[key] for key in
+                          ('duration_seconds', 'planned_seconds', 'location', 'dialogue', 'storyboard')
+                          if isinstance(segment, dict) and key in segment})
+    cards = job.get('knowledge_cards')
+    selected = next((card for card in cards if isinstance(card, dict)
+                     and card.get('id') == job.get('selected_card_id')), {}) if isinstance(cards, list) else {}
+    selected = {key: selected[key] for key in ('id', 'fact', 'fact_reference', 'audience', 'situation',
+                'visible_action', 'visible_result', 'limitations', 'source') if key in selected}
+    return dict(draft=dict(film_form=form(job), segments=draft,
+                           closing_overlay=job.get('closing_overlay'), reversals=job.get('reversals')),
+                necessary_facts={key: job[key] for key in
+                                 ('selected_card_id', 'event_profile', 'required_identifiers') if key in job},
+                selected_card=selected,
+                shop_facts={key: shop[key] for key in
+                            ('name', 'featured_service', 'confirmed_facts', 'viewer_action', 'viewer_action_spec')
+                            if key in shop},
+                restrictions=dict(owner_originals=job.get('restrictions', []),
+                                  privacy_requirements=job.get('privacy_requirements'),
+                                  constraints=job.get('constraints'),
+                                  declared={key: job[key] for key in ('prohibitions', 'customer_restrictions',
+                                                                    'visual_constraints') if key in job}),
+                checklist=[*CHECKS, *(EVENT_CHECKS if form(job) == 'event_promo' else ())])
+
+
+def review_template(job):
+    return dict(version=1, quality_policy_revision='91', draft_sha256=draft_sha256(job), attempt=0,
+                reviewer='', provenance='independent', fact_evidence=[],
+                action_evidence=dict(text='', source='', confirmed=False, closing_lines=[]),
+                independent_context=dict(sha256=sha256(review_context(job)),
+                                         sources=job.get('review_context_sources', []),
+                                         input_scope='draft_facts_restrictions_checklist_only',
+                                         isolated=False, evidence=[]),
+                checks={key: dict(status='unknown', evidence=[]) for key in CHECKS},
+                event_checks={key: dict(status='unknown', evidence=[]) for key in EVENT_CHECKS}
+                if form(job) == 'event_promo' else {})
+
+
+def valid_sources(sources):
+    return (isinstance(sources, list) and bool(sources) and all(
+        isinstance(item, dict) and filled(item.get('source')) and
+        isinstance(item.get('sha256'), str) and re.fullmatch(r'[a-f0-9]{64}', item['sha256'])
+        for item in sources))
+
+
+def statuses(report, keys, missing, prefix):
+    values = []
+    for key in keys:
+        item = report.get(key) if isinstance(report, dict) else None
+        if (not isinstance(item, dict) or item.get('status') not in ('pass', 'fail', 'unknown')
+                or not isinstance(item.get('evidence'), list) or not item['evidence']
+                or not all(filled(ref) for ref in item['evidence'])):
+            missing.append(prefix + '.' + key)
+        else:
+            values.append(item['status'])
+    return values
+
+
+def check_materials(job, report, missing):
+    shop = job.get('shop_profile')
+    shop = shop if isinstance(shop, dict) else {}
+    if not filled(shop.get('featured_service')):
+        missing.append('shop_profile.featured_service')
+    facts = shop.get('confirmed_facts')
+    facts = facts if isinstance(facts, dict) else {}
+    proven = set()
+    evidence = report.get('fact_evidence')
+    for index, item in enumerate(evidence if isinstance(evidence, list) else []):
+        if not isinstance(item, dict):
+            missing.append(f'quality91_review.fact_evidence.{index}')
+            continue
+        group, offset = item.get('group'), item.get('index')
+        values = facts.get(group) if isinstance(group, str) else None
+        if (group not in FACT_GROUPS or not isinstance(values, list) or type(offset) is not int
+                or not 0 <= offset < len(values) or item.get('text') != values[offset]
+                or not filled(item.get('text')) or not filled(item.get('source'))
+                or item.get('confirmed') is not True or item.get('public') is not True
+                or not effective_line(item['text']) or effective_line(item['text']) in
+                {effective_line(shop[k]) for k in ('name', 'featured_service') if filled(shop.get(k))}):
+            missing.append(f'quality91_review.fact_evidence.{index}')
+        else:
+            proven.add((group, offset, item['text']))
+    if len({effective_line(text) for _, _, text in proven}) < 3:
+        missing.append('shop_profile.confirmed_facts: three distinct sourced public facts; never invent')
+    cards = job.get('knowledge_cards')
+    if not isinstance(cards, list) or not 5 <= len(cards) <= 10:
+        missing.append('knowledge_cards: 5-10 supported cards; insufficient facts require input, not invention')
+        cards = cards if isinstance(cards, list) else []
+    ids = set()
+    card_facts = set()
+    selected = None
+    for index, card in enumerate(cards):
+        if not isinstance(card, dict):
+            missing.append(f'knowledge_cards.{index}')
+            continue
+        ident = card.get('id')
+        ref = card.get('fact_reference')
+        valid_ref = (isinstance(ref, dict) and isinstance(ref.get('group'), str)
+                     and type(ref.get('index')) is int and filled(card.get('fact'))
+                     and (ref['group'], ref['index'], card['fact']) in proven)
+        fact_key = effective_line(card['fact']) if filled(card.get('fact')) else ''
+        if (not filled(ident) or ident in ids or not valid_ref or fact_key in card_facts
+                or any(not filled(card.get(k)) for k in
+                       ('audience', 'situation', 'visible_action', 'visible_result', 'source'))
+                or not isinstance(card.get('limitations'), list)
+                or not all(filled(value) for value in card['limitations'])):
+            missing.append(f'knowledge_cards.{index}')
+        if filled(ident):
+            ids.add(ident)
+        card_facts.add(fact_key)
+        if ident == job.get('selected_card_id'):
+            selected = card
+    if not selected or not filled(job.get('selection_reason')):
+        missing.append('selected_card_id/selection_reason: exactly one existing card')
+    restrictions = job.get('restrictions', [])
+    if not isinstance(restrictions, list) or any(
+            not isinstance(item, dict) or any(not filled(item.get(k)) for k in
+                                             ('original', 'speaker', 'date', 'source')) for item in restrictions):
+        missing.append('restrictions: verbatim owner statements with speaker/date/source only')
+    action = report.get('action_evidence')
+    action = action if isinstance(action, dict) else {}
+    spec = shop.get('viewer_action_spec')
+    valid_spec = isinstance(spec, dict) and (
+        (spec.get('mode') == 'visit' and filled(spec.get('location')))
+        or (spec.get('mode') == 'message' and spec.get('channel') in ('dm', 'pm', 'whatsapp')
+            and filled(spec.get('keyword'))))
+    if (action.get('confirmed') is not True or not filled(action.get('source')) or not (
+            (filled(shop.get('viewer_action')) and action.get('text') == shop['viewer_action'])
+            or (valid_spec and action.get('spec') == spec))):
+        missing.append('quality91_review.action_evidence')
+    closing = action.get('closing_lines')
+    if (not isinstance(closing, list) or not closing or not all(filled(line) for line in closing)
+            or not filled(shop.get('name')) or effective_line(shop['name']) not in
+            effective_line(' '.join(closing))):
+        missing.append('quality91_review.action_evidence.closing_lines')
+    else:
+        segments = job.get('segments', job.get('clips'))
+        lines = segments[-1].get('dialogue') if isinstance(segments, list) and segments and isinstance(segments[-1], dict) else None
+        if (not isinstance(lines, list) or len(lines) < len(closing)
+                or [line.get('text') if isinstance(line, dict) else None for line in lines[-len(closing):]] != closing):
+            missing.append('closing_lines: exact final dialogue')
+        for field in ('closing_overlay', 'confirmed_closing_lines'):
+            if field in job and job[field] not in ([], closing):
+                missing.append(field + ': preserve exact confirmed closing; no default overlay')
+    if form(job) == 'event_promo':
+        event = job.get('event_profile')
+        event = event if isinstance(event, dict) else {}
+        for key in ('name', 'type', 'source'):
+            if not filled(event.get(key)):
+                missing.append('event_profile.' + key)
+        if (event.get('confirmed') is not True or event.get('action') not in ('watch', 'follow', 'register')
+                or not filled(event.get('action_text')) or not filled(event.get('action_source'))
+                or event.get('action_confirmed') is not True
+                or event.get('action_text') != action.get('text')):
+            missing.append('event_profile.confirmed_single_action')
+        if event.get('action') == 'register' and not filled(event.get('registration_source')):
+            missing.append('event_profile.registration_source: explicit existing registration facts required')
+
+
+def check_structure(job):
+    clips = job.get('segments', job.get('clips'))
+    if not isinstance(clips, list) or len(clips) not in (3, 4):
+        raise ValueError('FILM_QUALITY_SEGMENTS_INVALID')
+    mode = form(job)
+    if mode not in ('shop', 'genre', 'event_promo') or (mode == 'genre' and len(clips) != 3):
+        raise ValueError('FILM_QUALITY_FORM_INVALID')
+    for clip in clips:
+        if not isinstance(clip, dict):
+            raise ValueError('FILM_QUALITY_SEGMENTS_INVALID')
+        if (type(clip.get('duration_seconds', clip.get('planned_seconds'))) is not int
+                or clip.get('duration_seconds', clip.get('planned_seconds')) != 15
+                or ('planned_seconds' in clip and clip['planned_seconds'] != 15)):
+            raise ValueError('FILM_QUALITY_DURATION_INVALID')
+        lines = clip.get('dialogue')
+        normalized = [effective_line(line.get('text', '')) if isinstance(line, dict)
+                      and isinstance(line.get('text'), str) else '' for line in lines] if isinstance(lines, list) else []
+        if len(normalized) < 4 or any(not line for line in normalized) or len(set(normalized)) != len(normalized):
+            raise ValueError('FILM_QUALITY_DIALOGUE_INVALID')
+        shots = clip.get('storyboard')
+        if not isinstance(shots, list) or len(shots) < 4:
+            raise ValueError('FILM_QUALITY_SHOTS_INVALID')
+        pairs = {(effective_line(shot.get('framing', '')), effective_line(shot.get('action', '')))
+                 for shot in shots if isinstance(shot, dict) and filled(shot.get('framing')) and filled(shot.get('action'))}
+        if len(pairs) < 4:
+            raise ValueError('FILM_QUALITY_SHOTS_INVALID')
+    # Existing validator enforces source coverage, dialogue order and real capacity.
+    validate_film([dict(clip, planned_seconds=15) for clip in clips], job.get('speech_language'), job.get('reversals'))
+    locations = [effective_line(clip['location']) if filled(clip.get('location')) else '' for clip in clips]
+    if not all(locations) or (mode == 'shop' and len(set(locations)) < 3):
+        raise ValueError('FILM_QUALITY_LOCATIONS_INVALID')
+    if job.get('story_narrative') is True:
+        story = job.get('story_plan')
+        if not isinstance(story, dict) or story.get('version') != 2:
+            raise ValueError('FILM_QUALITY_STORY_VERSION_INVALID')
+        validate_story_plan(story, job.get('closing_overlay') or None)
+        check_story_segments(story, clips)
+    elif job.get('script_rules_revision') != '81':
+        raise ValueError('FILM_QUALITY_ROUTE_INVALID')
+
+
+def preflight(job):
+    if job.get('quality_policy_revision') != '91':
+        raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
+    missing = []
+    result = dict(status='blocked', draft_sha256=draft_sha256(job), missing_fields=missing,
+                  validation_scope='structure_and_binding_only', semantic_understanding_verified=False,
+                  reviewer_identity_verified=False, independent_context_verified=False)
+    check_structure(job)
+    # Main-owned helper is deliberately mandatory for 91 only; no paid review here.
+    try:
+        from privacy91 import validate
+        privacy = validate(job)
+    except (ImportError, OSError, ValueError, TypeError, RuntimeError) as exc:
+        result.update(error='FILM_PRIVACY_REVIEW_REQUIRED', next_action='review_required',
+                      privacy=dict(status='blocked', detail=str(exc)))
+        return result
+    if privacy is not None and (not isinstance(privacy, dict) or privacy.get('status') != 'ready'):
+        result.update(error='FILM_PRIVACY_REVIEW_REQUIRED', next_action='review_required', privacy=privacy)
+        return result
+    result['privacy'] = privacy
+    requirements = job.get('privacy_requirements')
+    if isinstance(requirements, dict):
+        clips = job.get('segments', job.get('clips', []))
+        roles = {line['speaker'].strip() for clip in clips for line in clip['dialogue']}
+        for field in ('characters', 'cast'):
+            people = job.get(field)
+            if isinstance(people, list):
+                roles.update(person['role'].strip() for person in people
+                             if isinstance(person, dict) and filled(person.get('role')))
+        for rule in requirements.get('rules', []):
+            if not isinstance(rule, dict) or rule.get('role') not in roles:
+                missing.append('privacy_requirements.rules.role: unknown role requires review; never infer scope')
+    report = job.get('quality91_review')
+    if not isinstance(report, dict):
+        result.update(error='FILM_QUALITY_REVIEW_REQUIRED', next_action='review_required',
+                      report_template=review_template(job), review_context=review_context(job))
+        missing.append('quality91_review')
+        return result
+    if (type(report.get('version')) is not int or report['version'] != 1
+            or report.get('quality_policy_revision') != '91' or report.get('draft_sha256') != result['draft_sha256']
+            or type(report.get('attempt')) is not int or report['attempt'] not in (0, 1)
+            or not filled(report.get('reviewer')) or report.get('provenance') != 'independent'):
+        missing.append('quality91_review.binding_or_header')
+    context = report.get('independent_context')
+    sources = job.get('review_context_sources')
+    if (not isinstance(context, dict) or context.get('sha256') != sha256(review_context(job))
+            or not valid_sources(sources) or context.get('sources') != sources
+            or context.get('isolated') is not True
+            or context.get('input_scope') != 'draft_facts_restrictions_checklist_only'
+            or not isinstance(context.get('evidence'), list) or not context['evidence']
+            or not all(filled(item) for item in context['evidence'])):
+        missing.append('quality91_review.independent_context: isolated input/source evidence required')
+    check_materials(job, report, missing)
+    states = statuses(report.get('checks'), CHECKS, missing, 'quality91_review.checks')
+    if form(job) == 'event_promo':
+        states += statuses(report.get('event_checks'), EVENT_CHECKS, missing, 'quality91_review.event_checks')
+    if missing:
+        result.update(error='FILM_QUALITY_REVIEW_REQUIRED', next_action='review_required')
+    elif 'fail' in states:
+        result.update(error='FILM_QUALITY_REVIEW_FAILED', next_action='revise_once' if report['attempt'] == 0 else 'stop_quote')
+    elif 'unknown' in states:
+        result.update(error='FILM_QUALITY_REVIEW_REQUIRED', next_action='review_required')
+    else:
+        result.update(status='ready', next_action='quote_same_draft', review_provenance='independent',
+                      context_evidence_bound=True)
+    return result
+
+
+def publication_sha256(package, platform):
+    copy = package.get('platforms', {}).get(platform)
+    copy = {key: value for key, value in copy.items() if key not in
+            ('quality91_publication_review', 'native_ai_label_receipt')} if isinstance(copy, dict) else copy
+    return sha256(dict(platform=platform, publication=copy,
+                       video=package.get('video'), asset_sha256=package.get('asset_sha256'),
+                       task_sha256=package.get('task_sha256'), source_clips=package.get('source_clips'),
+                       privacy_requirements=package.get('privacy_requirements'),
+                       film_run_id=package.get('film_run_id'), project_key=package.get('project_key'),
+                       required_identifiers=package.get('required_identifiers', [])))
+
+
+def publication_preflight(package, platform):
+    """Local copy check only. A handoff never certifies a platform AI label."""
+    missing = []
+    result = dict(status='blocked', missing_fields=missing, native_ai_label_status='pending_manual',
+                  native_ai_label_verified=False, executor='customer_ai_assistant', browser='ego_lite',
+                  automatic_publication=False, validation_scope='local_copy_and_evidence_binding_only',
+                  privacy_receipt_authenticity='recheck_via_authenticated_get_result_before_publication')
+    if package.get('quality_policy_revision') != '91':
+        raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
+    platforms = package.get('platforms')
+    copy = platforms.get(platform) if isinstance(platforms, dict) else None
+    if platform not in ('youtube', 'tiktok', 'instagram', 'rednote', 'xiaohongshu', 'facebook') or not isinstance(copy, dict):
+        result.update(error='FILM_PUBLICATION_INPUT_REQUIRED', next_action='prepare_platform_copy')
+        missing.append('platforms.' + str(platform))
+        return result
+    title, body, tags = (copy.get(key) for key in ('title', 'body', 'topics'))
+    for alias in ('description', 'caption'):
+        if alias in copy and copy[alias] != body:
+            missing.append('copy.' + alias + ': must match reviewed body')
+    if 'tags' in copy and copy['tags'] != tags:
+        missing.append('copy.tags: must match reviewed topics')
+    if not filled(title) or not filled(body) or not isinstance(tags, list) or not all(filled(tag) for tag in tags):
+        missing.append('platforms.' + platform + ': title/body/topics')
+        title, body, tags = title if filled(title) else '', body if filled(body) else '', tags if isinstance(tags, list) else []
+    cjk = re.findall(r'[\u3400-\u9fff]', title)
+    count = len(cjk) if cjk else len(re.findall(r"[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*", title))
+    if not ((6 <= count <= 15) if cjk else (6 <= count <= 12)):
+        missing.append('title.length: Chinese 6-15 / English 6-12 words')
+    if len(title) > (20 if platform in ('rednote', 'xiaohongshu') else 100):
+        missing.append('title.platform_limit')
+    if not title.endswith(('…', '...', '？', '?', '！', '!')):
+        missing.append('title.suspense_ending')
+    if re.search(r'认识|了解|介绍|科普|官方资料|形态|配方|成分|功能|一文看懂', title):
+        missing.append('title.manual_words')
+    sentences = [line for line in re.split(r'[。！？!?]+|(?<!\d)\.(?!\d)', body) if line.strip()]
+    if not 1 <= len(sentences) <= 2:
+        missing.append('body: at most two sentences')
+    limit = (1, 3) if platform == 'facebook' else (3, 4)
+    if not limit[0] <= len(tags) <= limit[1] or len(set(tag.casefold() for tag in tags if filled(tag))) != len(tags):
+        missing.append('topics.count_or_duplicates')
+    if platform in ('tiktok', 'instagram', 'facebook') and len(title + body + ' '.join(str(tag) for tag in tags)) > 150:
+        missing.append('copy.short_caption_guidance: 150 characters')
+    combined = ' '.join([title, body, *(str(tag) for tag in tags)])
+    if re.search(r'评论区见|扣\s*1|点赞转发|comment\s+below|drop\b.*\bbelow|link\s+in\s+bio|https?://|www\.|主页|本片为\s*AI\s*示例', combined, re.I):
+        missing.append('copy.engagement_bait_or_redirect_or_disclaimer')
+    if not any(re.fullmatch(r'#?AI(?:video)?', tag, re.I) for tag in tags if filled(tag)):
+        missing.append('topics.ai: hashtag is not the native AI label')
+    digest = publication_sha256(package, platform)
+    result['publication_sha256'] = digest
+    for field in ('asset_sha256', 'task_sha256'):
+        if not isinstance(package.get(field), str) or not re.fullmatch(r'[a-f0-9]{64}', package[field]):
+            missing.append(field + ': original asset/task digest required')
+    review = copy.get('quality91_publication_review')
+    review = review if isinstance(review, dict) else {}
+    if review.get('publication_sha256') != digest:
+        missing.append('quality91_publication_review.publication_sha256')
+    states = statuses(review.get('checks'), PUBLICATION_CHECKS, missing, 'quality91_publication_review.checks')
+    evidence = review.get('fact_evidence')
+    if not isinstance(evidence, list) or any(not isinstance(item, dict) or any(
+            not filled(item.get(k)) for k in ('text', 'original', 'source')) for item in evidence):
+        missing.append('quality91_publication_review.fact_evidence: exact original/source for every product claim')
+    identifiers = package.get('required_identifiers', [])
+    if not isinstance(identifiers, list) or not all(filled(value) for value in identifiers):
+        missing.append('required_identifiers')
+    # Conflicts are reported for confirmation, never silently removed from customer copy.
+    if missing or 'fail' in states or 'unknown' in states:
+        result.update(error='FILM_PUBLICATION_REVIEW_REQUIRED', next_action='revise_or_confirm_customer_conflict')
+    else:
+        result.update(status='ready_for_handoff', next_action='ego_lite_verify_account_and_native_ai_label')
+    return result

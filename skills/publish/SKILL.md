@@ -5,6 +5,18 @@ description: Prepare platform-specific copy and hand off an existing ThinkNova f
 
 # 发布 / Publish
 
+## 91 本地检查 / Local Quality 91 Check
+
+91先读[附件3原文](../../rules/source91/publication-original.md)和[91最新覆盖](../../rules/quality91.md)，按五个平台分别写title/body/topics。中文标题6-15字、英文6-12词，不剧透或讲卖点，悬念收尾；正文最多两句、具体细节+点名人群的具体问题，不索要互动；产品事实逐句有原文出处。通常3-4话题（人群/情绪、形式、品类、AI），Facebook分平台1-3，Instagram最多5。地点只用已确认真实片区，不编活动/价格/联系方式/功效，不加导流与免责句。客户明确必须保留的文字品牌若冲突只列差异，不能自动删。
+
+用quality91.publication_sha256绑定各平台文案、成片asset/task摘要及须保留标识，在platforms[platform].quality91_publication_review填独立逐项证据和事实原句来源；运行`publication-preflight PACKAGE --platform PLATFORM`。publication-handoff对显式91包会先运行同一检查。通过仅ready_for_handoff，不等于发布或AI标签验证。客户助理仅用Ego Lite核账号、重复、平台原生AI开关及实际平台回执，未知标待人工；自报native_ai_label=true或#AI不算证明。沿用publication-receipt，不新增自动发布或收费审片。
+
+For 91, read unchanged attachment 3 and the explicit latest overrides. Prepare separate per-platform title/body/topics from verified originals; bind the local evidence report to the actual copy and asset/task hashes. Run publication-preflight before publication-handoff. Pass means ready_for_handoff only. Use Ego Lite to verify the account, duplicates, native AI toggle and actual platform receipt. Unknown remains pending manual; true/hashtags are not platform proof. Preserve explicit customer text/brands and report conflicts without deletion. No new uploader or paid review.
+
+发布前通过当前OAuth认证get_result回读原任务privacy_review.status，核对asset/task/run/project及摘要；本机报告只做离线绑定，不能以自填true或抽帧声称已认证/每帧保证。缺认证回读待人工，不新增付费调用。
+
+Before publishing, use the current authenticated OAuth get_result to re-read source-task privacy_review.status and scope. Offline binding is not authenticated receipt verification or an every-frame guarantee. Missing authenticated evidence remains pending manual; no paid review is called here.
+
 - 按各目标平台已生效的规则写独立标题、正文、关键词或标签，核对作品版本、目标账号、已确认时段及已有审核要求。开头直接说观众会关心的事，正文用已核实的事实。小红书可先选题，再写标题、配图和正文，使用该平台适用的行动指引。
 - 发布由客户 AI 助理用 Ego Lite 核对账号并执行。工具包提供交接和回执入口，使用 README 中的 `publication-handoff` 与 `publication-receipt`。单个平台掉登录只影响该平台。提交不明先核对平台作品，确认未发且仍在已授权时段内才允许重试。
 - 逐平台记录作品链接或作品 ID 和时间。只经现有 MCP OAuth 补传回执元数据，无需设备配对。排期复用客户 AI 助理的原生任务。

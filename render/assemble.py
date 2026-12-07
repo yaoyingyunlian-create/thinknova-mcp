@@ -988,6 +988,8 @@ def run_delivery_check(ff, fp, video, srt, options):
     folder = os.path.dirname(video)
     cmd = [sys.executable, os.path.join(HERE, 'check.py'), video, '--sheet', folder,
            '--ffmpeg', ff, '--ffprobe', fp, '--allow-silent']
+    if quality_policy.silence91(options):
+        cmd += ['--quality-91']
     if options['outro_start'] is not None:
         cmd += ['--film', '--outro-start', str(options['outro_start'])]
         if options.get('short_dialogue_seconds'):
@@ -1089,6 +1091,8 @@ def deliver(video, srt, sheet, output, options, result, warnings, overwrite, rep
                        'machine_check': 'pass', 'outro_start': options['outro_start'],
                        **{key: result[key] for key in ('script_rules_revision', 'story_narrative', 'toolkit_version',
                                                           'final_playback_rate', 'source_edit_seconds', 'duration_seconds', 'story_cadence', 'story_timing') if key in result},
+                       **({key: result[key] for key in ('quality_policy_revision', 'silence_edit', 'final_quiet_intervals', 'privacy_source_binding')
+                           if key in result} if quality_policy.silence91(options) else {}),
                        **quality_policy.receipt(options.get('quality_policy', {}), warnings)}, stream)
     artifacts = [(video, output)]
     if srt:
@@ -1246,6 +1250,15 @@ def main():
             raise Stop('Usage: assemble.py --recheck <preview.mp4.film.json> [--json] [--overwrite]')
         return recheck(argv[1], overwrite)
     job, base = load_job(argv)
+    privacy91_state = None
+    if quality_policy.silence91(job):
+        import privacy91
+        privacy91_state = privacy91.validate(job, media=True, base=base)
+        if privacy91_state is not None and (not isinstance(privacy91_state, dict)
+                                           or privacy91_state.get('status') != 'ready'):
+            code = (privacy91_state.get('error', 'FILM_PRIVACY_REVIEW_REQUIRED')
+                    if isinstance(privacy91_state, dict) else 'FILM_PRIVACY_REVIEW_REQUIRED')
+            raise Stop(code, 2)
     try:
         from store_storyboard import resolve_film_profile
         resolve_film_profile(job)
@@ -1259,6 +1272,11 @@ def main():
     revision65 = store_film and job.get('script_rules_revision') == '65'
     story_narrative = revision65 and job.get('story_narrative') is True
     storyboard81 = store_film and job.get('script_rules_revision') == '81'
+    silence91 = quality_policy.silence91(job)
+    if silence91 and (not store_film or not (story_narrative or storyboard81)):
+        raise Stop('FILM_91_PROFILE_REQUIRED: use the native 65 story or 81 storyboard profile', 2)
+    if silence91 and (job.get('music') or job.get('ambience') or job.get('srt')):
+        raise Stop('FILM_91_NATIVE_TIMELINE_REQUIRED: no masking audio or external subtitle timeline', 2)
     if storyboard81:
         from store_storyboard import add_event_logo, validate_film, validate_overlays
         overlay_report = []
@@ -1373,6 +1391,8 @@ def main():
         parts, cues, t = [], [], 0.0
         pace_report = []
         native_edit = store_film and quality_policy.native(job.get('quality_policy')) and not job.get('srt')
+        if silence91 and not native_edit:
+            raise Stop('FILM_91_NATIVE_TIMELINE_REQUIRED', 2)
         segment_boundaries = []
         protected_names = ()
         if job.get('film_rules_revision') == '2.4':
@@ -1472,8 +1492,22 @@ def main():
             budget = max(0.0, sum(dur for _, dur in prepared) - minimum - 0.08)
             if story_narrative or storyboard81:
                 source_seconds = sum(dur for _, dur in prepared)
-                budget = max(0.0, source_seconds - 37.5 - 0.08)
-            if storyboard81:
+                budget = source_seconds if silence91 else max(0.0, source_seconds - 37.5 - 0.08)
+            if silence91:
+                from render.check_quality91 import detect, speech_windows, protected_windows, plan_edits
+                for i, (shot, duration) in enumerate(prepared):
+                    try:
+                        if script_lines(job['clips'][i]) and native_reports[i].get('status') != 'aligned':
+                            raise ValueError('FILM_91_ASR_UNVERIFIED: approved dialogue is not fully aligned')
+                        speech = speech_windows(shot, duration, ff, job.get('speech_language'))
+                        quiet = detect(ff, shot, duration)
+                        protected = protected_windows(job['clips'][i], duration)
+                        if i in visual_windows:
+                            protected.append(visual_windows[i])
+                        internal_cuts[i], gap_report[i] = plan_edits(quiet, duration, speech, protected, 1.25)
+                    except ValueError as exc:
+                        raise Stop(str(exc), 2) from exc
+            elif storyboard81:
                 for i, (shot, _) in enumerate(prepared):
                     quiet = low_level_intervals(ff, shot, 1.2 * 1.25)
                     internal_cuts[i], gap_report[i] = plan_quiet_edits(quiet, job['clips'][i], reliable[i], budget, 1.25)
@@ -1509,7 +1543,10 @@ def main():
                 shot = apply_product_overlays(ff, base, shot, resolve(base, c['file']), c['product_overlays'],
                                               c.get('start', 0), start, end, internal_cuts[i], i, wk, overlay_report)
             if 'cutaway' in c:
-                shot = apply_cutaway(ff, fp, base, shot, dur, c['cutaway'], i, wk)
+                cutaway = c['cutaway']
+                if silence91:
+                    cutaway = {**cutaway, 'at': edited_timestamp(cutaway['at'], start, internal_cuts[i])}
+                shot = apply_cutaway(ff, fp, base, shot, dur, cutaway, i, wk)
             parts.append(shot)
             lines = c.get("subs") or (split_text(c["text"]) if c.get("text") else [])
             if not lines and quality_policy.native(job.get("quality_policy")):
@@ -1669,6 +1706,12 @@ def main():
                         boundary = segment_boundaries[overlay['clip'] - 2] if overlay['clip'] > 1 else 0
                         for edge in ('start', 'end'):
                             overlay[f'film_{edge}_seconds'] = round(boundary + overlay[f'{edge}_seconds'] / media_speed, 3)
+        if silence91:
+            from render.check_quality91 import final_check
+            try:
+                final_check(ff, cur, probe(fp, cur)[0])
+            except ValueError as exc:
+                raise Stop(str(exc), 2) from exc
         srt = None
         words = u"".join(c["text"] for c in cues) + u"".join(job.get("end_card", {}).get("lines", [])) + (job.get("badge") or u"")
         if job.get('closing_overlay'):
@@ -1695,6 +1738,8 @@ def main():
                    'no_outro': bool(job.get('film') and not card_span),
                    'explainer_preview': bool(job.get('explainer_preview') or job.get('film_type') == 'explainer'),
                    'separate_end_card': bool(job.get('end_card'))}
+        if silence91:
+            options['quality_policy_revision'] = '91'
         if job.get('short_dialogue_seconds'):
             options.update(short_dialogue_seconds=job['short_dialogue_seconds'], outro_start=card_span[0],
                            film_schema_version=job.get('film_schema_version'))
@@ -1712,6 +1757,15 @@ def main():
                   'subtitle_timing': ('estimated_unverified' if relaxed and caption_alignment_pending else 'review_required' if caption_alignment_pending else 'asr_estimated' if caption_alignment_estimated
                                       else 'aligned' if caption_alignment_used
                                       else 'provided' if job.get('srt') else 'estimated' if cues else 'not_applicable')}
+        if silence91:
+            original = sum(duration for _, duration in prepared)
+            removed = sum(b - a for spans in internal_cuts for a, b in spans)
+            result.update(quality_policy_revision='91', silence_edit={
+                'original_seconds': original, 'removed_seconds': removed,
+                'edited_source_seconds': original - removed,
+                'actual_final_seconds': probe(fp, out)[0], 'clips': gap_report})
+            if privacy91_state is not None:
+                result['privacy_source_binding'] = privacy91_state
         if storyboard81:
             result.update(product_overlays=overlay_report, source_storyboard_revision='81')
         if store_film:
@@ -1747,7 +1801,15 @@ def main():
         if store_film:
             result.update(script_rules_revision=job.get('script_rules_revision'), story_narrative=story_narrative,
                           toolkit_version=json.loads((Path(HERE).parent / 'manifest.json').read_text(encoding='utf-8'))['version'])
-        if storyboard81:
+        if silence91:
+            from render.check_quality91 import detect
+            try:
+                quiet = detect(ff, out, result['duration_seconds'])
+            except ValueError as exc:
+                raise Stop(str(exc), 2) from exc
+            result['final_quiet_intervals'] = {'threshold_db': -35, 'minimum_seconds': 1.2,
+                                               'status': 'measured', 'intervals': quiet}
+        elif storyboard81:
             quiet = low_level_intervals(ff, out, 1.2)
             result['final_quiet_intervals'] = {'threshold_db': -35, 'minimum_seconds': 1.2,
                 'status': 'measured' if quiet is not None else 'unavailable', 'intervals': quiet}

@@ -5,6 +5,19 @@ description: Assemble, subtitle, check, and recover a ThinkNova film from downlo
 
 # 剪辑 / Edit
 
+## 修订 91 / Revision 91
+
+- 仅新 job 显式设置 `quality_policy_revision: "91"` 启用；使用原生 65 剧情或 81 分镜流程。90 和未设置版本的旧 job 保持原契约。源 15 秒原片仍须完整、可解码，不因剪后变短而放宽源片检查。
+- 默认检测并音画同步裁剪低于 -35dB 的静音，不需要逐镜头 `trim_silence=true`。内部静音收至最终约 1 秒；首尾各收至约 0.45 秒，避免接缝叠加。以可靠 ASR 逐词时间和前后 0.2 秒保护对白；无法可靠识别时阻塞，不猜剪点。
+- 必要动作填写源片秒数 `action_window: [start, end]`；多个显式保护区用 `protected_intervals: [[start, end], ...]`。分镜可用 `necessary_action: true` 或 `protect_silence: true` 保护该分镜区间；产品贴图原区间也保留。仅保护这些区间，不因一个动作或贴图豁免整个镜头。纯动作段保留既有动作窗口，但缺可靠对白识别仍须复检。
+- 复用字幕和贴图的现有剪后时间映射，只应用一次 1.25 倍速。记录 `silence_edit` 中的原秒数、移除秒数、剪后源秒数和实片时长。91 不再为凑 30 秒保留静音；允许安全剪后不足 30 秒，禁止 freeze、loop、补声或底声掩盖静音。
+- 剪后及交付文件重新检测全片首尾和接缝。动作/对白保护后仍有超过最终 1.2 秒的静音、检测工具失败或 ASR 不可靠，均阻塞交付而不是 warning。不得以删对白或必要动作换取通过。
+- 有隐私约束时，合成前调用 `privacy91.validate(job, media=True, base=job目录)`；所有片段须有通过的 `clip.privacy_review` 并匹配原始 `clip.file` 的 SHA。来源未知、引擎未配置或源文件变更均不能假通过。本机只校源绑定，不离线证明回执真伪；发布前仍须认证 `get_result` 重读。
+
+Revision 91 applies only to new jobs explicitly declaring `quality_policy_revision: "91"`, using native 65 story or 81 storyboard editing. Revision 90 and legacy jobs are unchanged; complete 15-second source integrity checks remain mandatory. Acoustic edits below -35dB are automatic, without per-shot opt-in. Reliable word-level ASR protects dialogue with 0.2-second margins. Source-time `action_window`, `protected_intervals`, storyboard `necessary_action` / `protect_silence`, and product-overlay spans protect only their actual intervals, not the entire clip. Reuse caption/overlay remapping and apply 1.25x once. Record original, removed, edited-source and actual final seconds in `silence_edit`. Safe edits may finish below 30 seconds: never freeze, loop, replace audio or mask silence with ambience. Re-detect the edited timeline and final file, including head, tail and joins. Missing reliable ASR, failed detection or any remaining silence over 1.2 final seconds blocks delivery, even when necessary action prevents further cuts.
+
+With privacy constraints, validate every raw clip before normalization using `privacy91.validate(job, media=True, base=actual_job_directory)`. Every clip must have a passing managed `privacy_review` bound to its source SHA; unknown origin or an unconfigured engine cannot pass. Local validation checks source binding only, not receipt authenticity. Publication still requires an authenticated `get_result` reread.
+
 - 修订 81 请从原镜头用官方 film 入口导出；外部剪辑可提供入出点。40 秒成片约需 50 秒剪后时间轴；40 秒原时间轴加速后约 32 秒。复用成片时核对摘要及凭据中的 source_edit_seconds、duration_seconds、final_playback_rate。缺证据时用原素材重剪，勿给已加速成片再次加速。
 - Export revision 81 from the original clips using the official film command. For a 40 s master allow about 50 s of edited material. Rebuild from originals when playback evidence is missing.
 - 81 号 job 使用三或四段，每段填写 `planned_seconds: 15`、源片 `storyboard` 和逐句 `dialogue`。设 `script_rules_revision: "81"`，全片记录 `reversals`、末段使用 `closing_overlay`。可用 `ambience` 指向已授权环境底声。渲染会对原声、时间轴和字幕统一应用 1.25 倍速。

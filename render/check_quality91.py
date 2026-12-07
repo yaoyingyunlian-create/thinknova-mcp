@@ -1,0 +1,151 @@
+"""Revision 91 only: fail-closed acoustic edits in source seconds."""
+import math
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from types import SimpleNamespace
+
+
+def parse_silence(log, duration):
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError('FILM_91_DETECTION_FAILED: invalid duration')
+    intervals, opened = [], None
+    for kind, value in re.findall(r'silence_(start|end):\s*(-?[\d.]+)', log):
+        value = max(0.0, min(duration, float(value)))
+        if kind == 'start':
+            if opened is not None:
+                raise ValueError('FILM_91_DETECTION_FAILED: overlapping silence events')
+            opened = value
+        else:
+            if opened is None or value < opened:
+                raise ValueError('FILM_91_DETECTION_FAILED: unpaired silence end')
+            intervals.append((opened, value))
+            opened = None
+    # Some FFmpeg versions omit silence_end at EOF.
+    if opened is not None:
+        intervals.append((opened, duration))
+    return intervals
+
+
+def detect(ff, path, duration):
+    try:
+        result = subprocess.run([ff, '-nostdin', '-hide_banner', '-xerror', '-i', str(path),
+                                 '-map', '0:a:0', '-af', 'silencedetect=noise=-35dB:d=0.15',
+                                 '-f', 'null', '-'], capture_output=True, timeout=180)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError('FILM_91_DETECTION_FAILED: ' + str(exc)) from exc
+    log = result.stderr.decode('utf-8', 'replace')
+    if result.returncode or 'Audio:' not in log or 'time=' not in log:
+        raise ValueError('FILM_91_DETECTION_FAILED: audio detection did not complete')
+    return parse_silence(log, duration)
+
+
+def final_check(ff, path, duration):
+    intervals = detect(ff, path, duration)
+    if any(end - start > 1.2 for start, end in intervals):
+        raise ValueError('FILM_91_SILENCE_REMAINS: final silence exceeds 1.2s (including edges and joins)')
+    return intervals
+
+
+def recognize91(path, language, ff):
+    # The legacy worker deliberately drops confidence fields. Keep its protocol
+    # unchanged and isolate the confidence-preserving 91 worker here instead.
+    result = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--asr-worker'],
+                            input=json.dumps([str(path), language, ff]), capture_output=True,
+                            encoding='utf-8', errors='replace', timeout=180)
+    if result.returncode:
+        raise ValueError('confidence-preserving ASR worker failed')
+    payload = json.loads(result.stdout)
+    return [SimpleNamespace(text=segment['text'], no_speech_prob=segment['no_speech_prob'],
+                            words=[SimpleNamespace(**word) for word in segment['words']])
+            for segment in payload]
+
+
+def speech_windows(path, duration, ff, language):
+    try:
+        segments = recognize91(path, language, ff)
+        words = [word for segment in segments for word in (segment.words or []) if word.word.strip()]
+        if (not words or any(not all(type(n) in (int, float) and math.isfinite(n) for n in (w.start, w.end))
+                             or not 0 <= w.start < w.end <= duration + 0.05
+                             or not math.isfinite(getattr(w, 'probability', 0))
+                             or getattr(w, 'probability', 0) < 0.8 for w in words)
+                or any(not math.isfinite(getattr(segment, 'no_speech_prob', 1))
+                       or getattr(segment, 'no_speech_prob', 1) > 0.5
+                       for segment in segments if segment.text.strip())):
+            raise ValueError('unreliable or empty word timestamps')
+        return [(w.start, min(duration, w.end)) for w in words]
+    except (RuntimeError, ImportError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        raise ValueError('FILM_91_ASR_UNVERIFIED: ' + str(exc)) from exc
+
+
+def protected_windows(clip, duration):
+    """Action/explicit spans are source-bound, not whole-clip exemptions."""
+    spans = list(clip.get('protected_intervals', []))
+    offset = float(clip.get('start') or 0)
+    if 'cutaway' in clip:
+        cutaway = clip['cutaway']
+        if (not isinstance(cutaway, dict) or not all(type(cutaway.get(key)) in (int, float)
+                and math.isfinite(cutaway[key]) for key in ('at', 'dur'))
+                or not 0 <= cutaway['at'] < cutaway['at'] + cutaway['dur'] <= duration):
+            raise ValueError('FILM_91_PROTECTION_INVALID: cutaway interval')
+        spans.append([offset + cutaway['at'], offset + cutaway['at'] + cutaway['dur']])
+    if 'action_window' in clip:
+        spans.append(clip['action_window'])
+    for shot in clip.get('storyboard', []):
+        if shot.get('necessary_action') is True or shot.get('protect_silence') is True:
+            spans.append([shot['start_seconds'], shot['end_seconds']])
+    # Existing product placement is an explicit visual interval as well.
+    for overlay in clip.get('product_overlays', []):
+        spans.append([overlay['start_seconds'], overlay['end_seconds']])
+    result = []
+    for span in spans:
+        if (not isinstance(span, (list, tuple)) or len(span) != 2
+                or not all(type(n) in (int, float) and math.isfinite(n) for n in span)
+                or not 0 <= span[0] < span[1]):
+            raise ValueError('FILM_91_PROTECTION_INVALID')
+        start, end = max(0, span[0] - offset), min(duration, span[1] - offset)
+        if start < end:
+            result.append((start, end))
+    return result
+
+
+def plan_edits(intervals, duration, speech, protected, speed):
+    if not speech:
+        raise ValueError('FILM_91_ASR_UNVERIFIED: no reliable dialogue')
+    barriers = sorted((max(0, a - 0.2), min(duration, b + 0.2)) for a, b in [*speech, *protected])
+    cuts, report = [], []
+    for left, right in intervals:
+        # Reserve less than half the final limit at each clip edge, so two
+        # individually short edge pauses cannot become a long silent join.
+        target = (0.45 if left < 0.05 or right >= duration - 0.05 else 1.0) * speed
+        remaining = max(0.0, right - left - target)
+        available = [(max(0.04, left + 0.04), min(duration - 0.04, right - 0.04))]
+        for a, b in barriers:
+            available = [(x, y) for lo, hi in available for x, y in
+                         ((lo, min(hi, a)), (max(lo, b), hi)) if y > x]
+        removed = 0.0
+        for a, b in available:
+            take = min(remaining, b - a)
+            if take > 0.001:
+                cuts.append((a, a + take))
+                removed += take
+                remaining -= take
+        report.append({'start': left, 'end': right, 'source_seconds': right - left,
+                       'removed_seconds': removed, 'remaining_seconds': right - left - removed})
+    return sorted(cuts), report
+
+
+def asr_worker():
+    from speech_review import recognize_local
+    path, language, ff = json.load(sys.stdin)
+    segments, _ = recognize_local(path, 'small', language, ff, word_timestamps=True, vad_filter=True)
+    json.dump([{'text': segment.text, 'no_speech_prob': segment.no_speech_prob,
+                'words': [{'word': word.word, 'start': word.start, 'end': word.end,
+                           'probability': word.probability} for word in (segment.words or [])]}
+               for segment in segments], sys.stdout)
+
+
+if __name__ == '__main__' and sys.argv[1:] == ['--asr-worker']:
+    asr_worker()

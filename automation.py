@@ -157,11 +157,18 @@ def inspect_store_dialogue(lines, directory):
 def preflight_store_script(plan, rules, directory, steps):
     if 'quality_policy_revision' in plan and not any(
             re.fullmatch(r'(?:task|quote_credits)_\d+', key) for key in steps):
-        from quality90 import preflight as quality90_preflight
+        if plan.get('quality_policy_revision') == '91':
+            from quality91 import preflight as quality90_preflight
+        else:
+            from quality90 import preflight as quality90_preflight
         checked = quality90_preflight(plan)
-        atomic(directory / 'quality90-preflight.json', checked)
+        revision = '91' if plan.get('quality_policy_revision') == '91' else '90'
+        atomic(directory / ('quality' + revision + '-preflight.json'), checked)
         if checked['status'] != 'ready':
             raise RuntimeError(checked['error'] + ': ' + checked['next_action'])
+        if revision == '91':
+            # Do not let the historical 64/65 dialogue repair mutate a bound 91 draft.
+            return
     if plan.get('script_rules_revision') not in ('64', '65'):
         return
     advisory = plan['script_rules_revision'] == '64'
@@ -338,6 +345,12 @@ def preflight_store_script(plan, rules, directory, steps):
 def quoted_generation_args(client, tool, args, balance, require_duration=False, dialogue_check=None):
     from dialogue_encoding import validate_text
     args = {key: value for key, value in args.items() if key not in ('quote_fingerprint', 'max_credits')}
+    if args.get('quality_policy_revision') == '91':
+        if args.get('film_form') not in ('shop', 'genre', 'event_promo'):
+            raise ValueError('FILM_QUALITY_FORM_INVALID')
+        if args.get('privacy_requirements') is not None and not re.fullmatch(
+                r'[a-f0-9]{48}', str(args.get('privacy_receipt_id', ''))):
+            raise ValueError('FILM_PRIVACY_FIRST_FRAME_RECEIPT_REQUIRED')
     if 'prompt' in args:
         validate_text(args['prompt'], args.get('dialogue_language'))
     # Quotes always use a read-only tool. Old/mixed deployments can omit the quote, but cannot create paid work.
@@ -741,6 +754,9 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
             args.pop('reference_roles', None)
             args.pop('film_rules_revision', None)
         args.update(client_request_id=f'{run_no}:store:{index}', automation_run_id=run_no)
+        if plan.get('quality_policy_revision') == '91' and f'task_{index}' not in steps:
+            from quality91 import generation_arguments as quality91_arguments
+            args = quality91_arguments(plan, segment, args)
         if grant.get('project_key'):
             args['project_key'] = grant['project_key']
         price_key = f'quote_credits_{index}'
@@ -839,6 +855,11 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
         selected_task = steps.get(f'recovery_task_{index}') if path.name.endswith('-recovery.mp4') else steps[key]
         clip = {'file': path.name, 'fit': 'cover', 'task_id': selected_task, **{
             key: segment[key] for key in ('beats', 'dialogue', 'subs', 'subs2') if key in segment}}
+        if plan.get('quality_policy_revision') == '91':
+            privacy_result = client.tool('get_result', {'task_id': selected_task})
+            if isinstance(privacy_result.get('privacy_review'), dict):
+                clip['privacy_review'] = privacy_result['privacy_review']
+                clip['asset_id'] = clip['privacy_review'].get('asset_id')
         if story:
             clip['segment_review'] = review
         elif selected_task == steps[key] and isinstance(task.get('shot_review'), dict):
@@ -936,6 +957,13 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
         pass  # Optional monitoring metadata; the production gate already ran.
     publish_job = directory / 'publish.json'
     publish_payload = {'video': str(output), 'film': True, 'platforms': plan['platforms']}
+    if plan.get('quality_policy_revision') == '91':
+        publish_payload['quality_policy_revision'] = '91'
+        for field in ('asset_sha256', 'task_sha256', 'required_identifiers', 'privacy_requirements', 'film_run_id'):
+            if field in plan:
+                publish_payload[field] = plan[field]
+        from quality91 import source_clips
+        publish_payload['source_clips'] = source_clips({'clips': clips}, directory)
     if editorial_row is not None:
         publish_payload.update(marketing_standard='store_v2', copy_policies=copy_policies)
         atomic(history_path, sorted([*history, editorial_row], key=lambda row: (row['date'], row.get('work_slot', 1)))[-120:])

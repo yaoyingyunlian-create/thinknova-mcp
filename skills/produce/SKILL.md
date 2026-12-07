@@ -5,7 +5,21 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
-## 新稿 90 优先 / Quality 90 For New Drafts
+## 新稿91 / Quality 91 For New Drafts
+
+先读[91契约](../../rules/quality91.md)，直接引用其中9份source91原文及虚构范例，不改写原件。只有服务端supported_quality_policy_revisions含91且独立91 descriptor和报价建单schema就绪时，新稿/报价/建单明确字符串91。旧90/历史任务保留版本；下文90仅适用90，不强迁移，也不降级收费。
+
+先整理本机三文件：店铺底卡、卖点卡、限制清单。只用已有原文，卖点拆5-10张单事实、可拍动作结果卡，纯价格不能独立卡；限制只存店主原话/说话人/日期/来源，AI不能加禁令。主数据不够三条有出处公开事实或不足卡数就报告缺口，不凑假资料。一片选一个selected_card_id并写selection_reason，题材从get_content_rules.response.topic_cards取。
+
+每段15秒至少四句四镜，可五句五镜但要实际说完且逐句覆盖源时间。shop三地点；film_form=genre恰三段，可同场升级，不为换景强拆收费短段；event_promo需活动名+类型、已确认唯一看/关注/报名行动、外行理解冲突反转三项独立过，报名需明确原文，不能杜撰入口或活动。
+
+Run film-review-context JOB to obtain only the final draft, selected card/necessary facts, original restrictions and 11 checks. Review in a genuinely clean independent context, then fill film-review-template into quality91_review with its source hashes and actual context evidence. Run film-preflight JOB --script-only before quoting the identical draft. The program binds evidence, not identity or meaning; self-declared independent without context evidence stays pending. Revise once on failure; another failure stops that draft's quote. Do not reject natural dialogue by filming keywords. Preserve approved customer text, brand and privacy restrictions. Existing 90/history stays unchanged.
+
+先film-review-context只交定稿、必要事实限制及11项清单，不交创作历史；独立干净上下文完成film-review-template报告后存quality91_review，填真实上下文定位和来源摘要再预检。身份与语义不由程序认证，缺证据待审；只改一次，再失败停该稿报价。privacy91.validate只在91调用，脚本阶段typed检查不等于首帧/视频审片；后者必须真实asset/task/file摘要绑定，缺报告闭锁，不在本工具调用收费审片。默认不叠CTA和AI示意尾字，但须保留标识、客户明确字及品牌不删。
+
+91 uses the main-owned privacy91.validate helper only; missing evidence fails closed. Script typing is not image/video acceptance. Managed privacy receipts must match actual asset/task/file/run scope at the media gate. No paid review is called here. Default to no extra CTA or AI-example tail overlay, retaining required identifiers and explicit customer content. Final-film checks run in the editing pipeline, not this draft checker. One to two daily films and <=400 total credits are guidance, not a new hard quota.
+
+## 历史90 / Existing Quality 90
 
 新制作先读 `get_content_rules.quality_policy` 并确认 revision 为 90，工具 schema 必须支持 `quality_policy_revision`。在本条新稿、每段报价及建单明确带字符串 `quality_policy_revision: "90"`。缺能力报告“升级待就绪”，不假称已启用，也不自动降级收费。以下旧版一条事实、改稿后仅提示等说明不覆盖 90；已有原单、v1 和历史修订继续原样恢复，不补写 90。
 

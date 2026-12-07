@@ -2,7 +2,19 @@
 
 按当前步骤只读一个技能入口：[出片](skills/produce/SKILL.md) → [剪辑](skills/edit/SKILL.md) → [发布](skills/publish/SKILL.md)。旧任务恢复按原规则版本或历史快照。 / Read the current stage only: produce, edit, or publish. Use archived snapshots for resumptions.
 
-## 新稿质量 90 / New-draft quality 90
+## 新稿质量91优先 / New-draft Quality 91
+
+先读[91契约与最新覆盖](rules/quality91.md)及其中所引9份完整原文，原文件不改。服务端声明supported_quality_policy_revisions含91、91独立descriptor及报价schema支持后，新稿/报价/建单使用字符串91；不自动降级收费。90及历史单仍按原快照恢复，以下90规则仅适用90。
+
+91每段15秒、至少四句四镜（五句五镜允许但须说完），genre三段允许同场升级，shop三个不同地点，event_promo另三项独立必过。资料本机拆5-10张可拍动作结果单事实卡，一片只选一张；不足就报缺，不编事实或禁令。题材来自response.topic_cards。先film-review-context只交稿/必要事实限制/11项清单至独立干净上下文，再填quality91_review及来源证据、运行film-preflight；身份无法认证，缺上下文证据待审，失败改一次再失败停该稿报价。不凭“拍/角度”关键词判错。91调用privacy91.validate，缺helper/报告闭锁；脚本通过不是画面隐私通过。
+
+New work uses explicitly advertised 91 and its independent descriptor; preserve 90/history. Read the linked contract and unchanged originals. Require 15 seconds and four effective lines/four shots per segment, allowing five within capacity; genre permits same-scene escalation, ordinary shop uses three locations, events pass three additional checks. Use one sourced card, never invent missing facts or restrictions. Supply only the final draft, necessary facts/restrictions and 11 checks in an isolated review context. Bind its source evidence and digest; reviewer identity remains unverified. Missing evidence means pending review; revise once, then stop that draft's quote. Call the main-owned 91 privacy helper, fail closed, and do not confuse script checks with media privacy acceptance.
+
+发布按附件3先publication-preflight，再仅Ego Lite交接；不新增自动发布。原生AI标签靠平台实际回执，未知待人工，自报true或#AI不能证明。默认不叠CTA/AI示意尾字，保留客户明确文字、品牌和须保留标识，冲突只报告不静默删。成片实际检查由剪辑链负责，结构预检不冒充验收；预算1-2条合计<=400仅指导。
+
+Before Ego Lite handoff run the attachment-3 publication check. No new uploader. Native AI labels require actual platform evidence, never a self-reported true or hashtag; unknown stays manual. No default extra CTA/AI-example tail, but preserve explicit customer text/brands/required identifiers. Structural preflight is not final-film acceptance. Daily 1-2 works and <=400 credits remain budget guidance.
+
+## 历史新稿质量90 / Existing Quality 90
 
 新制作先确认 `get_content_rules.quality_policy.revision == "90"`（按服务端声明类型读取）及生成工具 schema 提供 `quality_policy_revision`，再在新稿、报价和建单显式带字符串 `quality_policy_revision: "90"`。服务端未提供则报告升级待就绪，不假称启用、不自动降级收费。90 覆盖下文旧修订的一条事实、容量通过即可报价等宽松建议；已有 job、任务与 v1 原样恢复，不追溯。
 

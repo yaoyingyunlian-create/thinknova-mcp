@@ -59,10 +59,11 @@ def review(job_path, job, version, report=None, delivered=False):
     fingerprint = hashlib.sha256(json.dumps(signature, ensure_ascii=False).encode()).hexdigest()
     record = job.get('creative_record')
     if record is not None:
+        same_scene = job.get('quality_policy_revision') == '91' and job.get('film_form') == 'genre'
         if (not isinstance(record, dict) or not isinstance(record.get('locations'), list)
                 or len(record['locations']) != 3 or any(not isinstance(s, str) or not normalize(s)
                 for s in [*record['locations'], *(record.get(k) for k in ('work_id', 'customer_type', 'opening_line'))])
-                or len({normalize(s) for s in record['locations']}) != 3):
+                or (not same_scene and len({normalize(s) for s in record['locations']}) != 3)):
             raise ValueError('FILM_CREATIVE_RECORD_INVALID')
         try:
             date.fromisoformat(record['date'])

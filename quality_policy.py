@@ -10,6 +10,10 @@ NATIVE_WARNINGS = {'FILM_PACE_OUTSIDE_LIMIT', 'FILM_PACE_UNAVAILABLE', 'FILM_SEN
 THERMAL_VISUAL_CHECKS = {'skin_burn_like', 'unauthorized_logo_or_text', 'same_scene_drift'}
 
 
+def silence91(job):
+    return isinstance(job, dict) and job.get('quality_policy_revision') == '91'
+
+
 def check_playback_receipt(revision, proof):
     if str(revision) != '81' and str(proof.get('script_rules_revision')) != '81':
         return

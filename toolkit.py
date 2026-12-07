@@ -174,7 +174,7 @@ def film_review(job_path, recheck=False, existing=False):
             continue
         title = copy.get('title')
         body = copy.get('description') or copy.get('caption') or copy.get('body')
-        tags = copy.get('tags', [])
+        tags = copy.get('tags', copy.get('topics', []) if job.get('quality_policy_revision') == '91' else [])
         if (not all(isinstance(value, str) and value.strip() for value in (title, body))
                 or not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)):
             copy_pending.append(platform_name)
@@ -185,6 +185,10 @@ def film_review(job_path, recheck=False, existing=False):
             'publish_time': copy.get('publishAt') or copy.get('schedule'),
             'status': 'platform_rules_pending' if copy.get('platform_rules_status') == 'draft' else 'platform_review_required',
         }
+        if job.get('quality_policy_revision') == '91':
+            for field in ('body', 'topics', 'quality91_publication_review'):
+                if field in copy:
+                    review[platform_name][field] = copy[field]
     from film_recovery import delivery_context, render_film
     if existing:
         video = (job_path.parent / job['out']).resolve()
@@ -232,6 +236,14 @@ def film_review(job_path, recheck=False, existing=False):
                'film_receipt': str(Path(result['film_receipt'])), 'video': str(video), 'sha256': digest,
                'cover': str(cover) if cover.is_file() else None,
                'contact_sheet': result.get('contact_sheet'), 'platforms': review, 'run_id': result['run_id'], 'project_key': job.get('project_key')}
+    if job.get('quality_policy_revision') == '91':
+        package['quality_policy_revision'] = '91'
+        for field in ('asset_sha256', 'task_sha256', 'required_identifiers', 'privacy_requirements', 'film_run_id'):
+            if field in job:
+                package[field] = job[field]
+        from quality91 import source_clips
+        package['source_clips'] = source_clips(job, job_path.parent)
+        package['privacy_publication_check'] = 'authenticated_get_result_required_before_publication'
     if receipt.get('script_rules_revision'):
         package['script_rules_revision'] = receipt['script_rules_revision']
     output = video.with_name(video.stem + '.review-package.json')
@@ -342,7 +354,7 @@ def prepare_video_tail(source: Path, output: Path, min_edge: int = 256, max_edge
             'timestamp_ms': round(float(timestamps[-1]) * 1000), 'sha256': hashlib.sha256(data).hexdigest()}
 
 
-def main() -> int:
+def main(oauth_get_result=None) -> int:
     if os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
         git_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/mingit/cmd'
         if (git_bin / 'git.exe').is_file():
@@ -396,8 +408,13 @@ def main() -> int:
     sub.add_parser("publication-receipt", help="Record browser results and queue MCP OAuth receipt sync")
     editorial_parser = sub.add_parser("editorial-confirmation", help="Record an unverified rule conflict once without blocking production")
     editorial_parser.add_argument("input", type=Path)
-    review_template_parser = sub.add_parser('film-review-template', help='Print a draft-bound quality90 review template; no semantic review')
+    review_template_parser = sub.add_parser('film-review-template', help='Print a draft-bound 90/91 review template; no semantic review')
     review_template_parser.add_argument('job', type=Path)
+    context_parser = sub.add_parser('film-review-context', help='Print only the 91 draft, necessary facts, restrictions and checklist')
+    context_parser.add_argument('job', type=Path)
+    publication_check_parser = sub.add_parser('publication-preflight', help='Local 91 copy check before Ego Lite handoff; no upload')
+    publication_check_parser.add_argument('package', type=Path)
+    publication_check_parser.add_argument('--platform', required=True)
     film_preflight_parser = sub.add_parser("film-preflight", help="Test local rendering, captions and speech before creating paid jobs")
     film_preflight_parser.add_argument('job', type=Path, nargs='?', help='Film job path for queuing diagnostic events')
     film_preflight_parser.add_argument('--creative-review-report', type=Path, help='Save the completed review against its current fingerprint')
@@ -438,8 +455,7 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(json.dumps({'status': 'invalid_topic_input', 'detail': str(exc)}, ensure_ascii=False))
             return 2
-    if args.command == 'film-review-template':
-        from quality90 import review_template
+    if args.command in ('film-review-template', 'film-review-context'):
         try:
             draft = json.loads(args.job.read_text(encoding='utf-8-sig'))
         except (OSError, ValueError) as error:
@@ -450,8 +466,27 @@ def main() -> int:
             print(json.dumps(dict(status='blocked', error='FILM_SCRIPT_DRAFT_INVALID',
                                   missing_fields=['job: JSON object required'])))
             return 2
-        print(json.dumps(review_template(draft), ensure_ascii=True, indent=2))
+        if draft.get('quality_policy_revision') == '91':
+            from quality91 import review_template, review_context
+        else:
+            from quality90 import review_template
+        if args.command == 'film-review-context' and draft.get('quality_policy_revision') != '91':
+            print(json.dumps(dict(status='blocked', error='FILM_QUALITY_POLICY_REVISION_INVALID')))
+            return 2
+        print(json.dumps(review_context(draft) if args.command == 'film-review-context' else review_template(draft),
+                         ensure_ascii=True, indent=2))
         return 0
+    if args.command == 'publication-preflight':
+        from quality91 import publication_preflight
+        try:
+            package = json.loads(args.package.read_text(encoding='utf-8-sig'))
+            if not isinstance(package, dict):
+                raise ValueError('FILM_PUBLICATION_INPUT_REQUIRED')
+            result = publication_preflight(package, args.platform)
+        except (OSError, ValueError) as exc:
+            result = dict(status='blocked', error='FILM_PUBLICATION_INPUT_REQUIRED', detail=str(exc))
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result['status'] == 'ready_for_handoff' else 2
     if args.command == "film-preflight":
         from render.preflight import film_preflight
         from film_recovery import film_run_id, pending_events, record_external_event
@@ -476,7 +511,10 @@ def main() -> int:
                 if isinstance(draft, dict):
                     from store_storyboard import use_quoted_revision
                     use_quoted_revision(draft)
-                    from quality90 import preflight as quality90_preflight
+                    if draft.get('quality_policy_revision') == '91':
+                        from quality91 import preflight as quality90_preflight
+                    else:
+                        from quality90 import preflight as quality90_preflight
                     quality90_report = quality90_preflight(draft)
                 if isinstance(draft, dict) and draft.get('script_rules_revision') == '81':
                     from store_storyboard import validate_film
@@ -502,7 +540,10 @@ def main() -> int:
                     }
                 elif isinstance(draft, dict) and 'story_plan' in draft:
                     from story_plan import validate_story_plan
-                    story_timing = validate_story_plan(draft['story_plan'], draft.get('closing_overlay'))
+                    closing = draft.get('closing_overlay')
+                    if draft.get('quality_policy_revision') == '91' and not closing:
+                        closing = None
+                    story_timing = validate_story_plan(draft['story_plan'], closing)
                     for index, segment in enumerate(draft['story_plan']['segments'], 1):
                         if segment['dialogue']:
                             check_dialogue_capacity(segment, index, draft.get('speech_language'), revision='65', require_fill=False)
@@ -562,9 +603,10 @@ def main() -> int:
                     result = {'status': 'blocked', 'stage': 'media', 'error': 'FILM_LOCAL_PREFLIGHT_FAILED'}
         result.update(script_report)
         if quality90_report is not None:
-            result['quality90'] = quality90_report
+            quality_stage = 'quality91' if draft.get('quality_policy_revision') == '91' else 'quality90'
+            result[quality_stage] = quality90_report
             if quality90_report['status'] != 'ready':
-                result.update(status='blocked', stage='quality90', error=quality90_report['error'],
+                result.update(status='blocked', stage=quality_stage, error=quality90_report['error'],
                               missing_fields=quality90_report['missing_fields'],
                               next_action=quality90_report['next_action'])
         if result.get('status') == 'ready' and job_path and job_path.is_file():
@@ -578,7 +620,7 @@ def main() -> int:
                 if checked.get('repeated'):
                     result.update(status='blocked', error='FILM_CREATIVE_REPEAT',
                                   next_action='revise_new_draft_before_quote')
-                if draft.get('quality_policy_revision') == '90' and checked.get('conflicts'):
+                if draft.get('quality_policy_revision') in ('90', '91') and checked.get('conflicts'):
                     result.update(status='blocked', error='FILM_CREATIVE_RULE_CONFLICT',
                                   next_action='pause_quote_preserve_customer_rules')
             except (OSError, ValueError, LocalStateBusy) as exc:
@@ -630,9 +672,25 @@ def main() -> int:
         from publication_handoff import PublicationInputError, read_input, reserve, schedule_requests
         try:
             plan = read_input(args.plan, 'plan')
+            if args.package:
+                package = read_input(args.package, 'package')
+                if '91' in (package.get('quality_policy_revision'), plan.get('quality_policy_revision')):
+                    from quality91 import publication_preflight
+                    checked = publication_preflight(package, args.platform)
+                    if checked['status'] != 'ready_for_handoff':
+                        print(json.dumps(checked, ensure_ascii=False))
+                        return 2
+                    from quality91 import publication_privacy_recheck
+                    privacy_checked = publication_privacy_recheck(package, oauth_get_result)
+                    if privacy_checked is not None and privacy_checked['status'] != 'ready':
+                        print(json.dumps(privacy_checked, ensure_ascii=False))
+                        return 2
             result = (reserve(args.workspace.resolve(), args.package.resolve(), plan, args.platform,
                               args.observed_account, args.verified_absent) if args.package
                       else {'reports': schedule_requests(plan)})
+            if args.package and package.get('quality_policy_revision') == '91':
+                result.update(native_ai_label_status='pending_manual', native_ai_label_verified=False,
+                              privacy_publication_check=privacy_checked or 'no_applicable_privacy_requirements')
         except PublicationInputError as error:
             action = ('prepare_plan_from_confirmed_targets' if str(error) == 'PUBLICATION_PLAN_MISSING'
                       else 'use_existing_review_package' if str(error) == 'PUBLICATION_PACKAGE_MISSING'
@@ -766,7 +824,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     workspace_commands = {
-        'film', 'film-preflight', 'film-review-template', 'film-events', 'film-replacement', 'editorial-confirmation',
+        'film', 'film-preflight', 'film-review-template', 'film-review-context', 'publication-preflight', 'film-events', 'film-replacement', 'editorial-confirmation',
         'prepare-reference', 'publication-handoff', 'publication-receipt', 'validate-week',
     }
     dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)
