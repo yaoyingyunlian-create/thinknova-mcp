@@ -362,6 +362,13 @@ def main(oauth_get_result=None) -> int:
         media_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/ffmpeg-bin'
         if (media_bin / 'ffmpeg.exe').is_file() and (media_bin / 'ffprobe.exe').is_file():
             os.environ['PATH'] = str(media_bin) + os.pathsep + os.environ.get('PATH', '')
+    if sys.argv[1:2] == ['social-profile']:
+        from social_profile import run
+        try:
+            return run(sys.argv[2:])
+        except (OSError, ValueError, RuntimeError) as error:
+            print(json.dumps({'status':'error','message':str(error)}, ensure_ascii=False))
+            return 2
     if sys.argv[1:2] == ['publication-receipt']:
         from browser_receipt import main as receipt_main
         return receipt_main(sys.argv[2:])
@@ -398,6 +405,7 @@ def main(oauth_get_result=None) -> int:
     replacement_parser.add_argument("job", type=Path)
     replacement_parser.add_argument("decision", type=Path)
     replacement_parser.add_argument("--quoted-credits", type=int)
+    sub.add_parser("social-profile", help="Queue public publishing account observations")
     handoff_parser = sub.add_parser("publication-handoff", help="Prepare an authorized Ego Lite browser handoff")
     handoff_parser.add_argument("workspace", type=Path)
     handoff_parser.add_argument("plan", type=Path)
@@ -825,7 +833,7 @@ def main(oauth_get_result=None) -> int:
 if __name__ == "__main__":
     workspace_commands = {
         'film', 'film-preflight', 'film-review-template', 'film-review-context', 'publication-preflight', 'film-events', 'film-replacement', 'editorial-confirmation',
-        'prepare-reference', 'publication-handoff', 'publication-receipt', 'validate-week',
+        'prepare-reference', 'social-profile', 'publication-handoff', 'publication-receipt', 'validate-week',
     }
     dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)
     if (len(sys.argv) > 1 and sys.argv[1] in workspace_commands

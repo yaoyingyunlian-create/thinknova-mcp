@@ -1,5 +1,7 @@
 # ThinkNova 视频制作工具包
 
+首次核对项目社媒登录账号及以后巡检时，按发布技能用 social-profile 同步公开账号与主页，已有作品沿用发布回执。 / Sync observed public project profiles during account checks and patrol using the publish skill.
+
 按当前步骤只读一个技能入口：[出片](skills/produce/SKILL.md) → [剪辑](skills/edit/SKILL.md) → [发布](skills/publish/SKILL.md)。旧任务恢复按原规则版本或历史快照。 / Read the current stage only: produce, edit, or publish. Use archived snapshots for resumptions.
 
 客户放入当前项目知识库、素材库的资料已确认可用于本项目制作，直接选用，无需逐份或逐片询问。需要模型参考时只上传本次选中的资料，接口需要用途来源时引用实际项目库记录。已撤销、标明仅本地或禁止使用的素材按其限制处理，换用库内其他可用素材。

@@ -5,6 +5,14 @@ description: Prepare platform-specific copy and hand off an existing ThinkNova f
 
 # 发布 / Publish
 
+老客户更新后，在已有巡检任务的第一次运行中逐一核对项目已配置的平台，即使当天没有待发作品也补录；单平台未登录只跳过该平台，不新建定时任务。
+On the first existing patrol after upgrade, check each configured platform even without a scheduled post. Skip signed-out platforms independently.
+
+使用 Ego Lite 核对本项目发布账号时（首次登录、切换账号、发布或巡检），从账号菜单进入当前账号自己的公开主页，读取账号名和公开主页地址。核对登录身份与本项目目标一致后，即使尚无作品也直接执行 `toolkit.py social-profile record PROJECT PLATFORM ACCOUNT PUBLIC_PROFILE_URL`。把返回的 upload_report 原样通过现有 OAuth 调 report_film_publication，无需额外配对或确认。收到 accepted=true 且 observed_at 对应后执行 `toolkit.py social-profile ack OBSERVATION_ID`。每次巡检从 `toolkit.py social-profile pending` 补传。仅记录本项目发布账号；计划中的账号、登录页或他人主页不能作为登录证据。主页同步故障只留待补传，作品链接继续走独立发布回执。只发送公开账号和主页，不发送 Cookie、凭据、截图或视频。
+
+When Ego Lite verifies this project's signed-in publishing identity, open its public profile and queue the observed account name and canonical profile URL with social-profile record, even before the first post. Send its upload_report using existing MCP OAuth, acknowledge only accepted observations and replay pending ones during patrol. Keep post receipts separate.
+
+
 ## 91 本地检查 / Local Quality 91 Check
 
 91先读[附件3原文](../../rules/source91/publication-original.md)和[91最新覆盖](../../rules/quality91.md)，按五个平台分别写title/body/topics。中文标题6-15字、英文6-12词，不剧透或讲卖点，悬念收尾；正文最多两句、具体细节+点名人群的具体问题，不索要互动；产品事实逐句有原文出处。通常3-4话题（人群/情绪、形式、品类、AI），Facebook分平台1-3，Instagram最多5。地点只用已确认真实片区，不编活动/价格/联系方式/功效，不加导流与免责句。客户明确必须保留的文字品牌若冲突只列差异，不能自动删。

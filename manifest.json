@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.71",
+  "version": "thinknova-automation-toolkit-v3.1.72",
   "text_line_endings": "lf",
-  "revision": "a34d62b698e3d34d1b591900d611ff1af4b96f4a050d8136ac485287688fe1ff",
+  "revision": "95bc1848e3f971bf13be4d9fecb8169776a48173bdae73c0a5646e01d4632056",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "6eeacc5d35498c4c0686fc55ab37a042bcc7a500fadebe030b146d726c27a83b"
+      "sha256": "2ea0a0d74a82066507b32534c66ff4cc3fb7ad8a57b869139fd028d4634994f6"
     },
     {
       "path": "AUTOMATION.md",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "1bc4908872a46c0f6cbed5d4e691d76bbb0841f9a2f65e5d6df91f43370feb21"
+      "sha256": "6e16d18a5178e9b504c8b32df9f7b46bf4969de4be23e7a9bac5ba7b27c86f4a"
     },
     {
       "path": "clip_recovery.py",
@@ -505,7 +505,11 @@
     },
     {
       "path": "skills/publish/SKILL.md",
-      "sha256": "20dbd19ec43ec6e71fa767a583307d3eee2803f4b9dcda39d4c9bff2ffb50582"
+      "sha256": "8d7fbb9daa854de7f71df7989cb71c9f94ec3ae863e90eca8ab980cb63a53e7c"
+    },
+    {
+      "path": "social_profile.py",
+      "sha256": "2ee0b25036189bb6759056abaa51e51baf9857729c440cde85a1a9dcbfe9d375"
     },
     {
       "path": "speech_recovery.py",
@@ -629,7 +633,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "f86eae4214ce553a2c90cf0498876ab9c350d1ece42d049292f712c1130b6d20"
+      "sha256": "e4c6ead00c1ba3426a346db62e9058a62b60d75e11c03d875e0bd3ee36eb06b5"
     },
     {
       "path": "update.py",
