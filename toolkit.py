@@ -730,7 +730,8 @@ def main(oauth_get_result=None) -> int:
                 record_external_event(ROOT, args.job.resolve(), args.record_stage, args.outcome,
                                       args.code, args.task_no, segment=args.segment, fingerprint=digest)
             events = pending_events(args.job.resolve(), set(args.ack))
-            from social_profile import patrol_instructions
+            from social_profile import patrol_events, patrol_instructions
+            events.extend(patrol_events(args.ack, 50 - len(events)))
             result = {'run_id': film_run_id(args.job.resolve()), 'events': events}
             result['social_profile_patrol'] = patrol_instructions()
             if digest:

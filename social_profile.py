@@ -46,6 +46,22 @@ def profile_url(platform, value):
         raise ValueError('PUBLIC_PROFILE_PATH_INVALID')
     return 'https://' + host + '/' + path
 
+def patrol_events(acknowledged, limit):
+    directory = Path.cwd() / '.thinknova-publication' / 'profile-outbox'
+    if not directory.is_dir():
+        return []
+    with state_lock(directory / 'queue'):
+        for key in acknowledged:
+            if re.fullmatch(r'[a-f0-9]{64}', key):
+                (directory / (key + '.json')).unlink(missing_ok=True)
+        events = []
+        for path in sorted(directory.glob('*.json'))[:limit]:
+            item = json.loads(path.read_text(encoding='utf-8'))
+            if item['observation_id'] == path.stem:
+                events.append({'event_id': path.stem, 'profile_observation': item['upload_report']['data']})
+        return events
+
+
 def run(argv):
     parser = argparse.ArgumentParser(prog='toolkit.py social-profile')
     sub = parser.add_subparsers(dest='mode', required=True)
