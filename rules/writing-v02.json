@@ -1,0 +1,32 @@
+[
+  [
+    "取料 / Sources",
+    "shop_profile.name, shop_profile.featured_service, writing_sources[]",
+    "从客户产品和公司资料选一家店、一个产品或服务。保存实际来源文件或资料位置。没指定主推就从清单选；语言沿用账户，有地址到店、否则私信，用新虚构人物。无产品清单才请求资料。价格、地址、功效和顾客原话须有出处。"
+  ],
+  [
+    "提卡 / Selling card",
+    "knowledge_cards[]: id, fact, source, audience, situation, pain, visible_action, visible_result",
+    "一张卡一个有出处的事实及可拍动作和结果。人群、场合和顾虑是编剧情境，不冒充商家事实。跳过名称本身为病名的项目。程序优先选择最近七条交付未用的卡。"
+  ],
+  [
+    "选题 / Topic",
+    "writing_candidates[3]: grid(1–9), audience, scene, pain, opening_image, reason; topic_hook_check",
+    "九宫格交叉人群、场景、痛点、特色和问题。提供三个候选和理由。检查时事卡；有合适且有效的只借话题和口气，没有就记录检查结果。优先第一个符合轮换条件的候选。"
+  ],
+  [
+    "定故事 / Story",
+    "writing_story: synopsis, absurd_element",
+    "沿选中的一个痛点设计故事；换成其他产品仍成立就改。按程序所选类型和甲乙结构写。甲全程故事、片尾亮店和结果；乙故事开场、服务过程、做完的效果。赛事活动正经宣传，开场亮活动，用比赛当天现场，absurd_element 填 none。"
+  ],
+  [
+    "写稿 / Shots",
+    "segments[]: location, duration_seconds, storyboard, dialogue; reversals",
+    "三至四段各15秒、每段4句4镜，最多5句5镜。逐镜填原片时间、景别、动作、谁说什么、声音。每句中文最多16字。首秒在动且有人开口；普通片首段不露店和产品，第二段三级升级并有荒诞元素；至少两人、有对手、两次真反转。卖点只在回应中说一次，其他最多两条事实只入画。乙至少两个过程镜头。末段演可见结果，人物说店名和一个行动；外文名只念一次并上片尾卡。赛事片首段说明活动、比赛现场有高潮，资料明确招募才说报名。"
+  ],
+  [
+    "对账 / Independent review",
+    "quality91_review: fact_evidence, checks, independent_context, attempt",
+    "每个事实对回卡片。用干净上下文审定稿和本页要求，核对开场、升级、两次反转、过程与结果、对白容量、唯一卖点、事实和收尾，外行看完应知道哪家店、卖什么、怎么行动。失败改一次，再失败停本稿。剪辑只修超过1.2秒且无动作无对白的空白，保留有戏的停顿。躺趴镜头放大复核，明显变形才补段。"
+  ]
+]

@@ -10,7 +10,11 @@
 
 Use materials placed in the current project's knowledge and asset libraries directly for this project's production. Do not ask for repeated approval. Upload only selected model references, citing their actual project library records. Respect revoked, local-only and excluded items and select alternatives. Use official production defaults and current account limits for unspecified film, day or week budgets. An absent separate film or week limit inherits existing constraints; do not treat it as zero or ask to fill it. Honor explicit zero, pauses and lower limits. Quote first, check remaining budgets and available credits, then create with the quoted cost as max_credits.
 
-## 新稿质量91优先 / New-draft Quality 91
+## 新稿起点 / Start new drafts here
+
+新稿和内部样片统一从出片技能的 `film-writing JOB.json` 开始，每次只执行返回的一个步骤，六步完成后做本地预检。Start with the guided writing command for every new script. Use the earlier instructions below only to resume an existing versioned draft.
+
+## 已有 91 稿件恢复 / Existing quality 91 drafts
 
 先读[91契约与最新覆盖](rules/quality91.md)及其中所引9份完整原文，原文件不改。服务端声明supported_quality_policy_revisions含91、91独立descriptor及报价schema支持后，新稿/报价/建单使用字符串91；不自动降级收费。90及历史单仍按原快照恢复，以下90规则仅适用90。
 

@@ -1,0 +1,200 @@
+"""Advance one saved writing stage; all state stays in the project's job JSON."""
+import argparse
+import json
+import random
+from datetime import date
+from pathlib import Path
+
+from automation import atomic
+from creative_review import normalize
+from local_state import state_lock
+from quality91 import check_structure, form, preflight, sha256
+
+RULES = Path(__file__).parent / 'rules'
+
+
+def read(path):
+    return json.loads(path.read_text(encoding='utf-8-sig'))
+
+
+def required(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError('WRITING_FIELD_REQUIRED: ' + field)
+    return value.strip()
+
+
+def items(value, field):
+    if not isinstance(value, list) or not value:
+        raise ValueError('WRITING_FIELD_REQUIRED: ' + field)
+    return value
+
+
+def material(job, step):
+    fields = (
+        ('writing_sources', 'project_key', 'shop_profile', 'speech_language'),
+        ('knowledge_cards', 'selected_card_id'),
+        ('writing_candidates', 'topic_hook_check', 'writing_choice', 'opening_type', 'story_structure'),
+        ('writing_story', 'opening_type', 'story_structure', 'film_form'),
+        ('segments', 'clips', 'reversals'),
+        ('quality91_review',),
+    )
+    data = {k: job.get(k) for k in fields[step-1]}
+    if step == 1:
+        shop = job.get('shop_profile') or {}
+        data['shop_profile'] = {k: shop.get(k) for k in ('name','featured_service','category')}
+    return data
+
+
+def completed(job):
+    saved = job.get('writing_steps', [])
+    for n, digest in enumerate(saved[:6], 1):
+        if sha256(material(job, n)) != digest:
+            return n-1
+    return min(len(saved), 6)
+
+
+def check_ready(job):
+    n = completed(job)
+    if n < 6:
+        raise ValueError(f'WRITING_STEP_REQUIRED: {n+1} ' + read(RULES/'writing-v02.json')[n][0])
+
+
+def history(path, project):
+    import hashlib
+    root = next((p for p in path.resolve().parents if (p/'.thinknova-toolkit.json').is_file()), path.parent)
+    file = root/'.thinknova'/'creative-review'/(hashlib.sha256(project.encode()).hexdigest()+'.json')
+    return read(file).get('history', [])[-7:] if file.is_file() else []
+
+
+def advance(path, requested):
+    rules = read(RULES/'writing-v02.json')
+    with state_lock(path):
+        job = read(path)
+        if job.get('quality_policy_revision', '91') != '91':
+            raise ValueError('Existing versioned jobs keep their original workflow.')
+        if job.get('film_form') == 'shop' and job.get('customer_intro_request'):
+            return {'status':'customer_directed', 'request':job['customer_intro_request']}
+        n = completed(job)
+        if requested is None or (requested <= n):
+            return guidance(job, n, rules)
+        if requested != n+1:
+            raise ValueError(f'WRITING_STEP_REQUIRED: {n+1} {rules[n][0]}')
+        project = required(job.get('project_key'), 'project_key')
+        past = history(path, project)
+        previous = past[-1] if past else {}
+        catalog = read(RULES/'writing-openings.json')
+        event = form(job) == 'event_promo'
+        if requested == 1:
+            for source in items(job.get('writing_sources'), 'writing_sources'):
+                required(source, 'writing_sources[]')
+            shop = job.get('shop_profile') or {}
+            required(shop.get('name'), 'shop_profile.name')
+            required(shop.get('featured_service'), 'shop_profile.featured_service')
+            job.update(writing_version='0.2', quality_policy_revision='91', film_form='event_promo' if event else 'genre')
+        elif requested == 2:
+            cards = items(job.get('knowledge_cards'), 'knowledge_cards')
+            for card in cards:
+                for field in ('id','fact','source','audience','situation','pain','visible_action','visible_result'):
+                    required(card.get(field), 'knowledge_cards.' + field)
+                ref = card.get('fact_reference') or {}
+                facts = (job['shop_profile'].get('confirmed_facts') or {}).get(ref.get('group'), [])
+                index = ref.get('index')
+                if type(index) is not int or not 0 <= index < len(facts) or card['fact'] != facts[index]:
+                    raise ValueError('knowledge_cards.fact_reference: link each fact to its confirmed source')
+            ids = [c['id'] for c in cards]
+            if len(set(ids)) != len(ids):
+                raise ValueError('knowledge_cards.id: duplicate')
+            seen = [r.get('card_id') for r in past]
+            eligible = [i for i in ids if i not in seen]
+            # Exhausted small catalogues rotate least recently used confirmed facts.
+            job['selected_card_id'] = eligible[0] if eligible else min(ids, key=lambda i: max(n for n,x in enumerate(seen) if x==i))
+            job['selection_reason'] = 'First unused or least recently delivered sourced selling card.'
+        elif requested == 3:
+            candidates = items(job.get('writing_candidates'), 'writing_candidates')
+            if len(candidates) != 3:
+                raise ValueError('writing_candidates: supply three')
+            hook = job.get('topic_hook_check')
+            if not isinstance(hook, dict):
+                raise ValueError('topic_hook_check: record checked source and outcome')
+            required(hook.get('source'), 'topic_hook_check.source')
+            if hook.get('used') is True:
+                required(hook.get('card_id'), 'topic_hook_check.card_id')
+                if date.fromisoformat(required(hook.get('valid_until'), 'valid_until')) < date.today():
+                    raise ValueError('topic_hook_check: expired card')
+            elif hook.get('used') is False:
+                required(hook.get('reason'), 'topic_hook_check.reason')
+            else:
+                raise ValueError('topic_hook_check.used: true or false')
+            for c in candidates:
+                for field in ('audience','scene','pain','opening_image','reason'):
+                    required(c.get(field), 'writing_candidates.' + field)
+                if type(c.get('grid')) is not int or not 1 <= c['grid'] <= 9:
+                    raise ValueError('writing_candidates.grid: 1-9')
+            choice = next((c for c in candidates if c['grid'] != previous.get('grid')
+                           and all(normalize(c[f]) != normalize(previous.get(f,'')) for f in ('scene','opening_image'))), None)
+            if not choice:
+                raise ValueError('writing_candidates: change the grid, scene and opening image')
+            job['writing_choice'] = choice
+            pool = catalog['event' if event else 'ordinary']
+            available = [v for v in pool if v not in [r.get('opening_type') for r in past[-5:]]]
+            job['opening_type'] = random.SystemRandom().choice(available or [v for v in pool if v != previous.get('opening_type')])
+            job['story_structure'] = '乙' if previous.get('story_structure') == '甲' else '甲'
+        elif requested == 4:
+            story = job.get('writing_story') or {}
+            required(story.get('synopsis'), 'writing_story.synopsis')
+            absurd = required(story.get('absurd_element'), 'writing_story.absurd_element')
+            if (absurd.casefold() in ('none','无')) != event:
+                raise ValueError('writing_story.absurd_element: ordinary drama requires one; events use none')
+        elif requested == 5:
+            check_structure(job)
+            clips = job.get('segments', job.get('clips', []))
+            for clip in clips:
+                lines, shots = clip['dialogue'], clip['storyboard']
+                if len(lines) != len(shots) or len(lines) not in (4,5):
+                    raise ValueError('segments: need 4 or 5 paired lines and shots')
+                for shot in shots:
+                    required(shot.get('sound'), 'storyboard.sound')
+                if str(job.get('speech_language','zh')).lower().startswith('zh') and any(len(normalize(line['text'])) > 16 for line in lines):
+                    raise ValueError('dialogue.text: maximum 16 Chinese characters')
+            from film_recovery import film_run_id
+            job.setdefault('creative_record', dict(work_id=film_run_id(path), date=date.today().isoformat(),
+                           locations=[c['location'] for c in clips], customer_type=job['writing_choice']['audience'],
+                           opening_line=clips[0]['dialogue'][0]['text']))
+        else:
+            report = preflight(job, completing_review=True)
+            rejected = job.get('writing_rejected_drafts', [])
+            if len(rejected) >= 2:
+                raise ValueError('WRITING_REVIEW_FAILED: stop this draft after one rewrite')
+            if report.get('error') == 'FILM_QUALITY_REVIEW_FAILED':
+                digest = report['draft_sha256']
+                if digest not in rejected:
+                    job['writing_rejected_drafts'] = rejected + [digest]
+                    atomic(path, job)
+                raise ValueError('WRITING_REVIEW_FAILED: ' + ('revise once' if len(job['writing_rejected_drafts']) == 1 else 'stop this draft'))
+            if report['draft_sha256'] in rejected:
+                raise ValueError('WRITING_REVIEW_FAILED: revise the rejected draft before review')
+            if report['status'] != 'ready':
+                raise ValueError(str(report.get('missing_fields') or report['next_action']))
+        job['writing_steps'] = job.get('writing_steps', [])[:n] + [sha256(material(job, requested))]
+        atomic(path, job)
+        return guidance(job, requested, rules)
+
+
+def guidance(job, count, rules):
+    result = {'completed':count, 'next':rules[count] if count < 6 else None}
+    if count >= 2:
+        result['selected_card_id'] = job['selected_card_id']
+    if count == 3:
+        result.update(choice=job['writing_choice'], opening_type=job['opening_type'], structure=job['story_structure'])
+        result['examples'] = [x for x in read(RULES/'writing-openings.json')['examples']
+                              if x['type'] == job['opening_type']]
+    return result
+
+
+def run(argv):
+    parser = argparse.ArgumentParser()
+    parser.add_argument('job', type=Path)
+    parser.add_argument('--complete', type=int, choices=range(1,7))
+    args = parser.parse_args(argv)
+    print(json.dumps(advance(args.job, args.complete), ensure_ascii=False))
+    return 0

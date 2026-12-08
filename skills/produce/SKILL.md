@@ -11,7 +11,15 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 Use materials placed in the current project's knowledge and asset libraries directly for this project's production. Do not ask for repeated approval. Upload only selected model references, citing their actual project library records. Respect revoked, local-only and excluded items and select alternatives. Use official production defaults and current account limits for unspecified film, day or week budgets. An absent separate film or week limit inherits existing constraints; do not treat it as zero or ask to fill it. Honor explicit zero, pauses and lower limits. Quote first, check remaining budgets and available credits, then create with the quoted cost as max_credits.
 
-## 新稿91 / Quality 91 For New Drafts
+## 新稿按步骤写 / Guided writing
+
+内部和客户新稿共用 `rules/writing-v02.json`。从项目启动器运行 `python .thinknova-run.py film-writing JOB.json`，仅读取返回的当前步骤。在 JOB 填好返回的字段，再执行同一命令加 `--complete N`。缺项按返回字段修正；重新运行从最早变动的步骤继续。第 3 步的时事检查用 `topic_hook_check={source,used:false,reason}`，实际借卡时填 `used:true,card_id,valid_until`。第 6 步用 film-review-context、film-review-template 做独立对账，再运行 film-preflight。客户主动要求平实介绍时记录原话 customer_intro_request，明确使用 shop。赛事使用 shop_profile.category=event_promo。开场池与示例维护在 `rules/writing-openings.json`，示例字段为 type、concern、setup、payoff。
+
+For new drafts run film-writing one stage at a time, saving the requested fields in JOB before --complete N. Use the returned selection. For confirmed straightforward introductions follow the customer's instructions. Event promos use the event pool and no absurd element.
+
+首张图先通过本地预检，再按 generate_image 或 edit_image 的图片字段报价。传原请求号、prompt、画幅，以及该工具所需的项目和参考图；quality_policy_revision、film_form、storyboard 是视频字段。继续遵守原隐私与素材限制，进入视频段时沿用原定稿和质量版本。
+
+## 已有 91 稿件恢复 / Existing 91 drafts only
 
 先读[91契约](../../rules/quality91.md)，直接引用其中9份source91原文及虚构范例，不改写原件。只有服务端supported_quality_policy_revisions含91且独立91 descriptor和报价建单schema就绪时，新稿/报价/建单明确字符串91。旧90/历史任务保留版本；下文90仅适用90，不强迁移，也不降级收费。
 

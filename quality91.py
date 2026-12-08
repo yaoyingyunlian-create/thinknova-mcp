@@ -29,7 +29,8 @@ def sha256(value):
 
 
 def draft_sha256(job):
-    return sha256({key: job[key] for key in (*DIGEST_FIELDS, *EXTRA_FIELDS) if key in job})
+    return sha256({key: job[key] for key in (*DIGEST_FIELDS, *EXTRA_FIELDS, 'writing_version', 'writing_sources',
+                  'writing_choice', 'opening_type', 'story_structure', 'writing_story') if key in job})
 
 
 def generation_arguments(job, segment, args):
@@ -120,7 +121,7 @@ def publication_privacy_recheck(package, get_result=None):
 def form(job):
     shop = job.get('shop_profile')
     category = shop.get('category') if isinstance(shop, dict) else None
-    return 'event_promo' if category == 'event_promo' else job.get('film_form', 'shop')
+    return 'event_promo' if category == 'event_promo' else job.get('film_form', 'genre')
 
 
 def review_context(job):
@@ -139,7 +140,7 @@ def review_context(job):
                      and card.get('id') == job.get('selected_card_id')), {}) if isinstance(cards, list) else {}
     selected = {key: selected[key] for key in ('id', 'fact', 'fact_reference', 'audience', 'situation',
                 'visible_action', 'visible_result', 'limitations', 'source') if key in selected}
-    return dict(draft=dict(film_form=form(job), segments=draft,
+    context = dict(draft=dict(film_form=form(job), segments=draft,
                            closing_overlay=job.get('closing_overlay'), reversals=job.get('reversals')),
                 necessary_facts={key: job[key] for key in
                                  ('selected_card_id', 'event_profile', 'required_identifiers') if key in job},
@@ -153,6 +154,12 @@ def review_context(job):
                                   declared={key: job[key] for key in ('prohibitions', 'customer_restrictions',
                                                                     'visual_constraints') if key in job}),
                 checklist=[*CHECKS, *(EVENT_CHECKS if form(job) == 'event_promo' else ())])
+    if job.get('writing_version') == '0.2':
+        from film_writing import RULES, read
+        context['writing_rules'] = read(RULES/'writing-v02.json')
+        context['draft'].update(story_structure=job.get('story_structure'), opening_type=job.get('opening_type'),
+                                story=job.get('writing_story'))
+    return context
 
 
 def review_template(job):
@@ -212,11 +219,12 @@ def check_materials(job, report, missing):
             missing.append(f'quality91_review.fact_evidence.{index}')
         else:
             proven.add((group, offset, item['text']))
-    if len({effective_line(text) for _, _, text in proven}) < 3:
-        missing.append('shop_profile.confirmed_facts: three distinct sourced public facts; never invent')
+    guided = job.get('writing_version') == '0.2'
+    if len({effective_line(text) for _, _, text in proven}) < (1 if guided else 3):
+        missing.append('shop_profile.confirmed_facts: sourced public facts required; never invent')
     cards = job.get('knowledge_cards')
-    if not isinstance(cards, list) or not 5 <= len(cards) <= 10:
-        missing.append('knowledge_cards: 5-10 supported cards; insufficient facts require input, not invention')
+    if not isinstance(cards, list) or (not cards if guided else not 5 <= len(cards) <= 10):
+        missing.append('knowledge_cards: provide sourced selling cards')
         cards = cards if isinstance(cards, list) else []
     ids = set()
     card_facts = set()
@@ -294,7 +302,7 @@ def check_structure(job):
     if not isinstance(clips, list) or len(clips) not in (3, 4):
         raise ValueError('FILM_QUALITY_SEGMENTS_INVALID')
     mode = form(job)
-    if mode not in ('shop', 'genre', 'event_promo') or (mode == 'genre' and len(clips) != 3):
+    if mode not in ('shop', 'genre', 'event_promo') or (mode == 'genre' and len(clips) != 3 and job.get('writing_version') != '0.2'):
         raise ValueError('FILM_QUALITY_FORM_INVALID')
     for clip in clips:
         if not isinstance(clip, dict):
@@ -330,9 +338,12 @@ def check_structure(job):
         raise ValueError('FILM_QUALITY_ROUTE_INVALID')
 
 
-def preflight(job):
+def preflight(job, completing_review=False):
     if job.get('quality_policy_revision') != '91':
         raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
+    if not completing_review and (job.get('writing_version') == '0.2' or 'film_form' not in job):
+        from film_writing import check_ready
+        check_ready(job)
     missing = []
     result = dict(status='blocked', draft_sha256=draft_sha256(job), missing_fields=missing,
                   validation_scope='structure_and_binding_only', semantic_understanding_verified=False,

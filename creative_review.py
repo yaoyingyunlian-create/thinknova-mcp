@@ -61,9 +61,9 @@ def review(job_path, job, version, report=None, delivered=False):
     if record is not None:
         same_scene = job.get('quality_policy_revision') == '91' and job.get('film_form') == 'genre'
         if (not isinstance(record, dict) or not isinstance(record.get('locations'), list)
-                or len(record['locations']) != 3 or any(not isinstance(s, str) or not normalize(s)
+                or len(record['locations']) not in ((3, 4) if job.get('writing_version') == '0.2' else (3,)) or any(not isinstance(s, str) or not normalize(s)
                 for s in [*record['locations'], *(record.get(k) for k in ('work_id', 'customer_type', 'opening_line'))])
-                or (not same_scene and len({normalize(s) for s in record['locations']}) != 3)):
+                or (job.get('writing_version') != '0.2' and not same_scene and len({normalize(s) for s in record['locations']}) != 3)):
             raise ValueError('FILM_CREATIVE_RECORD_INVALID')
         try:
             date.fromisoformat(record['date'])
@@ -124,7 +124,13 @@ def review(job_path, job, version, report=None, delivered=False):
                         repeats.append({'field':field, 'work_id':past['work_id']})
         if delivered and record and record['work_id'] not in state.get('delivered_ids', []):
             state.setdefault('delivered_ids', []).append(record['work_id'])
-            history = sorted([*history, dict(record, status='delivered')], key=lambda row: row['date'])[-7:]
+            saved = dict(record, status='delivered')
+            if job.get('writing_version') == '0.2':
+                choice = job['writing_choice']
+                saved.update(card_id=job['selected_card_id'], opening_type=job['opening_type'],
+                             story_structure=job['story_structure'], grid=choice['grid'],
+                             scene=choice['scene'], opening_image=choice['opening_image'])
+            history = sorted([*history, saved], key=lambda row: row['date'])[-7:]
             state['history'] = history
             atomic(path, state)
         elif update_report:

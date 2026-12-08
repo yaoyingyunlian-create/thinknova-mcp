@@ -362,6 +362,13 @@ def main(oauth_get_result=None) -> int:
         media_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/ffmpeg-bin'
         if (media_bin / 'ffmpeg.exe').is_file() and (media_bin / 'ffprobe.exe').is_file():
             os.environ['PATH'] = str(media_bin) + os.pathsep + os.environ.get('PATH', '')
+    if sys.argv[1:2] == ['film-writing']:
+        from film_writing import run
+        try:
+            return run(sys.argv[2:])
+        except (OSError, ValueError, RuntimeError, TypeError, AttributeError) as error:
+            print(json.dumps({'status':'blocked', 'detail':str(error)}, ensure_ascii=False))
+            return 2
     if sys.argv[1:2] == ['social-profile']:
         from social_profile import run
         try:
@@ -835,7 +842,7 @@ def main(oauth_get_result=None) -> int:
 
 if __name__ == "__main__":
     workspace_commands = {
-        'film', 'film-preflight', 'film-review-template', 'film-review-context', 'publication-preflight', 'film-events', 'film-replacement', 'editorial-confirmation',
+        'film', 'film-writing', 'film-preflight', 'film-review-template', 'film-review-context', 'publication-preflight', 'film-events', 'film-replacement', 'editorial-confirmation',
         'prepare-reference', 'social-profile', 'publication-handoff', 'publication-receipt', 'validate-week',
     }
     dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)
