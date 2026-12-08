@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.71-rc.1",
   "text_line_endings": "lf",
-  "revision": "eb8fe921eabab2e072b69c60df9c79735af386896e685ba534320c0480e67786",
+  "revision": "980e58a3e6b289a9100f647feb57b30f5142d5a0d18c2ae1b7d79cbb82624455",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "eeedac26bb7d745d667020b3773bad23f14af65352e0948fe747e157ecb373c4"
+      "sha256": "6eeacc5d35498c4c0686fc55ab37a042bcc7a500fadebe030b146d726c27a83b"
     },
     {
       "path": "AUTOMATION.md",
@@ -489,7 +489,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "c1e173453dc44cbd8ec731965f99276bfa9150aed8fadf1d0c39a046f2fb6be0"
+      "sha256": "b5683466cc230153a11ad0e51996994eb757ff3606315dc6a3831f0190c330fe"
     },
     {
       "path": "skills/produce/event-promo.md",

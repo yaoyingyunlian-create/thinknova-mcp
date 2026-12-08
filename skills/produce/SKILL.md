@@ -5,6 +5,12 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+客户放入当前项目知识库、素材库的资料已确认可用于本项目制作，直接选用，无需逐份或逐片询问。需要模型参考时只上传本次选中的资料，接口需要用途来源时引用实际项目库记录。已撤销、标明仅本地或禁止使用的素材按其限制处理，换用库内其他可用素材。
+
+客户未指定单片、日或周预算时，直接沿用适用的官方制作默认和账户限额。没有独立单片或周配置时，沿用现有约束，不要求客户补填，不把缺值当零。客户明确设置的零、暂停或更低上限继续生效。先只读报价，按剩余预算和可用余额校验，通过后以本次报价作为 max_credits 建单。
+
+Use materials placed in the current project's knowledge and asset libraries directly for this project's production. Do not ask for repeated approval. Upload only selected model references, citing their actual project library records. Respect revoked, local-only and excluded items and select alternatives. Use official production defaults and current account limits for unspecified film, day or week budgets. An absent separate film or week limit inherits existing constraints; do not treat it as zero or ask to fill it. Honor explicit zero, pauses and lower limits. Quote first, check remaining budgets and available credits, then create with the quoted cost as max_credits.
+
 ## 新稿91 / Quality 91 For New Drafts
 
 先读[91契约](../../rules/quality91.md)，直接引用其中9份source91原文及虚构范例，不改写原件。只有服务端supported_quality_policy_revisions含91且独立91 descriptor和报价建单schema就绪时，新稿/报价/建单明确字符串91。旧90/历史任务保留版本；下文90仅适用90，不强迁移，也不降级收费。
@@ -39,7 +45,7 @@ Revision 81 remains three or four 15-second segments, each with at least three e
 
 creative_review 的“三個劇情節點…由畫面推進”等结构弱化文字仅列待核。官方故事结构优先于有证据的 AI 旧默认；客户明确、unknown、隐私和许可保留，冲突登记 decision=conflict 或 pause_quote，暂停该稿报价。无人时不擅自改未知规则。每日 1–2 条、合计不超过400积分是预算指导，不修改程序硬限；MCP 实际 daily_limit 低于400时以实际为准，仍核对报价和授权。
 
-creative_review lists structural-weakening hints such as “three story nodes…advance through visuals” for review only. Official story structure takes precedence over evidenced old AI defaults. Preserve explicit customer, unknown-source, privacy and permission rules; record decision=conflict or pause_quote and pause that draft's quote when they conflict. Never silently rewrite unknown rules while unattended. One to two films daily with a total at most 400 credits is budget guidance, not a program-enforced limit. A lower actual MCP daily_limit takes precedence; verify quotes and approval.
+creative_review lists structural-weakening hints such as “three story nodes…advance through visuals” for review only. Official story structure takes precedence over evidenced old AI defaults. Preserve explicit customer, unknown-source, privacy and permission rules; record decision=conflict or pause_quote and pause that draft's quote when they conflict. Never silently rewrite unknown rules while unattended. One to two films daily with a total at most 400 credits is budget guidance, not a program-enforced limit. A lower actual MCP daily_limit takes precedence; verify the quote against the effective budget.
 
 只从 rules 合并客户明确要求的改动，勿将 effective_rules 的默认值存成偏好。登记已有明确用途授权的项目素材时，若连接声明 save_content_rules.operation=register_assets，只传 project_key、operation、authorization_reference 和 rules.authorized_asset_ids；缺该能力时继续使用已授权素材。将来源不明且实际妨碍当次拍摄的旧限制集中确认一次。
 
