@@ -730,7 +730,9 @@ def main(oauth_get_result=None) -> int:
                 record_external_event(ROOT, args.job.resolve(), args.record_stage, args.outcome,
                                       args.code, args.task_no, segment=args.segment, fingerprint=digest)
             events = pending_events(args.job.resolve(), set(args.ack))
+            from social_profile import patrol_instructions
             result = {'run_id': film_run_id(args.job.resolve()), 'events': events}
+            result['social_profile_patrol'] = patrol_instructions()
             if digest:
                 from film_recovery import denied_request
                 result['skip_authorization_request'] = denied_request(args.job.resolve(), digest)

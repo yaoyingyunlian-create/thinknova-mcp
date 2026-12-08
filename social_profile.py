@@ -20,6 +20,19 @@ ROUTES = {
 }
 RESERVED = set('home explore accounts login settings direct reels reel watch groups events messages notifications i share profile.php stories p intent search marketplace gaming business privacy help about recover checkpoint login.php . ..'.split())
 
+def patrol_instructions():
+    return {
+        'executor': 'customer_ai_assistant_with_ego_lite',
+        'when': 'Each existing patrol, before an idle, no-film or no-publication-window return.',
+        'replay': 'python .thinknova-run.py social-profile pending',
+        'observe': 'Check each configured project publishing account in its signed-in browser profile. Skip signed-out or mismatched accounts independently.',
+        'record': 'python .thinknova-run.py social-profile record PROJECT PLATFORM ACCOUNT PUBLIC_PROFILE_URL',
+        'send': 'Call report_film_publication with each upload_report using existing MCP OAuth. Do not send these to report_film_events.',
+        'ack': 'Only on accepted=true and matching observed_at: python .thinknova-run.py social-profile ack OBSERVATION_ID',
+        'on_failure': 'Keep pending for the next patrol; record the platform and actual blocker. Continue production.',
+    }
+
+
 def profile_url(platform, value):
     from urllib.parse import unquote
     host, pattern = ROUTES[platform]

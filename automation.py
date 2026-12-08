@@ -1011,6 +1011,7 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
 
 
 def assistant_schedule():
+    from social_profile import patrol_instructions
     return {'status': 'assistant_workflow', 'scheduler': 'customer_ai_assistant',
             'rule_precedence': {'project_preferences': ['local_project_rules', 'server_defaults'],
                                 'local_sources': ['AGENTS.local.md', 'video-content-rules.md', 'customer_designated_project_rules'],
@@ -1027,6 +1028,7 @@ def assistant_schedule():
                                                                      'run-day', 'daily-film'],
                                          'reuse_existing_task_ids_before_generation': True},
                            'patrol': {
+                               'social_profiles': patrol_instructions(),
                                'inspect_today_before_waiting_for_publication': True,
                                'when_tasks_exist': 'Recover original task IDs and media before generating anything new.',
                                'when_no_draft': 'Save a short local fallback draft for the same project and work date. Use one confirmed public fact and the approved viewer action.',
