@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.71-rc.1",
+  "version": "thinknova-automation-toolkit-v3.1.71",
   "text_line_endings": "lf",
-  "revision": "980e58a3e6b289a9100f647feb57b30f5142d5a0d18c2ae1b7d79cbb82624455",
+  "revision": "a34d62b698e3d34d1b591900d611ff1af4b96f4a050d8136ac485287688fe1ff",
   "files": [
     {
       "path": ".gitignore",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "6386fbc1451852b646713c782fc17d95ff0574b5d6fdae33e894feaef1e053dc"
+      "sha256": "1bc4908872a46c0f6cbed5d4e691d76bbb0841f9a2f65e5d6df91f43370feb21"
     },
     {
       "path": "clip_recovery.py",
