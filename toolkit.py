@@ -513,6 +513,7 @@ def main(oauth_get_result=None) -> int:
             except (OSError, ValueError, LocalStateBusy):
                 pass
         from store_film import DialogueCapacityError, check_dialogue_capacity
+        guided = False
         story_timing = None
         script_report = {}
         quality90_report = None
@@ -524,13 +525,21 @@ def main(oauth_get_result=None) -> int:
                 if not isinstance(draft, dict):
                     raise ValueError('FILM_SCRIPT_DRAFT_INVALID: job must be a JSON object')
                 if isinstance(draft, dict):
+                    from film_writing import prepare, route
+                    guided = route(draft, job_path.parent) == 'guided'
+                    if guided:
+                        pending = prepare(job_path)
+                        if pending:
+                            print(json.dumps(pending, ensure_ascii=False))
+                            return 2
+                        draft = json.loads(job_path.read_text(encoding='utf-8-sig'))
                     from store_storyboard import use_quoted_revision
                     use_quoted_revision(draft)
                     if draft.get('quality_policy_revision') == '91':
                         from quality91 import preflight as quality90_preflight
                     else:
                         from quality90 import preflight as quality90_preflight
-                    quality90_report = quality90_preflight(draft)
+                    quality90_report = quality90_preflight(draft, for_quote=guided) if draft.get('quality_policy_revision') == '91' else quality90_preflight(draft)
                 if isinstance(draft, dict) and draft.get('script_rules_revision') == '81':
                     from store_storyboard import validate_film
                     validate_film(draft.get('segments', draft.get('clips')), draft.get('speech_language'),
@@ -595,6 +604,9 @@ def main(oauth_get_result=None) -> int:
         except DialogueCapacityError as error:
             result = {'status': 'blocked', 'stage': 'script', 'error': 'FILM_DIALOGUE_CAPACITY',
                       'capacity': [error.details], 'next_action': 'revise_flagged_lines_before_quote'}
+        except LocalStateBusy:
+            result = dict(status='blocked', stage='film-writing', error='FILM_RUN_BUSY',
+                          next_action='resume_same_job_after_active_writer')
         except (OSError, ValueError) as error:
             code = str(error).split(':', 1)[0]
             result = {'status': 'blocked', 'stage': 'script', 'error': code if re.fullmatch(r'FILM_[A-Z_]+', code)
@@ -659,6 +671,10 @@ def main(oauth_get_result=None) -> int:
                 result['diagnostic_events'] = pending_events(job_path)
             except (OSError, ValueError, LocalStateBusy):
                 result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'
+        if job_path and result.get('status') == 'ready' and guided:
+            from quality91 import quote_fields
+            result['writing'] = dict(completed=6, version='0.2', draft_sha256=quality90_report['draft_sha256'])
+            result['video_quote_fields'] = quote_fields(draft, run_id)
         print(json.dumps(result, ensure_ascii=False))
         return 0 if result["status"] == "ready" else 2
     if args.command == "prepare-reference":
@@ -674,7 +690,6 @@ def main(oauth_get_result=None) -> int:
     if args.command == "film-replacement":
         from browser_receipt import read
         from film_recovery import replacement_request
-        from local_state import LocalStateBusy
         try:
             result = replacement_request(args.job.resolve(), read(args.decision), args.quoted_credits)
         except (OSError, ValueError, KeyError, TypeError, LocalStateBusy):
@@ -683,7 +698,6 @@ def main(oauth_get_result=None) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return 0
     if args.command == "publication-handoff":
-        from local_state import LocalStateBusy
         from publication_handoff import PublicationInputError, read_input, reserve, schedule_requests
         try:
             plan = read_input(args.plan, 'plan')
@@ -724,7 +738,6 @@ def main(oauth_get_result=None) -> int:
         return 0
     if args.command == "film-events":
         from film_recovery import film_run_id, pending_events, record_external_event
-        from local_state import LocalStateBusy
         try:
             digest = None
             if args.request_context:

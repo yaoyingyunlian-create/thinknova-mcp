@@ -19,6 +19,9 @@ For new drafts run film-writing one stage at a time, saving the requested fields
 
 首张图先通过本地预检，再按 generate_image 或 edit_image 的图片字段报价。传原请求号、prompt、画幅，以及该工具所需的项目和参考图；quality_policy_revision、film_form、storyboard 是视频字段。继续遵守原隐私与素材限制，进入视频段时沿用原定稿和质量版本。
 
+新门店稿先从本地资料取事实、品牌、许可和客户原话。旧模板的片型和版本不决定新片流程。手动、定时及巡检都执行 `python .thinknova-run.py film-preflight JOB.json --script-only`。返回 writing 时由助理按 next 填当前步并续跑，不把缺步骤交给店主。独立复核必须有真实证据。ready 后把对应段 video_quote_fields 合入视频报价，补齐提示、首帧、整片同一 continuity_asset_id 和请求号。核对回传 81、91 和稿件摘要。旧连接不支持摘要时只省略该字段，记录未核验。图片报价不带视频字段。已有报价、任务或原片用原记录接续。
+For new store films use local facts, permissions and confirmed preferences. Run film-preflight JOB.json --script-only for manual, scheduled and recovery work. Complete the returned writing step from local sources and resume. Merge video_quote_fields per segment into video quotes only. Verify 81, 91 and the draft digest. Omit only the digest on older schemas and record it as unverified. Preserve existing quotes, tasks and media.
+
 ## 已有 91 稿件恢复 / Existing 91 drafts only
 
 先读[91契约](../../rules/quality91.md)，直接引用其中9份source91原文及虚构范例，不改写原件。只有服务端supported_quality_policy_revisions含91且独立91 descriptor和报价建单schema就绪时，新稿/报价/建单明确字符串91。旧90/历史任务保留版本；下文90仅适用90，不强迁移，也不降级收费。
@@ -35,9 +38,9 @@ Run film-review-context JOB to obtain only the final draft, selected card/necess
 
 ## 历史90 / Existing Quality 90
 
-新制作先读 `get_content_rules.quality_policy` 并确认 revision 为 90，工具 schema 必须支持 `quality_policy_revision`。在本条新稿、每段报价及建单明确带字符串 `quality_policy_revision: "90"`。缺能力报告“升级待就绪”，不假称已启用，也不自动降级收费。以下旧版一条事实、改稿后仅提示等说明不覆盖 90；已有原单、v1 和历史修订继续原样恢复，不补写 90。
+仅恢复已按90制作的旧单时读取 `get_content_rules.quality_policy` 并确认 revision 为 90，工具 schema 必须支持 `quality_policy_revision`。恢复时按原单保留字符串 `quality_policy_revision: "90"`。缺能力报告“升级待就绪”，不假称已启用，也不自动降级收费。以下旧版一条事实、改稿后仅提示等说明不覆盖 90；已有原单、v1 和历史修订继续原样恢复，不补写 90。
 
-For new production, first confirm quality_policy revision 90 in get_content_rules and quality_policy_revision in the generation tool schema. Explicitly send the string "90" in the new draft and every segment quote/create request. If unavailable, report upgrade pending without claiming activation or silently downgrading paid work. Older one-fact and advisory-only instructions below do not override 90. Resume existing tasks, v1 and archived revisions unchanged; do not backfill 90.
+Only when recovering a 90 job, confirm quality_policy revision 90 in get_content_rules and quality_policy_revision in the generation tool schema. Explicitly send the string "90" in recovered segment requests. If unavailable, report upgrade pending without claiming activation or silently downgrading paid work. Older one-fact and advisory-only instructions below do not override 90. Resume existing tasks, v1 and archived revisions unchanged; do not backfill 90.
 
 读取[完整契约](../../rules/quality90.md)。直接复用 `shop_profile.featured_service`、原 `confirmed_facts` 三组字符串数组及已有来源 `background_sources`，至少三条不同的有来源、已确认、可公开事实；不要为启用 90 迁移服务器公共数据。用本地 `quality90_review.fact_evidence` 引用事实分组、从 0 起的索引、原文和来源定位。缺项返回具体字段，不编事实。收尾复用 `viewer_action` 或有效 `viewer_action_spec`；完整尾句保留店名与行动，报告 `action_evidence.closing_lines` 绑定实际最后对白和 `closing_overlay`，服务端提供 `confirmed_closing_lines` 时也须一致。行动简值“到店”无需等于整句。
 

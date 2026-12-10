@@ -47,6 +47,8 @@ def material(job, step):
 
 def completed(job):
     saved = job.get('writing_steps', [])
+    if not isinstance(saved, list) or job.get('writing_version') != '0.2':
+        return 0
     for n, digest in enumerate(saved[:6], 1):
         if sha256(material(job, n)) != digest:
             return n-1
@@ -66,20 +68,78 @@ def history(path, project):
     return read(file).get('history', [])[-7:] if file.is_file() else []
 
 
+def route(job, base=None):
+    """Only a real receipt/source or an explicit alternative workflow can resume outside writing."""
+    if job.get('story_narrative') is True or job.get('story_plan') and str(job.get('script_rules_revision')) == '65':
+        return 'numbered_story'
+    clips = job.get('segments') or job.get('clips') or []
+    for entry in [job, *(clips if isinstance(clips, list) else [])]:
+        if not isinstance(entry, dict):
+            continue
+        receipt = entry.get('generation_quote') or {}
+        if (entry.get('task_id') or entry.get('task_no') or entry.get('quote_id')
+                or entry.get('quote_fingerprint') or isinstance(receipt, dict) and any(
+                    receipt.get(k) for k in ('quote_id', 'quote_fingerprint', 'script_rules_revision'))
+                or base and entry.get('file') and (base / entry['file']).is_file()):
+            return 'resume'
+    if form(job) == 'shop' and isinstance(job.get('customer_intro_request'), str) and job['customer_intro_request'].strip():
+        return 'customer_directed'
+    if (job.get('film_profile') == 'store_v2' or job.get('shop_profile') or job.get('writing_version')
+            or job.get('quality_policy_revision') or str(job.get('script_rules_revision')) == '81'
+            or str(job.get('script_rules_revision')) in ('64','65')):
+        return 'guided'
+    return 'other'
+
+
+def prepare(path):
+    """Resume at the first incomplete step. Never synthesize a fact or review."""
+    with state_lock(path):
+        job = read(path)
+        if route(job, path.parent) != 'guided':
+            return None
+        if job.get('quality_policy_revision', '91') not in ('90','91',90,91):
+            raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
+        if job.get('quality_policy_revision') != '91' or job.get('script_rules_revision') != '81':
+            backup = path.with_name('.' + path.name + '.before-writing-' + sha256(job)[:16] + '.json')
+            if not backup.exists():
+                atomic(backup, job)
+            job.update(quality_policy_revision='91', script_rules_revision='81')
+            atomic(path, job)
+    state = advance(path, None)
+    if 'completed' not in state:
+        return None
+    while state['completed'] < 6:
+        step = state['completed'] + 1
+        try:
+            state = advance(path, step)
+            if 'completed' not in state:
+                raise ValueError('FILM_RUN_CHANGED: reload original task')
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            stop = 'stop this draft' in str(exc)
+            return dict(state, status='blocked' if stop else 'writing', stage='film-writing', step=step,
+                        error='WRITING_STEP_REQUIRED', detail=str(exc),
+                        next_action='stop_this_draft' if stop else 'complete_current_step_from_local_sources_then_repeat_preflight',
+                        resume=['python', '.thinknova-run.py', 'film-preflight', str(path), '--script-only'],
+                        creates_task=False, reserves_credits=False)
+    return None
+
+
 def advance(path, requested):
     rules = read(RULES/'writing-v02.json')
     with state_lock(path):
         job = read(path)
-        if job.get('quality_policy_revision', '91') != '91':
+        if route(job, path.parent) in ('resume', 'numbered_story'):
+            return {'status':'resume_original', 'next_action':'use_original_snapshot'}
+        if job.get('quality_policy_revision', '91') not in ('91', '90', 90, 91):
             raise ValueError('Existing versioned jobs keep their original workflow.')
-        if job.get('film_form') == 'shop' and job.get('customer_intro_request'):
+        if route(job) == 'customer_directed':
             return {'status':'customer_directed', 'request':job['customer_intro_request']}
         n = completed(job)
         if requested is None or (requested <= n):
             return guidance(job, n, rules)
         if requested != n+1:
             raise ValueError(f'WRITING_STEP_REQUIRED: {n+1} {rules[n][0]}')
-        project = required(job.get('project_key'), 'project_key')
+        project = job.get('project_key') or '__workspace_default__'
         past = history(path, project)
         previous = past[-1] if past else {}
         catalog = read(RULES/'writing-openings.json')
@@ -90,7 +150,10 @@ def advance(path, requested):
             shop = job.get('shop_profile') or {}
             required(shop.get('name'), 'shop_profile.name')
             required(shop.get('featured_service'), 'shop_profile.featured_service')
-            job.update(writing_version='0.2', quality_policy_revision='91', film_form='event_promo' if event else 'genre')
+            from film_recovery import film_run_id
+            job['writing_steps'] = []
+            job.update(writing_version='0.2', quality_policy_revision='91', script_rules_revision='81',
+                       film_profile='store_v2', film_run_id=film_run_id(path), film_form='event_promo' if event else 'genre')
         elif requested == 2:
             cards = items(job.get('knowledge_cards'), 'knowledge_cards')
             for card in cards:
@@ -157,9 +220,9 @@ def advance(path, requested):
                 if str(job.get('speech_language','zh')).lower().startswith('zh') and any(len(normalize(line['text'])) > 16 for line in lines):
                     raise ValueError('dialogue.text: maximum 16 Chinese characters')
             from film_recovery import film_run_id
-            job.setdefault('creative_record', dict(work_id=film_run_id(path), date=date.today().isoformat(),
+            job['creative_record'] = dict(work_id=film_run_id(path), date=date.today().isoformat(),
                            locations=[c['location'] for c in clips], customer_type=job['writing_choice']['audience'],
-                           opening_line=clips[0]['dialogue'][0]['text']))
+                           opening_line=clips[0]['dialogue'][0]['text'])
         else:
             report = preflight(job, completing_review=True)
             rejected = job.get('writing_rejected_drafts', [])
@@ -184,7 +247,7 @@ def guidance(job, count, rules):
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
     if count >= 2:
         result['selected_card_id'] = job['selected_card_id']
-    if count == 3:
+    if count >= 3:
         result.update(choice=job['writing_choice'], opening_type=job['opening_type'], structure=job['story_structure'])
         result['examples'] = [x for x in read(RULES/'writing-openings.json')['examples']
                               if x['type'] == job['opening_type']]

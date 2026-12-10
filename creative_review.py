@@ -15,6 +15,8 @@ def normalize(value):
 
 def review(job_path, job, version, report=None, delivered=False):
     project = job.get('project_key')
+    if not project and job.get('writing_version') == '0.2':
+        project = '__workspace_default__'
     if not isinstance(project, str) or not project.strip():
         return {'status': 'project_unknown'}
     workspace = next((p for p in job_path.resolve().parents if (p / '.thinknova-toolkit.json').is_file()), None)

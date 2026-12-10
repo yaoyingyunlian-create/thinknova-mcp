@@ -14,6 +14,9 @@ Use materials placed in the current project's knowledge and asset libraries dire
 
 新稿和内部样片统一从出片技能的 `film-writing JOB.json` 开始，每次只执行返回的一个步骤，六步完成后做本地预检。Start with the guided writing command for every new script. Use the earlier instructions below only to resume an existing versioned draft.
 
+新门店稿先从本地资料取事实、品牌、许可和客户原话。旧模板的片型和版本不决定新片流程。手动、定时及巡检都执行 `python .thinknova-run.py film-preflight JOB.json --script-only`。返回 writing 时由助理按 next 填当前步并续跑，不把缺步骤交给店主。独立复核必须有真实证据。ready 后把对应段 video_quote_fields 合入视频报价，补齐提示、首帧、整片同一 continuity_asset_id 和请求号。核对回传 81、91 和稿件摘要。旧连接不支持摘要时只省略该字段，记录未核验。图片报价不带视频字段。已有报价、任务或原片用原记录接续。
+For new store films use local facts, permissions and confirmed preferences. Run film-preflight JOB.json --script-only for manual, scheduled and recovery work. Complete the returned writing step from local sources and resume. Merge video_quote_fields per segment into video quotes only. Verify 81, 91 and the draft digest. Omit only the digest on older schemas and record it as unverified. Preserve existing quotes, tasks and media.
+
 ## 已有 91 稿件恢复 / Existing quality 91 drafts
 
 先读[91契约与最新覆盖](rules/quality91.md)及其中所引9份完整原文，原文件不改。服务端声明supported_quality_policy_revisions含91、91独立descriptor及报价schema支持后，新稿/报价/建单使用字符串91；不自动降级收费。90及历史单仍按原快照恢复，以下90规则仅适用90。

@@ -103,7 +103,7 @@ class Quality91Tests(unittest.TestCase):
         for mode in ('shop', 'genre', 'event_promo'):
             for five in (False, True):
                 with self.subTest(mode=mode, five=five):
-                    self.assertEqual(q.preflight(draft(mode, five))['status'], 'ready')
+                    self.assertEqual(q.review_status(draft(mode, five))['status'], 'ready')
 
     def test_11_checks_and_every_failure_attempt(self):
         self.assertEqual(len(q.CHECKS), 11)
@@ -112,13 +112,13 @@ class Quality91Tests(unittest.TestCase):
                 job = draft()
                 job['quality91_review']['checks'][key]['status'] = 'fail'
                 job['quality91_review']['attempt'] = attempt
-                self.assertEqual(q.preflight(job)['next_action'], expected)
+                self.assertEqual(q.review_status(job)['next_action'], expected)
             job['quality91_review']['checks'][key]['status'] = 'unknown'
-            self.assertEqual(q.preflight(job)['next_action'], 'review_required')
+            self.assertEqual(q.review_status(job)['next_action'], 'review_required')
 
     def test_no_identity_claim_and_context_missing_is_pending(self):
         job = draft()
-        result = q.preflight(job)
+        result = q.review_status(job)
         for key in ('reviewer_identity_verified', 'semantic_understanding_verified', 'independent_context_verified'):
             self.assertFalse(result[key])
         for mutate in (lambda r: r.pop('independent_context'),
@@ -128,7 +128,7 @@ class Quality91Tests(unittest.TestCase):
                        lambda r: r['independent_context'].update(sources=[])):
             job = draft()
             mutate(job['quality91_review'])
-            self.assertEqual(q.preflight(job)['next_action'], 'review_required')
+            self.assertEqual(q.review_status(job)['next_action'], 'review_required')
 
     def test_context_does_not_include_creation_history(self):
         job = draft()
@@ -150,7 +150,7 @@ class Quality91Tests(unittest.TestCase):
             job = copy.deepcopy(original)
             job[field] = value
             self.assertNotEqual(q.draft_sha256(job), q.draft_sha256(original))
-            self.assertEqual(q.preflight(job)['status'], 'blocked')
+            self.assertEqual(q.review_status(job)['status'], 'blocked')
         self.assertEqual(q.draft_sha256(original), q.draft_sha256(dict(original, quality91_review={})))
 
     def test_structure_strict_without_keyword_rejection(self):
@@ -163,10 +163,10 @@ class Quality91Tests(unittest.TestCase):
             job = draft()
             mutate(job)
             with self.assertRaisesRegex(ValueError, code):
-                q.preflight(bind(job))
+                q.review_status(bind(job))
         job = draft()
         job['segments'][0]['dialogue'][0]['text'] = '拍照角度怎么选？'
-        self.assertEqual(q.preflight(bind(job))['status'], 'ready')
+        self.assertEqual(q.review_status(bind(job))['status'], 'ready')
 
     def test_materials_no_padding_and_exact_fact_references(self):
         for mutate in (lambda j: j.update(selected_card_id=['card0', 'card1']),
@@ -177,47 +177,47 @@ class Quality91Tests(unittest.TestCase):
                        lambda j: j.update(restrictions=[{'original': '禁令，没有来源'}])):
             job = draft()
             mutate(job)
-            self.assertEqual(q.preflight(bind(job))['status'], 'blocked')
+            self.assertEqual(q.review_status(bind(job))['status'], 'blocked')
         job = draft()
         job['knowledge_cards'][1].update(fact=job['knowledge_cards'][0]['fact'],
                                         fact_reference=job['knowledge_cards'][0]['fact_reference'])
-        self.assertEqual(q.preflight(bind(job))['status'], 'blocked')
+        self.assertEqual(q.review_status(bind(job))['status'], 'blocked')
         job = draft()
         job['quality91_review']['fact_evidence'] = job['quality91_review']['fact_evidence'][:2]
-        self.assertEqual(q.preflight(job)['status'], 'blocked')
+        self.assertEqual(q.review_status(job)['status'], 'blocked')
 
     def test_event_three_checks_and_no_invented_registration(self):
         for key in q.EVENT_CHECKS:
             job = draft('event_promo')
             job['quality91_review']['event_checks'][key]['status'] = 'fail'
-            self.assertEqual(q.preflight(job)['next_action'], 'revise_once')
+            self.assertEqual(q.review_status(job)['next_action'], 'revise_once')
         job = draft('event_promo')
         job['event_profile']['action'] = 'register'
-        self.assertEqual(q.preflight(bind(job))['status'], 'blocked')
+        self.assertEqual(q.review_status(bind(job))['status'], 'blocked')
         job['event_profile']['registration_source'] = 'fictional-event.txt#explicit-registration'
-        self.assertEqual(q.preflight(bind(job))['status'], 'ready')
+        self.assertEqual(q.review_status(bind(job))['status'], 'ready')
 
     def test_privacy_helper_mandatory_and_blocked_propagates(self):
         for response in ({'status': 'blocked', 'error': 'MISSING_MANAGED_RECEIPT'}, {}, True):
             self.helper.validate = lambda job, response=response: response
-            self.assertEqual(q.preflight(draft())['error'], 'FILM_PRIVACY_REVIEW_REQUIRED')
+            self.assertEqual(q.review_status(draft())['error'], 'FILM_PRIVACY_REVIEW_REQUIRED')
         self.helper.validate = lambda job: {'status': 'ready', 'sampled_review': True, 'every_frame_verified': False}
-        self.assertEqual(q.preflight(draft())['status'], 'ready')
+        self.assertEqual(q.review_status(draft())['status'], 'ready')
         with patch.dict(sys.modules, privacy91=None):
-            self.assertEqual(q.preflight(draft())['status'], 'blocked')
+            self.assertEqual(q.review_status(draft())['status'], 'blocked')
 
     def test_real_privacy_helper_typing_unknown_role_and_no_media_claim(self):
         self.helper.validate = actual_privacy91.validate
         job = draft()
         job['privacy_requirements'] = dict(version=1, rules=[dict(role='顾客', appearance='灰衣背影',
             restriction='no_identifiable_face', original='不拍顾客的脸', source_reference='owner#original')])
-        result = q.preflight(bind(job))
+        result = q.review_status(bind(job))
         self.assertEqual(result['status'], 'ready')
         self.assertNotIn('source_binding_checked', result['privacy'])
         job['privacy_requirements']['rules'][0]['role'] = 'unknown-extra-role'
-        self.assertEqual(q.preflight(bind(job))['status'], 'blocked')
+        self.assertEqual(q.review_status(bind(job))['status'], 'blocked')
         job['privacy_requirements']['rules'][0]['restriction'] = 'invented-expansion'
-        self.assertEqual(q.preflight(bind(job))['status'], 'blocked')
+        self.assertEqual(q.review_status(bind(job))['status'], 'blocked')
 
     def test_v2_no_default_overlay_and_stale_plan_rejected(self):
         job = draft()
@@ -230,19 +230,19 @@ class Quality91Tests(unittest.TestCase):
             beats=[dict(type='concern', segment=1, line=1, visual='顾客拿旧鞋'),
                    dict(type='result', segment=3, line=2, visual='鞋边对齐'),
                    dict(type='action', segment=3, line=4, visual='顾客拿起鞋')])
-        self.assertEqual(q.preflight(bind(job))['status'], 'ready')
+        self.assertEqual(q.review_status(bind(job))['status'], 'ready')
         job['story_plan']['segments'][0]['dialogue'][0]['text'] = '不同计划'
         with self.assertRaisesRegex(ValueError, 'STORY_PLAN_INVALID'):
-            q.preflight(bind(job))
+            q.review_status(bind(job))
 
     def test_no_forced_overlay_and_explicit_closing_preserved(self):
         job = draft()
-        self.assertEqual(q.preflight(job)['status'], 'ready')
+        self.assertEqual(q.review_status(job)['status'], 'ready')
         closing = job['quality91_review']['action_evidence']['closing_lines']
         job['closing_overlay'] = closing
-        self.assertEqual(q.preflight(bind(job))['status'], 'ready')
+        self.assertEqual(q.review_status(bind(job))['status'], 'ready')
         job['closing_overlay'] = ['silent replacement']
-        self.assertEqual(q.preflight(bind(job))['status'], 'blocked')
+        self.assertEqual(q.review_status(bind(job))['status'], 'blocked')
 
     def test_publication_five_platforms_and_no_self_proof(self):
         for platform in ('youtube', 'rednote', 'tiktok', 'instagram', 'facebook'):
@@ -408,6 +408,7 @@ class Quality91Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'job.json'
             job = draft()
+            job['customer_intro_request'] = '请直接介绍这家店'
             path.write_text(json.dumps(job, ensure_ascii=False), encoding='utf-8')
             for command in ('film-review-context', 'film-review-template', 'film-preflight'):
                 args = ['toolkit.py', command, str(path)] + (['--script-only'] if command == 'film-preflight' else [])
@@ -430,6 +431,7 @@ class Quality91Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             job = draft()
+            job['customer_intro_request'] = '请直接介绍这家店'
             before = copy.deepcopy(job)
             preflight_store_script(job, {}, root, {})
             self.assertEqual(job, before)

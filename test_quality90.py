@@ -192,6 +192,7 @@ class Quality90Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=ROOT) as directory:
             path = Path(directory) / 'job.json'
             job = draft(False)
+            job['quote_id'] = 'existing-quote'
             job['quality90_review']['checks']['reversal']['status'] = 'fail'
             job['blind_dialogue_review'] = dict(status='passed', issues=[])
             path.write_text(json.dumps(job, ensure_ascii=False), encoding='utf-8')

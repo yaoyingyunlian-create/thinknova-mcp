@@ -30,17 +30,17 @@ class Revision64Tests(unittest.TestCase):
         self.assertEqual(repeated_dialogue_lines(['先看滤网。', '滤网可以拆洗。', '拆洗用温水。']), [2, 3])
         self.assertEqual(repeated_dialogue_lines(['Open the cover.', 'Cover has a clip.', 'Clip locks here.']), [2, 3])
         with tempfile.TemporaryDirectory() as folder:
-            preflight_store_script({'script_rules_revision': '64'}, {}, Path(folder), {'task_0': 'existing'})
+            preflight_store_script({'quote_id': 'saved-legacy-quote', 'script_rules_revision': '64'}, {}, Path(folder), {'task_0': 'existing'})
             with patch('automation.shutil.which') as codex:
                 with self.assertRaisesRegex(RuntimeError, 'DAY_PLAN_PRODUCT_FACTS_REQUIRED'):
-                    preflight_store_script({'script_rules_revision': '64'}, {'effective_rules': {}}, Path(folder), {})
+                    preflight_store_script({'quote_id': 'saved-legacy-quote', 'script_rules_revision': '64'}, {'effective_rules': {}}, Path(folder), {})
                 codex.assert_not_called()
 
     def test_capacity_repair_is_attempted_once_before_blind_review(self):
         import json
         original = ['这台机器开盖之后滤网可以整块拆下来再用温水慢慢冲洗。'] * 4
         revised = ['早班赶时间。', '暖机滤网可拆。', '拆下冲洗。', '要试就私信暖机。']
-        plan = {'script_rules_revision': '64', 'segments': [
+        plan = {'quote_id': 'saved-legacy-quote', 'script_rules_revision': '64', 'segments': [
             {'duration_seconds': 6, 'dialogue': [{'speaker': 'staff', 'text': line} for line in original]}]}
         shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',
                 'confirmed_facts': {'visible_details': ['滤网可拆']}}
@@ -62,7 +62,7 @@ class Revision64Tests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             job = Path(folder) / 'job.json'
-            job.write_text(json.dumps({'script_rules_revision': '64', 'segments': [{'duration_seconds': 6,
+            job.write_text(json.dumps({'quote_id': 'saved-legacy-quote', 'script_rules_revision': '64', 'segments': [{'duration_seconds': 6,
                 'dialogue': [{'speaker': 'staff', 'text': '台词很长' * 15}] * 4}]}), encoding='utf-8')
             output = StringIO()
             with patch('sys.argv', ['toolkit.py', 'film-preflight', str(job), '--script-only']), \
@@ -83,7 +83,7 @@ class Revision64Tests(unittest.TestCase):
         import subprocess
         shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',
                 'confirmed_facts': {'visible_details': ['一键排水', '显示余量', '可拆洗']}}
-        plan = {'script_rules_revision': '64', 'segments': [{'dialogue': [{'text': '暖机能做什么？'}]}]}
+        plan = {'quote_id': 'saved-legacy-quote', 'script_rules_revision': '64', 'segments': [{'dialogue': [{'text': '暖机能做什么？'}]}]}
         with tempfile.TemporaryDirectory() as folder, patch('store_editorial.validate_dialogue_v3'), \
              patch('automation.shutil.which', return_value='codex'), \
              patch('automation.subprocess.run', side_effect=subprocess.TimeoutExpired('codex', 120)):
@@ -93,7 +93,7 @@ class Revision64Tests(unittest.TestCase):
 
     def test_revision64_preserves_valid_original_when_editorial_rewrite_fails(self):
         lines = ['我是店员。', '这台机器好洗吗？', '滤网可以拆洗。', '要试用就私信。']
-        plan = {'script_rules_revision': '64', 'segments': [
+        plan = {'quote_id': 'saved-legacy-quote', 'script_rules_revision': '64', 'segments': [
             {'dialogue': [{'text': line} for line in lines], 'subs': lines[:]}]}
         shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',
                 'confirmed_facts': {'visible_details': ['滤网可拆']}}
@@ -107,7 +107,7 @@ class Revision64Tests(unittest.TestCase):
 
     def test_repair_edits_only_marked_line_and_is_replayed_on_resume(self):
         lines = ['我是店员。', '这台机器好洗吗？', '滤网可以拆洗。', '要试用就私信。']
-        original = {'script_rules_revision': '64', 'segments': [
+        original = {'quote_id': 'saved-legacy-quote', 'script_rules_revision': '64', 'segments': [
             {'dialogue': [{'text': line} for line in lines], 'subs': lines[:]}]}
         shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',
                 'confirmed_facts': {'visible_details': ['一键排水', '显示余量', '可拆洗']}}

@@ -8,6 +8,74 @@ from test_quality91 import draft, bind
 
 
 class WritingFlowTests(unittest.TestCase):
+    def test_no_silent_legacy_or_form_downgrade(self):
+        from film_writing import prepare, route
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'job.json'
+            for mode in ('genre','event_promo','shop'):
+                job = draft(mode)
+                with self.assertRaisesRegex(ValueError,'WRITING_STEP_REQUIRED'):
+                    preflight(job)
+                job.update(script_rules_revision='64', quality_policy_revision='90')
+                path.write_text(json.dumps(job),encoding='utf8')
+                self.assertEqual(prepare(path)['step'],1)
+                restored = json.loads(path.read_text(encoding='utf8'))
+                self.assertEqual(restored['script_rules_revision'],'81')
+                self.assertEqual(restored['shop_profile'],job['shop_profile'])
+                job['segments'][0]['task_id']='task_paid'
+                self.assertEqual(route(job),'resume')
+                path.write_text(json.dumps(job),encoding='utf8')
+                self.assertIsNone(prepare(path))
+                self.assertEqual(json.loads(path.read_text(encoding='utf8')),job)
+            self.assertEqual(route(dict(film_profile='fiction')), 'other')
+            self.assertEqual(route(dict(film_form='shop',customer_intro_request='请介绍门店')), 'customer_directed')
+
+    def test_automatic_progress_is_resumable_before_any_quote(self):
+        from automation import assistant_schedule, preflight_store_script
+        from film_writing import prepare
+        schedule = assistant_schedule()['production']['steps']
+        self.assertLess(schedule.index('film-writing'),schedule.index('film-preflight --script-only'))
+        self.assertLess(schedule.index('film-preflight --script-only'),schedule.index('get_balance.quote_request'))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'job.json'
+            job = draft('genre')
+            job.update(script_rules_revision='64', writing_sources=['menu.txt'])
+            for card in job['knowledge_cards']:
+                card['pain']='开胶'
+            path.write_text(json.dumps(job),encoding='utf8')
+            with self.assertRaisesRegex(ValueError,'WRITING_STEP_REQUIRED'):
+                preflight_store_script(job,{},path.parent,{})
+            pending = prepare(path)
+            self.assertEqual(pending['step'],3)
+            self.assertFalse(pending['creates_task'] or pending['reserves_credits'])
+            self.assertEqual(prepare(path),pending)
+            job = json.loads(path.read_text(encoding='utf8'))
+            self.assertEqual(job['film_profile'],'store_v2')
+            self.assertNotIn('project_key',job)
+            self.assertEqual(len(job['film_run_id']),32)
+            job.update(writing_candidates=[dict(grid=i,audience='客人',scene='路上',pain='开胶',
+                       opening_image='掉鞋',reason='看见') for i in (1,2,3)],
+                       topic_hook_check=dict(used=False,source='local',reason='none'))
+            path.write_text(json.dumps(job),encoding='utf8')
+            self.assertEqual(prepare(path)['step'],4)
+            self.assertEqual(prepare(path)['opening_type'],prepare(path)['opening_type'])
+
+    def test_quote_requires_same_script_and_revision(self):
+        from automation import quoted_generation_args
+        from unittest.mock import Mock
+        args = dict(writing_draft_sha256='a'*64, quality_policy_revision='91', script_rules_revision='81', film_form='genre')
+        client = Mock()
+        response = dict(args, quote_only=True, creates_task=False, reserves_credits=False, estimated_credits=10)
+        client.tool.return_value = {'generation_quote':response}
+        for key in ('writing_draft_sha256','quality_policy_revision','script_rules_revision'):
+            value = response.pop(key)
+            with self.assertRaisesRegex(RuntimeError,'MCP_WRITING_QUOTE_CHANGED'):
+                quoted_generation_args(client,'animate_image',args,{'quote_mode_supported':True})
+            response[key] = value
+        creation = quoted_generation_args(client,'animate_image',args,{'quote_mode_supported':True})
+        self.assertEqual(creation['max_credits'],10)
+        self.assertTrue(all(c.args[0]=='get_balance' for c in client.tool.call_args_list))
+
     def test_event_draw_and_delivery_history(self):
         import hashlib
         with tempfile.TemporaryDirectory() as tmp:
@@ -62,6 +130,19 @@ class WritingFlowTests(unittest.TestCase):
             self.assertEqual(advance(path,6)['completed'],6)
             job=json.loads(path.read_text(encoding='utf-8'))
             self.assertEqual(preflight(job)['status'],'ready')
+            import toolkit, sys, io
+            from contextlib import redirect_stdout
+            from unittest.mock import patch
+            output=io.StringIO()
+            with patch.object(sys,'argv',['toolkit.py','film-preflight',str(path),'--script-only']),redirect_stdout(output):
+                self.assertEqual(toolkit.main(),0,output.getvalue())
+            result=json.loads(output.getvalue())
+            self.assertEqual(result['writing']['completed'],6)
+            for i,fields in enumerate(result['video_quote_fields']):
+                self.assertEqual(fields['film_run_id'],result['run_id'])
+                self.assertEqual(fields['film_segment_number'],i+1)
+                self.assertEqual(fields['storyboard'],job['segments'][i]['storyboard'])
+                self.assertEqual(fields['writing_draft_sha256'],result['writing']['draft_sha256'])
             job['writing_candidates'][0]['scene']='changed'
             with self.assertRaisesRegex(ValueError,'STEP_REQUIRED: 3'):
                 check_ready(job)

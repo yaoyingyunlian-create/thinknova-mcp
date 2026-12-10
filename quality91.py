@@ -33,6 +33,21 @@ def draft_sha256(job):
                   'writing_choice', 'opening_type', 'story_structure', 'writing_story') if key in job})
 
 
+def quote_fields(job, run_id):
+    from film_writing import check_ready
+    check_ready(job)
+    clips = job.get('segments', job.get('clips'))
+    shared = dict(film_profile='store_v2', film_run_id=run_id, film_segment_count=len(clips),
+                  script_rules_revision='81', quality_policy_revision='91', film_form=form(job),
+                  writing_draft_sha256=draft_sha256(job), duration_seconds=15)
+    for key in ('project_key', 'continuity_asset_id', 'privacy_requirements'):
+        if job.get(key):
+            shared[key] = job[key]
+    return [dict(shared, film_segment_number=i, dialogue=c['dialogue'], storyboard=c['storyboard'],
+                 **{k:c[k] for k in ('privacy_receipt_id','reference_asset_ids','reference_roles') if c.get(k)})
+            for i,c in enumerate(clips,1)]
+
+
 def generation_arguments(job, segment, args):
     """Carry 91 into the actual quote request, without calling a paid reviewer."""
     if job.get('quality_policy_revision') != '91':
@@ -338,12 +353,17 @@ def check_structure(job):
         raise ValueError('FILM_QUALITY_ROUTE_INVALID')
 
 
-def preflight(job, completing_review=False):
-    if job.get('quality_policy_revision') != '91':
-        raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
-    if not completing_review and (job.get('writing_version') == '0.2' or 'film_form' not in job):
+def preflight(job, completing_review=False, *, for_quote=True):
+    from film_writing import route
+    if not completing_review and for_quote and route(job) == 'guided':
         from film_writing import check_ready
         check_ready(job)
+    return review_status(job)
+
+
+def review_status(job):
+    if job.get('quality_policy_revision') != '91':
+        raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
     missing = []
     result = dict(status='blocked', draft_sha256=draft_sha256(job), missing_fields=missing,
                   validation_scope='structure_and_binding_only', semantic_understanding_verified=False,

@@ -155,13 +155,16 @@ def inspect_store_dialogue(lines, directory):
 
 
 def preflight_store_script(plan, rules, directory, steps):
-    if 'quality_policy_revision' in plan and not any(
-            re.fullmatch(r'(?:task|quote_credits)_\d+', key) for key in steps):
+    from film_writing import route, check_ready
+    recovering = any(value and re.fullmatch(r'(?:task|quote_credits)_\d+', key) for key,value in steps.items())
+    if not recovering and route(plan, directory) == 'guided':
+        check_ready(plan)
+    if 'quality_policy_revision' in plan and not recovering:
         if plan.get('quality_policy_revision') == '91':
             from quality91 import preflight as quality90_preflight
         else:
             from quality90 import preflight as quality90_preflight
-        checked = quality90_preflight(plan)
+        checked = quality90_preflight(plan, for_quote=route(plan, directory) == 'guided') if plan.get('quality_policy_revision') == '91' else quality90_preflight(plan)
         revision = '91' if plan.get('quality_policy_revision') == '91' else '90'
         atomic(directory / ('quality' + revision + '-preflight.json'), checked)
         if checked['status'] != 'ready':
@@ -360,6 +363,10 @@ def quoted_generation_args(client, tool, args, balance, require_duration=False, 
     credits=quote.get('estimated_credits')
     if quote.get('quote_only') is not True or quote.get('creates_task') is not False or quote.get('reserves_credits') is not False or type(credits) is not int or credits<0:
         raise RuntimeError('MCP_QUOTE_INVALID_RESPONSE')
+    if tool in ('animate_image', 'generate_video') and 'writing_draft_sha256' in args:
+        for key in ('writing_draft_sha256', 'script_rules_revision', 'quality_policy_revision'):
+            if not args.get(key) or quote.get(key) != args[key]:
+                raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: ' + key)
     if tool in ('animate_image', 'generate_video') and 'ratio' in args:
         specification = quote.get('configured_video_specification') or quote.get('specification') or {}
         if not isinstance(specification, dict) or specification.get('ratio') != args['ratio']:
@@ -1013,7 +1020,9 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
 def assistant_schedule():
     from social_profile import patrol_instructions
     return {'status': 'assistant_workflow', 'scheduler': 'customer_ai_assistant',
-            'rule_precedence': {'project_preferences': ['local_project_rules', 'server_defaults'],
+            'rule_precedence': {'new_store_script': 'thinknova_film_writing',
+                                'local_scope': ['facts', 'brand', 'customer_instructions', 'privacy', 'asset_permissions'],
+                                'project_preferences': ['local_project_rules', 'server_defaults'],
                                 'local_sources': ['AGENTS.local.md', 'video-content-rules.md', 'customer_designated_project_rules'],
                                 'server_checks': ['billing', 'asset_ownership', 'supported_specifications', 'platform_hard_constraints'],
                                 'publication_authorization': 'existing_customer_consent'},
@@ -1031,13 +1040,15 @@ def assistant_schedule():
                                'social_profiles': patrol_instructions(),
                                'inspect_today_before_waiting_for_publication': True,
                                'when_tasks_exist': 'Recover original task IDs and media before generating anything new.',
-                               'when_no_draft': 'Save a short local fallback draft for the same project and work date. Use one confirmed public fact and the approved viewer action.',
-                               'when_draft_blocked': 'Keep the original draft. Revise the flagged lines or prepare one simpler local alternative. Check capacity before quoting. Try independent editorial review when available; remaining revision 64 notes are advisory.',
+                               'when_no_draft': 'Start film-writing for the same project and date using local facts. Complete the returned step and repeat film-preflight until ready.',
+                               'when_draft_blocked': 'Resume the returned writing step. Use video_quote_fields only for video quotes. Never downgrade a new draft to revision 64.',
                                'when_inputs_missing': 'Record the exact missing fact or viewer action and preserve the local draft.',
                                'script_preflight': 'python .thinknova-run.py film-preflight job.json --script-only',
                                'repeat_unchanged_failed_draft': False,
                            },
-                           'steps': ['get_content_rules', 'get_balance.quote_request',
+                           'writing_command': 'python .thinknova-run.py film-writing job.json',
+                           'steps': ['get_content_rules', 'film-writing', 'film-preflight --script-only',
+                                     'get_balance.quote_request',
                                      'generate_with_max_credits', 'get_task', 'get_result', 'toolkit.py film']},
             'publication': {'executor': 'customer_ai_assistant', 'browser': 'ego_lite',
                             'toolkit_publisher': False}}
