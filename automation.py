@@ -349,7 +349,7 @@ def quoted_generation_args(client, tool, args, balance, require_duration=False, 
     from dialogue_encoding import validate_text
     args = {key: value for key, value in args.items() if key not in ('quote_fingerprint', 'max_credits')}
     if args.get('quality_policy_revision') == '91':
-        if args.get('film_form') not in ('shop', 'genre', 'event_promo'):
+        if args.get('film_form') not in ('shop', 'genre', 'event_promo', 'music_brand'):
             raise ValueError('FILM_QUALITY_FORM_INVALID')
         if args.get('privacy_requirements') is not None and not re.fullmatch(
                 r'[a-f0-9]{48}', str(args.get('privacy_receipt_id', ''))):
@@ -360,6 +360,9 @@ def quoted_generation_args(client, tool, args, balance, require_duration=False, 
     if balance.get('quote_mode_supported') is not True:raise RuntimeError('MCP_QUOTE_NOT_SUPPORTED')
     response=client.tool('get_balance',{'quote_request':{'tool':tool,'arguments':args}})
     quote=response.get('generation_quote') or {}
+    if args.get('film_form') == 'music_brand' and (tool != 'animate_image'
+            or quote.get('film_form') != 'music_brand' or quote.get('audio_mode') != 'natural_sound_local_music'):
+        raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: music_brand')
     credits=quote.get('estimated_credits')
     if quote.get('quote_only') is not True or quote.get('creates_task') is not False or quote.get('reserves_credits') is not False or type(credits) is not int or credits<0:
         raise RuntimeError('MCP_QUOTE_INVALID_RESPONSE')
@@ -763,7 +766,7 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
         args.update(client_request_id=f'{run_no}:store:{index}', automation_run_id=run_no)
         if plan.get('quality_policy_revision') == '91' and f'task_{index}' not in steps:
             from quality91 import generation_arguments as quality91_arguments
-            args = quality91_arguments(plan, segment, args)
+            args = quality91_arguments(plan, segment, args, segment_index=index)
         if grant.get('project_key'):
             args['project_key'] = grant['project_key']
         price_key = f'quote_credits_{index}'

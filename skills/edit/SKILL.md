@@ -5,6 +5,9 @@ description: Assemble, subtitle, check, and recover a ThinkNova film from downlo
 
 # 剪辑 / Edit
 
+明确选择 film_form=music_brand 时先读[音乐品牌片](../../rules/music-brand.md)。该模式不套用下文的对白、反转、口播和对白字幕要求。项目分类、隐私、原片和预算规则保留。
+For explicit music_brand, use the [music workflow](../../rules/music-brand.md) in place of dialogue, reversal and speech checks. Keep event facts, original sound, privacy and budget controls.
+
 ## 修订 91 / Revision 91
 
 - 仅新 job 显式设置 `quality_policy_revision: "91"` 启用；使用原生 65 剧情或 81 分镜流程。90 和未设置版本的旧 job 保持原契约。源 15 秒原片仍须完整、可解码，不因剪后变短而放宽源片检查。

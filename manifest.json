@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.76",
+  "version": "thinknova-automation-toolkit-v3.1.77",
   "text_line_endings": "lf",
-  "revision": "30327b07a76601e386065c657617af5f78397ce2e2c852abfea92e598cf8cf5c",
+  "revision": "d979f65001a7eca9cf2a6591cde013dd924e798fe1b725ecf5cefde7f32fc80f",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "b44a9bcbeb8f2f45e3d6ee54eaef41df8fe60b1b1e94ac3b7944f1e2fe96e966"
+      "sha256": "f844e0a56f784a951592b2fd210a0d8c2faf3cc0fd05d1bbdbc7307751bda1cb"
     },
     {
       "path": "AUTOMATION.md",
@@ -29,7 +29,7 @@
     },
     {
       "path": "automation.py",
-      "sha256": "ff155f85e649a687f3b5c4e8587e34bcf64383109c8ff0104e7f1ca255bfc367"
+      "sha256": "77983d1776cc45b21bbd3331d2dba9028f13f20b11ae188ac42c3a8882d71584"
     },
     {
       "path": "automation_client.py",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "fe53085b0f1535b9cba22875256bb7647165dd288f1069feac8d5585ebe4e779"
+      "sha256": "b78a6ef6ca596a661ac6ecc265122dbd07956c42af8d836e52fe04a463d9e86f"
     },
     {
       "path": "clip_recovery.py",
@@ -89,11 +89,11 @@
     },
     {
       "path": "film_recovery.py",
-      "sha256": "3c4ddc817f638077a109097be345ceecfe94332c39ec2356cec20a431f509bb8"
+      "sha256": "3141d2f96ae2a6e78ba578f3e329b6d1339978e6153889fec5de6d5583bc4f73"
     },
     {
       "path": "film_writing.py",
-      "sha256": "6cd260e7e80474576dec8939da9a74aabd69aa483c177159fd2fccbc03903830"
+      "sha256": "2dae906316f1d85ef2aa0875bdc5d7456e217ce0d5c8f34321707734ae1d0175"
     },
     {
       "path": "generation_quality.py",
@@ -134,6 +134,10 @@
     {
       "path": "monitoring.py",
       "sha256": "29357c3067bc165567324ca7792abf7a87cd166c38b8f17dfb0ea74c36995099"
+    },
+    {
+      "path": "music_brand.py",
+      "sha256": "80a0de0f2e5d9515e05200194da5d08e30e01393acaa2b7a55134be9749904e3"
     },
     {
       "path": "privacy91.py",
@@ -261,7 +265,7 @@
     },
     {
       "path": "quality91.py",
-      "sha256": "a1b8880e57cefdac3e6d1cbcf27aa11e08b90733cafab7365ea015e0272c3cc5"
+      "sha256": "94777a8631247f9892258080d669b81db1ba4fca3d000a3fecba75d9d38b075e"
     },
     {
       "path": "quality_policy.py",
@@ -273,7 +277,7 @@
     },
     {
       "path": "render/assemble.py",
-      "sha256": "1f4eb7077b486ef9e2fa8562406be9393e5ce917f7464fcf3641e21148a0b856"
+      "sha256": "35d177800fb0a0f8e0edd7c75d2a550713cb2b877bc66ea019e6ea1ec06edc1e"
     },
     {
       "path": "render/captions.py",
@@ -281,7 +285,7 @@
     },
     {
       "path": "render/check.py",
-      "sha256": "faf8a6018a184304d10c3d59d044658c3cdc1eef66008925a2dd5f9f13fec949"
+      "sha256": "9422443936ae70cdbdbad812cdfc6af350f95e361ac71eceef8782573efe2e5d"
     },
     {
       "path": "render/check_quality91.py",
@@ -325,7 +329,7 @@
     },
     {
       "path": "render/preflight.py",
-      "sha256": "5c341b54bf7e0fad0e63e75f6c0c8690df426befc0d7a3fd2d96fc299a0c4995"
+      "sha256": "b11842a41e8096b144f0312df299b6b5f190b6ba189fb3c96f58eb7ea19d6971"
     },
     {
       "path": "render/shot_dialogue.py",
@@ -398,6 +402,10 @@
     {
       "path": "rules/legacy-skills/\u95e8\u5e97\u6210\u7247.md",
       "sha256": "e66b93e834e087bb809fb9cec5b2abdb27fff69895e3edf53f2d0ac85893e363"
+    },
+    {
+      "path": "rules/music-brand.md",
+      "sha256": "61b73fa41460a9bae3a8402fa7af11b65248337bd43bbc9ba3e5e30ef2643899"
     },
     {
       "path": "rules/quality90.md",
@@ -497,11 +505,11 @@
     },
     {
       "path": "skills/edit/SKILL.md",
-      "sha256": "5792e67dd5a9ee067534218fd120dbeaa73a505c922656a37d8b114891e98282"
+      "sha256": "647476c08374351305cc7c3d6c2784947222600bb535684a3613970cb244ded1"
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "379ea2da0e7ddd25a39407c959222126c8f78540d12391c17010be38e2057d9d"
+      "sha256": "7c456f46a2d4230c8bc16a331b8a651c8b5c616a890a5cc82b62d3b954c619c7"
     },
     {
       "path": "skills/produce/event-promo.md",
@@ -537,7 +545,7 @@
     },
     {
       "path": "store_storyboard.py",
-      "sha256": "5fc2c8c701917769e7eb7e1c01e2c330bfa6cddc602fb18019afe44e10230638"
+      "sha256": "e29c2d4c3fc5873d1a1bb0190814acb66e7cdb52f36b626e905ec058d36234f7"
     },
     {
       "path": "story_plan.py",
@@ -578,6 +586,10 @@
     {
       "path": "test_local_workflow.py",
       "sha256": "b1eb402427ea2ba8f1cdbb57439d6e8afcf22f2db73ffe2cb9f2c57bae952762"
+    },
+    {
+      "path": "test_music_brand.py",
+      "sha256": "215c059299c8d121fabb5a5d59be84ad85c5648b267bba1873838720a12cb624"
     },
     {
       "path": "test_native_clip_dialogue.py",
@@ -649,7 +661,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "5797917a581f1a808437114e675c4c11c68cacc1aac6376682523f558a52e0fd"
+      "sha256": "45f19607b220b7a2db55393f16c57e44b4c0344450f63c39d890979b0b6efaf4"
     },
     {
       "path": "update.py",

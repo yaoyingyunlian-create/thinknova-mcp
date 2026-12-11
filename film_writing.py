@@ -39,6 +39,10 @@ def material(job, step):
         ('quality91_review',),
     )
     data = {k: job.get(k) for k in fields[step-1]}
+    if form(job) == 'music_brand' and step in (1, 5):
+        data['film_form'] = 'music_brand'
+        if step == 5:
+            data.update({key: job.get(key) for key in ('music', 'music_license', 'music_db', 'event_promo')})
     if step == 1:
         shop = job.get('shop_profile') or {}
         data['shop_profile'] = {k: shop.get(k) for k in ('name','featured_service','category')}
@@ -84,7 +88,7 @@ def route(job, base=None):
             return 'resume'
     if form(job) == 'shop' and isinstance(job.get('customer_intro_request'), str) and job['customer_intro_request'].strip():
         return 'customer_directed'
-    if (job.get('film_profile') == 'store_v2' or job.get('shop_profile') or job.get('writing_version')
+    if (form(job) == 'music_brand' or job.get('film_profile') == 'store_v2' or job.get('shop_profile') or job.get('writing_version')
             or job.get('quality_policy_revision') or str(job.get('script_rules_revision')) == '81'
             or str(job.get('script_rules_revision')) in ('64','65')):
         return 'guided'
@@ -143,7 +147,8 @@ def advance(path, requested):
         past = history(path, project)
         previous = past[-1] if past else {}
         catalog = read(RULES/'writing-openings.json')
-        event = form(job) == 'event_promo'
+        music = form(job) == 'music_brand'
+        event = form(job) == 'event_promo' or (job.get('shop_profile') or {}).get('category') == 'event_promo'
         if requested == 1:
             for source in items(job.get('writing_sources'), 'writing_sources'):
                 required(source, 'writing_sources[]')
@@ -153,7 +158,7 @@ def advance(path, requested):
             from film_recovery import film_run_id
             job['writing_steps'] = []
             job.update(writing_version='0.2', quality_policy_revision='91', script_rules_revision='81',
-                       film_profile='store_v2', film_run_id=film_run_id(path), film_form='event_promo' if event else 'genre')
+                       film_profile='store_v2', film_run_id=film_run_id(path), film_form='music_brand' if music else 'event_promo' if event else 'genre')
         elif requested == 2:
             cards = items(job.get('knowledge_cards'), 'knowledge_cards')
             for card in cards:
@@ -199,19 +204,26 @@ def advance(path, requested):
                 raise ValueError('writing_candidates: change the grid, scene and opening image')
             job['writing_choice'] = choice
             pool = catalog['event' if event else 'ordinary']
+            if music:
+                pool = ['低机位跟拍', '动作匹配剪辑', '环境声先入', '节拍特写', '快速推进', '远近景对切']
             available = [v for v in pool if v not in [r.get('opening_type') for r in past[-5:]]]
             job['opening_type'] = random.SystemRandom().choice(available or [v for v in pool if v != previous.get('opening_type')])
-            job['story_structure'] = '乙' if previous.get('story_structure') == '甲' else '甲'
+            job['story_structure'] = 'music_brand' if music else '乙' if previous.get('story_structure') == '甲' else '甲'
         elif requested == 4:
             story = job.get('writing_story') or {}
             required(story.get('synopsis'), 'writing_story.synopsis')
-            absurd = required(story.get('absurd_element'), 'writing_story.absurd_element')
-            if (absurd.casefold() in ('none','无')) != event:
+            if music:
+                for key in ('beat_plan', 'brand_plan'):
+                    required(story.get(key), 'writing_story.' + key)
+            elif (required(story.get('absurd_element'), 'writing_story.absurd_element').casefold() in ('none','无')) != event:
                 raise ValueError('writing_story.absurd_element: ordinary drama requires one; events use none')
         elif requested == 5:
             check_structure(job)
             clips = job.get('segments', job.get('clips', []))
-            for clip in clips:
+            if music:
+                from music_brand import validate
+                validate(job, path.parent)
+            for clip in ([] if music else clips):
                 lines, shots = clip['dialogue'], clip['storyboard']
                 if len(lines) != len(shots) or len(lines) not in (4,5):
                     raise ValueError('segments: need 4 or 5 paired lines and shots')
@@ -222,7 +234,7 @@ def advance(path, requested):
             from film_recovery import film_run_id
             job['creative_record'] = dict(work_id=film_run_id(path), date=date.today().isoformat(),
                            locations=[c['location'] for c in clips], customer_type=job['writing_choice']['audience'],
-                           opening_line=clips[0]['dialogue'][0]['text'])
+                           opening_line=clips[0]['storyboard'][0]['action'] if music else clips[0]['dialogue'][0]['text'])
         else:
             report = preflight(job, completing_review=True)
             rejected = job.get('writing_rejected_drafts', [])
@@ -244,6 +256,9 @@ def advance(path, requested):
 
 
 def guidance(job, count, rules):
+    if form(job) == 'music_brand':
+        from music_brand import STEPS
+        rules = rules[:3] + STEPS
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
     if count >= 2:
         result['selected_card_id'] = job['selected_card_id']

@@ -7,7 +7,7 @@ import tempfile
 from render.assemble import Stop, probe, tool
 
 
-def film_preflight():
+def film_preflight(*, music_brand=False):
     try:
         ffmpeg, ffprobe = tool('ffmpeg'), tool('ffprobe')
     except Stop:
@@ -27,6 +27,8 @@ def film_preflight():
                 raise ValueError('invalid test media')
         except (OSError, subprocess.SubprocessError, Stop, ValueError):
             return {'status': 'blocked', 'stage': 'media', 'error': 'FILM_MEDIA_PIPELINE_UNAVAILABLE'}
+        if music_brand:
+            return {'status': 'ready', 'stage': 'complete', 'speech': 'not_applicable'}
         # A test tone exercises model loading, native inference and decoding without synthesizing dialogue.
         from render.speech_review import recognize
         try:

@@ -5,6 +5,9 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+明确选择 film_form=music_brand 时先读[音乐品牌片](../../rules/music-brand.md)。该模式不套用下文的对白、反转、口播和对白字幕要求。项目分类、隐私、原片和预算规则保留。
+For explicit music_brand, use the [music workflow](../../rules/music-brand.md) in place of dialogue, reversal and speech checks. Keep event facts, original sound, privacy and budget controls.
+
 客户放入当前项目知识库、素材库的资料已确认可用于本项目制作，直接选用，无需逐份或逐片询问。需要模型参考时只上传本次选中的资料，接口需要用途来源时引用实际项目库记录。已撤销、标明仅本地或禁止使用的素材按其限制处理，换用库内其他可用素材。
 
 客户未指定单片、日或周预算时，直接沿用适用的官方制作默认和账户限额。没有独立单片或周配置时，沿用现有约束，不要求客户补填，不把缺值当零。客户明确设置的零、暂停或更低上限继续生效。先只读报价，按剩余预算和可用余额校验，通过后以本次报价作为 max_credits 建单。

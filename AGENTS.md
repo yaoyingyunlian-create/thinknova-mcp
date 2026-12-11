@@ -1,5 +1,8 @@
 # ThinkNova 视频制作工具包
 
+客户明确选音乐品牌片时用 [music_brand](rules/music-brand.md)，保留 event_promo 等项目分类。此模式以动作、现场声和授权音乐代替对白结构，免口播、语音识别和逐句字幕，仍核对事实、隐私、素材和费用。未选时沿用原片型。
+Only for an explicit music_brand brief, follow the [visual and music workflow](rules/music-brand.md). Keep the project category. Spoken-script requirements apply to dialogue films only.
+
 首次核对项目社媒登录账号及以后巡检时，按发布技能用 social-profile 同步公开账号与主页，已有作品沿用发布回执。 / Sync observed public project profiles during account checks and patrol using the publish skill.
 
 按当前步骤只读一个技能入口：[出片](skills/produce/SKILL.md) → [剪辑](skills/edit/SKILL.md) → [发布](skills/publish/SKILL.md)。旧任务恢复按原规则版本或历史快照。 / Read the current stage only: produce, edit, or publish. Use archived snapshots for resumptions.

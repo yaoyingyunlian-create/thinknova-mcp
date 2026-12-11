@@ -1012,7 +1012,9 @@ def run_delivery_check(ff, fp, video, srt, options):
             cmd += ['--store-film', '--shop-name', options['shop_name'], '--featured-service', options['featured_service']]
         if options['speech_language']:
             cmd += ['--lang', options['speech_language']]
-    if quality_policy.enabled(options.get('quality_policy')):
+    if options.get('film_form') == 'music_brand':
+        cmd += ['--music-brand', '--quality-58']
+    elif quality_policy.enabled(options.get('quality_policy')):
         cmd += ['--native-dialogue' if quality_policy.native(options.get('quality_policy')) else '--quality-58']
     if srt:
         cmd += ['--srt', srt]
@@ -1093,7 +1095,9 @@ def deliver(video, srt, sheet, output, options, result, warnings, overwrite, rep
                                                           'final_playback_rate', 'source_edit_seconds', 'duration_seconds', 'story_cadence', 'story_timing') if key in result},
                        **({key: result[key] for key in ('quality_policy_revision', 'silence_edit', 'final_quiet_intervals', 'privacy_source_binding')
                            if key in result} if quality_policy.silence91(options) else {}),
-                       **quality_policy.receipt(options.get('quality_policy', {}), warnings)}, stream)
+                       **quality_policy.receipt(options.get('quality_policy', {}), warnings),
+                       **({'film_form': 'music_brand', 'speech_status': 'not_applicable',
+                           'music_sha256': options['music_sha256']} if options.get('film_form') == 'music_brand' else {})}, stream)
     artifacts = [(video, output)]
     if srt:
         artifacts.append((srt, target_srt))
@@ -1275,18 +1279,26 @@ def main():
     silence91 = quality_policy.silence91(job)
     if silence91 and (not store_film or not (story_narrative or storyboard81)):
         raise Stop('FILM_91_PROFILE_REQUIRED: use the native 65 story or 81 storyboard profile', 2)
-    if silence91 and (job.get('music') or job.get('ambience') or job.get('srt')):
+    music_brand = job.get('film_form') == 'music_brand'
+    if music_brand:
+        from music_brand import validate as validate_music
+        try:
+            validate_music(job, base)
+        except ValueError as exc:
+            raise Stop(str(exc), 2) from exc
+    if silence91 and ((job.get('music') and not music_brand) or job.get('ambience') or job.get('srt')):
         raise Stop('FILM_91_NATIVE_TIMELINE_REQUIRED: no masking audio or external subtitle timeline', 2)
     if storyboard81:
         from store_storyboard import add_event_logo, validate_film, validate_overlays
         overlay_report = []
         try:
-            validate_film(job.get('clips'), job.get('speech_language'), job.get('reversals'))
+            if not music_brand:
+                validate_film(job.get('clips'), job.get('speech_language'), job.get('reversals'))
             add_event_logo(job, overlay_report)
             validate_overlays(job['clips'])
         except ValueError as exc:
             raise Stop(str(exc), 2) from exc
-        if job.get('music') or job.get('end_card') or not job.get('closing_overlay'):
+        if not music_brand and (job.get('music') or job.get('end_card') or not job.get('closing_overlay')):
             raise Stop('FILM_81_CLOSING_OR_AUDIO_INVALID: use closing_overlay and optional ambience', 2)
         if any(clip.get('cutaway') for clip in job['clips']):
             raise Stop('FILM_81_USE_PRODUCT_OVERLAYS', 2)
@@ -1324,9 +1336,9 @@ def main():
         if job.get('srt'):
             raise Stop('FILM_STORE_USE_SCRIPT_DIALOGUE: store subtitles are derived from dialogue', 2)
         max_lines = 15 if storyboard81 else (8 if revision65 or standard_production else 6)
-        minimum_lines = 0 if story_narrative else (1 if standard_production or storyboard81 else 4)
+        minimum_lines = 0 if music_brand or story_narrative else (1 if standard_production or storyboard81 else 4)
         for index, clip in enumerate(job.get('clips', []), 1):
-            lines = clip.get('dialogue')
+            lines = [] if music_brand else clip.get('dialogue')
             if story_narrative:
                 review = clip.get('segment_review') or {}
                 source = resolve(base, clip.get('file', ''))
@@ -1390,8 +1402,8 @@ def main():
     try:
         parts, cues, t = [], [], 0.0
         pace_report = []
-        native_edit = store_film and quality_policy.native(job.get('quality_policy')) and not job.get('srt')
-        if silence91 and not native_edit:
+        native_edit = store_film and not music_brand and quality_policy.native(job.get('quality_policy')) and not job.get('srt')
+        if silence91 and not native_edit and not music_brand:
             raise Stop('FILM_91_NATIVE_TIMELINE_REQUIRED', 2)
         segment_boundaries = []
         protected_names = ()
@@ -1434,7 +1446,9 @@ def main():
                     if not relaxed or not str(error).startswith(('FILM_SOURCE_NOT_PORTRAIT', 'FILM_SOURCE_BLACK_BARS')):
                         raise
                     pace_report.append({'clip':i + 1,'status':'portrait_reframed','reason':str(error)})
-            if store_film:
+            if music_brand:
+                native_reports.append({})
+            elif store_film:
                 source = Path(resolve(base, c['file']))
                 if not str(source).lower().endswith(IMAGE_EXT):
                     duration, _, has_audio = probe(fp, str(source))
@@ -1678,7 +1692,7 @@ def main():
         joined = os.path.join(wk, "joined.mp4")
         run_ff(ff, ["-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "joined.mp4"], "joining", cwd=wk)
         cur = joined
-        if music:
+        if music and not music_brand:
             print("Adding music ...")
             cur = add_music(ff, cur, music, job.get("music_db", -22), t, wk)
         if storyboard81 and job.get('ambience'):
@@ -1706,6 +1720,13 @@ def main():
                         boundary = segment_boundaries[overlay['clip'] - 2] if overlay['clip'] > 1 else 0
                         for edge in ('start', 'end'):
                             overlay[f'film_{edge}_seconds'] = round(boundary + overlay[f'{edge}_seconds'] / media_speed, 3)
+        if music_brand:
+            from music_brand import verify_track
+            try:
+                verify_track(ff, music, t, job.get('music_db', -6))
+            except ValueError as exc:
+                raise Stop(str(exc), 2) from exc
+            cur = add_music(ff, cur, music, job.get('music_db', -6), t, wk)
         if silence91:
             from render.check_quality91 import final_check
             try:
@@ -1738,6 +1759,8 @@ def main():
                    'no_outro': bool(job.get('film') and not card_span),
                    'explainer_preview': bool(job.get('explainer_preview') or job.get('film_type') == 'explainer'),
                    'separate_end_card': bool(job.get('end_card'))}
+        if music_brand:
+            options.update(film_form='music_brand', music_sha256=job['music_license']['sha256'])
         if silence91:
             options['quality_policy_revision'] = '91'
         if job.get('short_dialogue_seconds'):
@@ -1776,6 +1799,9 @@ def main():
                 {key: report[key] for key in ('task_id', 'source_sha256', 'status', 'code', 'missing_lines', 'cause', 'evidence') if key in report}
                 for report in native_reports
             ]
+        if music_brand:
+            result.update(film_form='music_brand', music_sha256=options['music_sha256'],
+                          native_dialogue=[], speech_status='not_applicable')
         if native_edit:
             result['edit_timeline'] = edit_report
         if source_reports:

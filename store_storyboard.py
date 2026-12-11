@@ -21,6 +21,11 @@ def use_quoted_revision(job):
     records = [clip.get('generation_quote', {}) if isinstance(clip, dict) else {} for clip in clips]
     if any(not isinstance(record, dict) for record in records):
         _error('quote_revision')
+    for record in records:
+        if record and (job.get('film_form') == 'music_brand' or record.get('film_form') == 'music_brand'):
+            if (job.get('film_form') != 'music_brand' or record.get('film_form') != 'music_brand'
+                    or record.get('audio_mode') != 'natural_sound_local_music'):
+                _error('quote_film_form')
     versions = [record['script_rules_revision'] for record in records if 'script_rules_revision' in record]
     if not versions:
         return
@@ -110,7 +115,7 @@ def add_event_logo(job, report=None):
     if event is None:
         return
     clips = job['clips']
-    if not isinstance(event, dict) or len(clips) != 3:
+    if not isinstance(event, dict) or (len(clips) != 3 and not (job.get('film_form') == 'music_brand' and len(clips) == 4)):
         _error('event_promo')
     if not event.get('logo_file'):
         return

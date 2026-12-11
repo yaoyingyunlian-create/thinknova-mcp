@@ -247,6 +247,8 @@ def film_review(job_path, recheck=False, existing=False):
     if receipt.get('script_rules_revision'):
         package['script_rules_revision'] = receipt['script_rules_revision']
     output = video.with_name(video.stem + '.review-package.json')
+    if receipt.get('film_form') == 'music_brand':
+        package.update(film_form='music_brand', music_sha256=receipt['music_sha256'])
     if 'edit_timeline' in result:
         package['edit_timeline'] = result['edit_timeline']
     if 'native_dialogue' in result:
@@ -540,7 +542,11 @@ def main(oauth_get_result=None) -> int:
                     else:
                         from quality90 import preflight as quality90_preflight
                     quality90_report = quality90_preflight(draft, for_quote=guided) if draft.get('quality_policy_revision') == '91' else quality90_preflight(draft)
-                if isinstance(draft, dict) and draft.get('script_rules_revision') == '81':
+                if isinstance(draft, dict) and draft.get('film_form') == 'music_brand':
+                    from music_brand import validate
+                    validate(draft, job_path.parent)
+                    script_report['story_review'] = dict(mode='music_brand', speech='not_applicable')
+                elif isinstance(draft, dict) and draft.get('script_rules_revision') == '81':
                     from store_storyboard import validate_film
                     validate_film(draft.get('segments', draft.get('clips')), draft.get('speech_language'),
                                   draft.get('reversals'))
@@ -625,7 +631,15 @@ def main(oauth_get_result=None) -> int:
                     result['next_action'] = 'try_script_review_if_available'
             else:
                 try:
-                    result = film_preflight()
+                    if script_report.get('story_review', {}).get('mode') == 'music_brand':
+                        from music_brand import verify_track
+                        from render.assemble import tool
+                        result = film_preflight(music_brand=True)
+                        if result['status'] == 'ready':
+                            verify_track(tool('ffmpeg'), job_path.parent / draft['music'],
+                                         len(draft.get('segments', draft.get('clips'))) * 12, draft.get('music_db', -6))
+                    else:
+                        result = film_preflight()
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     result = {'status': 'blocked', 'stage': 'media', 'error': 'FILM_LOCAL_PREFLIGHT_FAILED'}
         result.update(script_report)

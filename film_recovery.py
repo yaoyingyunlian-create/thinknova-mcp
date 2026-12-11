@@ -174,6 +174,12 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         if isinstance(entry, str):
             path = job_path.parent / entry
             digest.update(sha256(path).encode() if path.is_file() else b'missing')
+    if job.get('film_form') == 'music_brand':
+        for entry in [(job.get('event_promo') or {}).get('logo_file'),
+                      *(item.get('file') for clip in job.get('clips', []) for item in clip.get('product_overlays', []))]:
+            if entry:
+                path = job_path.parent / entry
+                digest.update(sha256(path).encode() if path.is_file() else b'missing')
     fingerprint = digest.hexdigest()
     if state.get('input_digest') != fingerprint:
         state.update(input_digest=fingerprint, repairs=[], code=None, result={}, operation=None)

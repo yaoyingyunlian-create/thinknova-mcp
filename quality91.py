@@ -30,7 +30,8 @@ def sha256(value):
 
 def draft_sha256(job):
     return sha256({key: job[key] for key in (*DIGEST_FIELDS, *EXTRA_FIELDS, 'writing_version', 'writing_sources',
-                  'writing_choice', 'opening_type', 'story_structure', 'writing_story') if key in job})
+                  'writing_choice', 'opening_type', 'story_structure', 'writing_story',
+                  *(('music', 'music_license', 'music_db', 'event_promo') if music(job) else ())) if key in job})
 
 
 def quote_fields(job, run_id):
@@ -43,12 +44,13 @@ def quote_fields(job, run_id):
     for key in ('project_key', 'continuity_asset_id', 'privacy_requirements'):
         if job.get(key):
             shared[key] = job[key]
-    return [dict(shared, film_segment_number=i, dialogue=c['dialogue'], storyboard=c['storyboard'],
+    return [dict(shared, film_segment_number=i, storyboard=c['storyboard'],
+                 **({} if music(job) else dict(dialogue=c['dialogue'])),
                  **{k:c[k] for k in ('privacy_receipt_id','reference_asset_ids','reference_roles') if c.get(k)})
             for i,c in enumerate(clips,1)]
 
 
-def generation_arguments(job, segment, args):
+def generation_arguments(job, segment, args, *, segment_index=None):
     """Carry 91 into the actual quote request, without calling a paid reviewer."""
     if job.get('quality_policy_revision') != '91':
         return args
@@ -56,7 +58,13 @@ def generation_arguments(job, segment, args):
     for field in ('film_run_id', 'project_key'):
         if filled(job.get(field)):
             result[field] = job[field]
-    if form(job) not in ('shop', 'genre', 'event_promo'):
+    if music(job):
+        if segment_index is None:
+            segment_index = next((i for i, item in enumerate(job['segments']) if item is segment), None)
+        if segment_index is None or job['segments'][segment_index] != segment:
+            raise ValueError('FILM_MUSIC_SEGMENT_INVALID')
+        result.update(quote_fields(job, job['film_run_id'])[segment_index])
+    elif form(job) not in ('shop', 'genre', 'event_promo'):
         raise ValueError('FILM_QUALITY_FORM_INVALID')
     if job.get('privacy_requirements') is not None:
         receipt = segment.get('privacy_receipt_id')
@@ -133,7 +141,27 @@ def publication_privacy_recheck(package, get_result=None):
     return dict(status='ready', live_get_result_checked=True, sampled_review=True, every_frame_verified=False)
 
 
+def music(job):
+    return job.get('film_form') == 'music_brand'
+
+
+def checks(job):
+    if music(job):
+        from music_brand import CHECKS as visual
+        return visual
+    return CHECKS
+
+
+def event_checks(job):
+    if music(job) and (job.get('shop_profile') or {}).get('category') == 'event_promo':
+        from music_brand import EVENT_CHECKS as event
+        return event
+    return EVENT_CHECKS if form(job) == 'event_promo' else ()
+
+
 def form(job):
+    if music(job):
+        return 'music_brand'
     shop = job.get('shop_profile')
     category = shop.get('category') if isinstance(shop, dict) else None
     return 'event_promo' if category == 'event_promo' else job.get('film_form', 'genre')
@@ -168,10 +196,14 @@ def review_context(job):
                                   constraints=job.get('constraints'),
                                   declared={key: job[key] for key in ('prohibitions', 'customer_restrictions',
                                                                     'visual_constraints') if key in job}),
-                checklist=[*CHECKS, *(EVENT_CHECKS if form(job) == 'event_promo' else ())])
+                checklist=[*checks(job), *event_checks(job)])
     if job.get('writing_version') == '0.2':
         from film_writing import RULES, read
         context['writing_rules'] = read(RULES/'writing-v02.json')
+        if music(job):
+            from music_brand import STEPS
+            context['writing_rules'][3:] = STEPS
+            context['draft']['music_license'] = job.get('music_license')
         context['draft'].update(story_structure=job.get('story_structure'), opening_type=job.get('opening_type'),
                                 story=job.get('writing_story'))
     return context
@@ -185,9 +217,8 @@ def review_template(job):
                                          sources=job.get('review_context_sources', []),
                                          input_scope='draft_facts_restrictions_checklist_only',
                                          isolated=False, evidence=[]),
-                checks={key: dict(status='unknown', evidence=[]) for key in CHECKS},
-                event_checks={key: dict(status='unknown', evidence=[]) for key in EVENT_CHECKS}
-                if form(job) == 'event_promo' else {})
+                checks={key: dict(status='unknown', evidence=[]) for key in checks(job)},
+                event_checks={key: dict(status='unknown', evidence=[]) for key in event_checks(job)})
 
 
 def valid_sources(sources):
@@ -284,7 +315,10 @@ def check_materials(job, report, missing):
             or (valid_spec and action.get('spec') == spec))):
         missing.append('quality91_review.action_evidence')
     closing = action.get('closing_lines')
-    if (not isinstance(closing, list) or not closing or not all(filled(line) for line in closing)
+    if music(job):
+        if closing:
+            missing.append('action_evidence: use platform copy without spoken closing_lines')
+    elif (not isinstance(closing, list) or not closing or not all(filled(line) for line in closing)
             or not filled(shop.get('name')) or effective_line(shop['name']) not in
             effective_line(' '.join(closing))):
         missing.append('quality91_review.action_evidence.closing_lines')
@@ -297,7 +331,7 @@ def check_materials(job, report, missing):
         for field in ('closing_overlay', 'confirmed_closing_lines'):
             if field in job and job[field] not in ([], closing):
                 missing.append(field + ': preserve exact confirmed closing; no default overlay')
-    if form(job) == 'event_promo':
+    if event_checks(job):
         event = job.get('event_profile')
         event = event if isinstance(event, dict) else {}
         for key in ('name', 'type', 'source'):
@@ -317,6 +351,9 @@ def check_structure(job):
     if not isinstance(clips, list) or len(clips) not in (3, 4):
         raise ValueError('FILM_QUALITY_SEGMENTS_INVALID')
     mode = form(job)
+    if music(job):
+        from music_brand import validate
+        return validate(job)
     if mode not in ('shop', 'genre', 'event_promo') or (mode == 'genre' and len(clips) != 3 and job.get('writing_version') != '0.2'):
         raise ValueError('FILM_QUALITY_FORM_INVALID')
     for clip in clips:
@@ -384,7 +421,7 @@ def review_status(job):
     requirements = job.get('privacy_requirements')
     if isinstance(requirements, dict):
         clips = job.get('segments', job.get('clips', []))
-        roles = {line['speaker'].strip() for clip in clips for line in clip['dialogue']}
+        roles = {line['speaker'].strip() for clip in clips for line in clip.get('dialogue', [])}
         for field in ('characters', 'cast'):
             people = job.get(field)
             if isinstance(people, list):
@@ -414,9 +451,9 @@ def review_status(job):
             or not all(filled(item) for item in context['evidence'])):
         missing.append('quality91_review.independent_context: isolated input/source evidence required')
     check_materials(job, report, missing)
-    states = statuses(report.get('checks'), CHECKS, missing, 'quality91_review.checks')
-    if form(job) == 'event_promo':
-        states += statuses(report.get('event_checks'), EVENT_CHECKS, missing, 'quality91_review.event_checks')
+    states = statuses(report.get('checks'), checks(job), missing, 'quality91_review.checks')
+    if event_checks(job):
+        states += statuses(report.get('event_checks'), event_checks(job), missing, 'quality91_review.event_checks')
     if missing:
         result.update(error='FILM_QUALITY_REVIEW_REQUIRED', next_action='review_required')
     elif 'fail' in states:
