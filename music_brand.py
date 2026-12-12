@@ -45,6 +45,30 @@ def steps(job):
     ]
 
 
+def creation_route(quote):
+    """Return a pointer, never copy the short-lived order token into diagnostics."""
+    from datetime import datetime, timezone
+    legacy = quote.get('legacy_creation')
+    if legacy is None:
+        return 'quote_id_only' if quote.get('quote_id') else 'requote_same_request'
+    args = legacy.get('arguments') if isinstance(legacy, dict) else None
+    if (not isinstance(args, dict) or set(args) != {'prompt', 'client_request_id'}
+            or legacy.get('tool') != 'animate_image'
+            or args['client_request_id'] != quote['client_request_id']
+            or not re.fullmatch(r'thinknova-quoted-video:[a-f0-9]{48}', str(args['prompt']))
+            or type(legacy.get('maximum_credits')) is not int
+            or legacy['maximum_credits'] != quote['estimated_credits']):
+        raise ValueError('MCP_MUSIC_CREATION_RECEIPT_INVALID')
+    for value in (legacy.get('expires_at'), quote.get('quote_expires_at', legacy.get('expires_at'))):
+        try:
+            expires = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        except ValueError:
+            raise ValueError('MCP_MUSIC_CREATION_RECEIPT_INVALID') from None
+        if expires.tzinfo is None or expires <= datetime.now(timezone.utc):
+            raise ValueError('MCP_QUOTED_VIDEO_EXPIRED: requote_same_request')
+    return 'legacy_creation.arguments'
+
+
 def verify_track(ff, path, seconds, gain):
     # Measure the part used, before mixing: audible venue sound cannot hide a silent score.
     result = subprocess.run([ff, '-nostdin', '-hide_banner', '-xerror', '-i', str(path),

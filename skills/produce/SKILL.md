@@ -8,6 +8,8 @@ description: Write and generate a ThinkNova store film or short drama from local
 明确选择 film_form=music_brand 时先读[音乐品牌片](../../rules/music-brand.md)。该模式不套用下文的对白、反转、口播和对白字幕要求。项目分类、隐私、原片和预算规则保留。
 赛事无对白概念片在单片 JOB 保留 shop_profile.category=event_promo、film_form=music_brand，明确设置 event_profile.footage_mode=concept。允许比赛段全部新生成，检查赛场全景和设计的关键回合。跳过下文真实场馆、当天实况及喊名要求，文案注明概念演绎。真实品牌、赛事事实和报名依据仍须核对。未选概念模式沿用原要求。
 For an event_promo music_brand concept set event_profile.footage_mode=concept in the local job only. Use a generated arena reveal and staged play instead of documented venue, live action or spoken name. Label the concept in copy and verify brand, event and registration claims.
+音乐片建单先核预算及原任务。quote_check.creation_route 为 legacy_creation.arguments 时，用同一连接把 generation_quote.legacy_creation.arguments 原样交给 animate_image，仅含 prompt 短时凭据和原 client_request_id。禁止另加字段、补对白或记录凭据。仅支持 quote_id 时用原请求号、quote_id、已批准 max_credits 三项；连接丢字段就停，勿改用裸提示词。凭据过期沿用原首帧和请求号重报，结果不明先查原单。
+For music orders check the budget and existing task first. When indicated send only generation_quote.legacy_creation.arguments unchanged to animate_image on the same connection. Never log the ticket or add dialogue. For quote_id only, send quote_id, original client_request_id and approved max_credits if supported. Never fall back to raw prompts. Requote expired receipts with the same frame and request ID. Check uncertain orders first.
 For explicit music_brand, use the [music workflow](../../rules/music-brand.md) in place of dialogue, reversal and speech checks. Keep event facts, original sound, privacy and budget controls.
 
 客户放入当前项目知识库、素材库的资料已确认可用于本项目制作，直接选用，无需逐份或逐片询问。需要模型参考时只上传本次选中的资料，接口需要用途来源时引用实际项目库记录。已撤销、标明仅本地或禁止使用的素材按其限制处理，换用库内其他可用素材。

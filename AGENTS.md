@@ -1,6 +1,8 @@
 # ThinkNova 视频制作工具包
 赛事无对白概念片在单片 JOB 保留 shop_profile.category=event_promo、film_form=music_brand，明确设置 event_profile.footage_mode=concept。允许比赛段全部新生成，检查赛场全景和设计的关键回合。跳过下文真实场馆、当天实况及喊名要求，文案注明概念演绎。真实品牌、赛事事实和报名依据仍须核对。未选概念模式沿用原要求。
 For an event_promo music_brand concept set event_profile.footage_mode=concept in the local job only. Use a generated arena reveal and staged play instead of documented venue, live action or spoken name. Label the concept in copy and verify brand, event and registration claims.
+音乐片建单先核预算及原任务。quote_check.creation_route 为 legacy_creation.arguments 时，用同一连接把 generation_quote.legacy_creation.arguments 原样交给 animate_image，仅含 prompt 短时凭据和原 client_request_id。禁止另加字段、补对白或记录凭据。仅支持 quote_id 时用原请求号、quote_id、已批准 max_credits 三项；连接丢字段就停，勿改用裸提示词。凭据过期沿用原首帧和请求号重报，结果不明先查原单。
+For music orders check the budget and existing task first. When indicated send only generation_quote.legacy_creation.arguments unchanged to animate_image on the same connection. Never log the ticket or add dialogue. For quote_id only, send quote_id, original client_request_id and approved max_credits if supported. Never fall back to raw prompts. Requote expired receipts with the same frame and request ID. Check uncertain orders first.
 
 客户明确选音乐品牌片时用 [music_brand](rules/music-brand.md)，保留 event_promo 等项目分类。此模式以动作、现场声和授权音乐代替对白结构，免口播、语音识别和逐句字幕，仍核对事实、隐私、素材和费用。未选时沿用原片型。
 Only for an explicit music_brand brief, follow the [visual and music workflow](rules/music-brand.md). Keep the project category. Spoken-script requirements apply to dialogue films only.

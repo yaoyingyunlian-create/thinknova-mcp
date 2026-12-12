@@ -168,6 +168,16 @@ class MusicTest(unittest.TestCase):
                 response.write_text(json.dumps(dict(structuredContent=dict(generation_quote=dict(quote,**changes)))),encoding='utf8')
                 return call('--quote-response',str(response))
             self.assertEqual(verify()['quote_check']['estimated_credits'],60)
+            legacy = dict(tool='animate_image', maximum_credits=60, expires_at='2099-01-01T00:00:00Z',
+                          arguments=dict(prompt='thinknova-quoted-video:'+'b'*48,client_request_id=args['client_request_id']))
+            checked = verify(legacy_creation=legacy)
+            self.assertEqual(checked['quote_check']['creation_route'], 'legacy_creation.arguments')
+            self.assertNotIn(legacy['arguments']['prompt'],json.dumps(checked))
+            for bad in (dict(maximum_credits=61),dict(expires_at='2000-01-01T00:00:00Z'),
+                        dict(arguments=dict(legacy['arguments'],client_request_id='wrong'))):
+                error = verify(legacy_creation=dict(legacy,**bad))
+                self.assertEqual(error['status'],'blocked')
+                self.assertNotIn('quote_check',error)
             for changes in (dict(film_segment_number=1),dict(audio_mode='dialogue'),dict(film_form='event_promo'),
                             dict(applied_reference_asset_ids=['asset_cast']),dict(reserves_credits=True)):
                 self.assertEqual(verify(**changes)['status'],'blocked')

@@ -713,8 +713,14 @@ def main(oauth_get_result=None) -> int:
                     quote = response.get('generation_quote', response)
                     credits = verify_generation_quote('animate_image', request['quote_request']['arguments'],
                                                       quote, require_duration=True, guided=True)
-                    result['quote_check'] = dict(segment=args.quote_segment, estimated_credits=credits,
-                                                 next_action='check_budget_before_creation')
+                    checked = dict(segment=args.quote_segment, estimated_credits=credits,
+                                   next_action='check_budget_before_creation')
+                    if quote.get('film_form') == 'music_brand':
+                        from music_brand import creation_route
+                        checked['creation_route'] = creation_route(quote)
+                        if checked['creation_route'] == 'requote_same_request':
+                            checked['next_action'] = 'requote_same_request'
+                    result['quote_check'] = checked
                 else:
                     result['get_balance'] = request
             except (ValueError, RuntimeError, OSError) as exc:

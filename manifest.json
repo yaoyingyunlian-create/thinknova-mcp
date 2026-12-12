@@ -1,7 +1,7 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.78",
+  "version": "thinknova-automation-toolkit-v3.1.79",
   "text_line_endings": "lf",
-  "revision": "4d1be5b4dfd578a4b67dcc6ae43227187cd73d014246df056aeac54c6076e2c9",
+  "revision": "d49ee45e6f73ba799df521f2483d2e293dcb490cd1cdb8d7d513f39aae32f419",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "5205628e65f2c22e92650bb19bfbc1af5b7c54748d84d567a78fc80a45ecfabc"
+      "sha256": "012e84d4f2eb258b1fac55427e84a9f0c2901d9aaf4ad36926b94e16638f23b9"
     },
     {
       "path": "AUTOMATION.md",
@@ -49,7 +49,7 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "7f8d48dc3e662b6d44e467b3c5226d776f836474eda5203b1367cdac916cbcd0"
+      "sha256": "2e9f0796f95938a89ed4895aed45170a9ff462a45fbc3cf6955b123fcfb27a8e"
     },
     {
       "path": "clip_recovery.py",
@@ -137,7 +137,7 @@
     },
     {
       "path": "music_brand.py",
-      "sha256": "ac46ec511ef32c1ade663771f93028ed76ff516281005fea62823b3ca7af4824"
+      "sha256": "c1405dfe74ffbdabcc9b4db3c281b8f8b109b4129543635345ebb54306ec21cf"
     },
     {
       "path": "privacy91.py",
@@ -405,7 +405,7 @@
     },
     {
       "path": "rules/music-brand.md",
-      "sha256": "926bc27de85d28f0b8cf37ede90922306b79c08d8300e257b1d492d875da9e79"
+      "sha256": "d094c1fbd342ea49983eb27e6e058bc08c3accf1dce670760f19f67989ac1b85"
     },
     {
       "path": "rules/quality90.md",
@@ -509,7 +509,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "ff9071ec03b6ca8c2cb329c722824d5549638b781c02b7cfd11217aa0d13f956"
+      "sha256": "a74c5970612ed6c9eb688bee49e82a7ab8f4e16447bf4dcc9f9c2cd7d3cdc7ce"
     },
     {
       "path": "skills/produce/event-promo.md",
@@ -589,7 +589,7 @@
     },
     {
       "path": "test_music_brand.py",
-      "sha256": "3dd78bee297a6f585b0061e462cd5d3b42a67a0e53565f1b358438675834eef2"
+      "sha256": "28e1c02ff373addee7558847cb38425b221e3948671cd2b103a2777cf9f3ea2b"
     },
     {
       "path": "test_native_clip_dialogue.py",
@@ -661,7 +661,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "dd5731d450f080239d54d8a7e6e11896c83811dd75ac9f3df4ef9d9d4167dd05"
+      "sha256": "71bbdd5130b539991145560bf55d7d04cb18852418643565aa0798b12652bf74"
     },
     {
       "path": "update.py",
