@@ -202,7 +202,8 @@ def advance(path, requested):
                     required(c.get(field), 'writing_candidates.' + field)
                 if type(c.get('grid')) is not int or not 1 <= c['grid'] <= 9:
                     raise ValueError('writing_candidates.grid: 1-9')
-            choice = next((c for c in candidates if c['grid'] != previous.get('grid')
+            ranked = candidates if event or music else sorted(candidates, key=lambda c: repeated_setup(c, past))
+            choice = next((c for c in ranked if c['grid'] != previous.get('grid')
                            and all(normalize(c[f]) != normalize(previous.get(f,'')) for f in ('scene','opening_image'))), None)
             if not choice:
                 raise ValueError('writing_candidates: change the grid, scene and opening image')
@@ -219,8 +220,11 @@ def advance(path, requested):
             if music:
                 for key in ('beat_plan', 'brand_plan'):
                     required(story.get(key), 'writing_story.' + key)
-            elif (required(story.get('absurd_element'), 'writing_story.absurd_element').casefold() in ('none','无')) != event:
-                raise ValueError('writing_story.absurd_element: ordinary drama requires one; events use none')
+            elif event and required(story.get('absurd_element'), 'writing_story.absurd_element').casefold() not in ('none','无'):
+                raise ValueError('writing_story.absurd_element: events use none')
+            elif not event:
+                story.setdefault('absurd_element', 'none')
+                required(story['absurd_element'], 'writing_story.absurd_element')
         elif requested == 5:
             check_structure(job)
             clips = job.get('segments', job.get('clips', []))
@@ -257,6 +261,12 @@ def advance(path, requested):
         job['writing_steps'] = job.get('writing_steps', [])[:n] + [sha256(material(job, requested))]
         atomic(path, job)
         return guidance(job, requested, rules)
+
+
+def repeated_setup(candidate, past):
+    fields = ('audience', 'scene', 'opening_image', 'pain')
+    return any(sum(bool(old.get(field)) and normalize(candidate[field]) == normalize(old[field])
+                   for field in fields) >= 2 for old in past[-7:])
 
 
 def guidance(job, count, rules):

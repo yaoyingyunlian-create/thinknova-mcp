@@ -197,14 +197,15 @@ def validate_dialogue_v3(plan):
     story = plan.get('script_rules_revision') == '65' and plan.get('story_narrative') is True
     script = plan.get('script')
     customer = plan.get('customer_identity')
-    overlay = plan.get('closing_overlay')
+    overlay = plan.get('closing_overlay', [])
+    optional = story and plan.get('quality_policy_revision') == '91' and overlay == []
     purpose = plan.get('film_purpose')
     expected_overlay = plan['shop_name'] if purpose == 'service' and plan.get('shop_name') else plan['featured_service']
     if (purpose not in ('product', 'service') or not isinstance(script, dict)
             or script.get('template') != 'two_person_dialogue'
             or not isinstance(script.get('voice_identity'), str) or not script['voice_identity'].strip()
             or not isinstance(customer, str) or not customer.strip() or len(customer.encode('utf-8')) > 120
-            or not isinstance(overlay, list) or not 1 <= len(overlay) <= 2
+            or not isinstance(overlay, list) or (not optional and not 1 <= len(overlay) <= 2)
             or not all(isinstance(line, str) and line.strip() and len(line.encode('utf-8')) <= 120 for line in overlay)
             or (not story and overlay[0] != expected_overlay)):
         raise ValueError('FILM_DIALOGUE_PROFILE_INVALID')
@@ -269,7 +270,7 @@ def validate_dialogue_v3(plan):
     if story:
         validate_story_turns(plan['segments'])
         closing = plan['segments'][-1]['dialogue']
-        if not closing or overlay != [closing[-1]['text']]:
+        if not closing or (not optional and overlay != [closing[-1]['text']]):
             raise ValueError('DAY_PLAN_VIEWER_ACTION_INVALID')
     if final_rules:
         validate_script_evidence(plan)

@@ -5,7 +5,7 @@ import re
 
 from quality90 import DIGEST_FIELDS, FACT_GROUPS, filled
 from story_plan import effective_line, validate_story_plan, check_story_segments
-from store_storyboard import validate_film
+from store_storyboard import validate_film, validate_overlays
 
 
 CHECKS = ('single_selling_card', 'specific_opening_trouble', 'segment_density',
@@ -444,6 +444,15 @@ def check_structure(job):
             raise ValueError('FILM_QUALITY_SHOTS_INVALID')
     # Existing validator enforces source coverage, dialogue order and real capacity.
     validate_film([dict(clip, planned_seconds=15) for clip in clips], job.get('speech_language'), job.get('reversals'))
+    validate_overlays(clips)
+    overlay = job.get('closing_overlay', [])
+    top = job.get('closing_overlay_top', 220)
+    if (not isinstance(overlay, list) or len(overlay) > 3
+            or any(not filled(line) or len(line) > 120 for line in overlay)
+            or (overlay and (type(top) is not int or not 150 <= top <= 380))):
+        raise ValueError('FILM_CLOSING_OVERLAY_INVALID')
+    if any(job.get(field) for field in ('music', 'end_card', 'ambience', 'srt')):
+        raise ValueError('FILM_91_NATIVE_TIMELINE_REQUIRED')
     locations = [effective_line(clip['location']) if filled(clip.get('location')) else '' for clip in clips]
     if not all(locations) or (mode == 'shop' and len(set(locations)) < 3):
         raise ValueError('FILM_QUALITY_LOCATIONS_INVALID')

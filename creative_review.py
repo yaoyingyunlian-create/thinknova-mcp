@@ -131,7 +131,8 @@ def review(job_path, job, version, report=None, delivered=False):
                 choice = job['writing_choice']
                 saved.update(card_id=job['selected_card_id'], opening_type=job['opening_type'],
                              story_structure=job['story_structure'], grid=choice['grid'],
-                             scene=choice['scene'], opening_image=choice['opening_image'])
+                             scene=choice['scene'], opening_image=choice['opening_image'],
+                             audience=choice.get('audience'), pain=choice.get('pain'))
             history = sorted([*history, saved], key=lambda row: row['date'])[-7:]
             state['history'] = history
             atomic(path, state)

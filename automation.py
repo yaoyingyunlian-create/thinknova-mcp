@@ -882,6 +882,9 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
         clip = {'file': path.name, 'fit': 'cover', 'task_id': selected_task, **{
             key: segment[key] for key in ('beats', 'dialogue', 'subs', 'subs2') if key in segment}}
         if plan.get('quality_policy_revision') == '91':
+            clip.update({field: segment[field] for field in (
+                'storyboard', 'location', 'product_overlays', 'action_window', 'protected_intervals') if field in segment})
+            clip['planned_seconds'] = segment['duration_seconds']
             privacy_result = client.tool('get_result', {'task_id': selected_task})
             if isinstance(privacy_result.get('privacy_review'), dict):
                 clip['privacy_review'] = privacy_result['privacy_review']
@@ -919,6 +922,11 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
     job = {'out': output.name, 'film_profile': 'store_v2', 'film_type': plan['film_type'],
            'shop_name': plan['shop_name'], 'featured_service': plan['featured_service'], 'clips': clips,
            'script_rules_revision': plan.get('script_rules_revision'), 'quality_policy': render_policy}
+    if plan.get('quality_policy_revision') == '91':
+        job.update({field: plan[field] for field in (
+            'quality_policy_revision', 'project_key', 'film_run_id', 'privacy_requirements',
+            'reversals', 'closing_overlay', 'closing_overlay_top', 'film_form', 'event_profile',
+            'music', 'music_license', 'music_db', 'end_card', 'ambience', 'srt') if field in plan})
     if plan.get('story_narrative') is True:
         job['story_narrative'] = True
         if 'story_plan' in plan:
@@ -927,11 +935,14 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
         job['speech_language'] = plan['speech_language']
     if plan['schema_version'] in (2, 3):
         job['short_dialogue_seconds'] = sum(segment['duration_seconds'] for segment in plan['segments'])
-        job['closing_overlay'] = plan.get('closing_overlay') or [plan['shop_name'], plan['featured_service']]
+        if plan.get('quality_policy_revision') != '91':
+            job['closing_overlay'] = plan.get('closing_overlay') or [plan['shop_name'], plan['featured_service']]
         job['dialogue_segment_count'] = len(plan['segments'])
         job['film_schema_version'] = plan['schema_version']
         if plan.get('dialogue_rules_revision') == '2.4':
             job['film_rules_revision'] = '2.4'
+    elif plan.get('quality_policy_revision') == '91':
+        job['film'] = True
     elif set(plan['platforms']) == {'xiaohongshu'}:
         job['platform'] = 'xiaohongshu'
     else:

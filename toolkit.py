@@ -646,6 +646,9 @@ def main(oauth_get_result=None) -> int:
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     result = {'status': 'blocked', 'stage': 'media', 'error': 'FILM_LOCAL_PREFLIGHT_FAILED'}
         result.update(script_report)
+        manifest = json.loads(MANIFEST.read_text(encoding='utf-8'))
+        result['local_toolkit_version'] = manifest['version']
+        result['local_toolkit_revision'] = manifest.get('revision')
         if quality90_report is not None:
             quality_stage = 'quality91' if draft.get('quality_policy_revision') == '91' else 'quality90'
             result[quality_stage] = quality90_report

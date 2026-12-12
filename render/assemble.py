@@ -579,7 +579,18 @@ def plan_quiet_edits(intervals, clip, speech, budget, speed):
 
 
 def edited_timestamp(timestamp, start, removals):
-    return timestamp - start - sum(max(0, min(timestamp, right) - left) for left, right in removals)
+    return timestamp - start - sum(max(0, min(timestamp, right) - max(start, left)) for left, right in removals)
+
+
+def primary_caption_end(job, cue, card_span):
+    lines = job.get('closing_overlay')
+    if not lines or not card_span or not quality_policy.silence91(job):
+        return cue['end']
+    def key(text):
+        return ''.join(text.split()).casefold().rstrip('。.!！?？')
+    if cue['end'] <= card_span[1] and key(cue['text']) in map(key, lines):
+        return min(card_span[0], cue['end'])
+    return cue['end']
 
 
 def trim_store_dialogue(ff, shot, start, end, removals, work, index):
@@ -825,6 +836,10 @@ def write_ass(path, job, cues, card_span, font):
                 raise Stop(f'SUBTITLE_SECONDARY_SPLIT_REQUIRED: cue {index} exceeds safe width', 2) from exc
             rows.append(f'Dialogue: 0,{start},{end},Sub2,,0,0,{bottom},,{lower_text}')
             upper += size2 + 56
+        primary_end = primary_caption_end(job, cue, card_span)
+        if primary_end <= cue['start']:
+            continue
+        end = ass_time(primary_end)
         if job.get('film_profile') == 'store_v2':
             try:
                 primary = store_script_caption(cue['text'], font, upper) if revision64 else safe_subtitle_text(
@@ -851,7 +866,7 @@ def write_ass(path, job, cues, card_span, font):
             except ValueError as exc:
                 raise Stop('FILM_CLOSING_OVERLAY_INVALID: shorten the closing text', 2) from exc
         else:
-            lines = [ass_escape(x) for x in job['end_card'].get('lines', [])]
+            lines = [ass_escape(x) for x in job.get('end_card', {}).get('lines', [])]
         if lines:
             rows.append(u"Dialogue: 0,%s,%s,%s,,0,0,0,,%s" % (ass_time(card_span[0]), ass_time(card_span[1]), card_style, u"\\N".join(lines)))
     with io.open(path, "w", encoding="utf-8") as f:
@@ -916,7 +931,7 @@ def validate_job(job):
             raise Stop('FILM_EXPLAINER_DURATION_INVALID: total differs from segment plan', 2)
         if sum(isinstance(clip, dict) and 'cutaway' in clip for clip in job['clips']) > 1:
             raise Stop('FILM_EXPLAINER_CUTAWAY_LIMIT: use one lifestyle cutaway at most', 2)
-    if 'closing_overlay' in job:
+    if 'closing_overlay' in job and not (quality_policy.silence91(job) and job['closing_overlay'] == []):
         lines = job['closing_overlay']
         top = job.get('closing_overlay_top', 220)
         if (job.get('end_card') or not isinstance(lines, list) or not 1 <= len(lines) <= 3
@@ -1298,7 +1313,7 @@ def main():
             validate_overlays(job['clips'])
         except ValueError as exc:
             raise Stop(str(exc), 2) from exc
-        if not music_brand and (job.get('music') or job.get('end_card') or not job.get('closing_overlay')):
+        if not music_brand and (job.get('music') or job.get('end_card') or (not silence91 and not job.get('closing_overlay'))):
             raise Stop('FILM_81_CLOSING_OR_AUDIO_INVALID: use closing_overlay and optional ambience', 2)
         if any(clip.get('cutaway') for clip in job['clips']):
             raise Stop('FILM_81_USE_PRODUCT_OVERLAYS', 2)
@@ -1306,6 +1321,7 @@ def main():
     if store_film:
         from render.native_dialogue import inspect_store_clip, script_lines
     thermal_warnings = []
+    speech_warnings = []
     for index, clip in enumerate(job.get('clips', []), 1):
         if not isinstance(clip.get('shot_review'), dict) or clip['shot_review'].get('scope') != 'thermal':
             continue
@@ -1325,7 +1341,8 @@ def main():
         from story_plan import check_story_segments, validate_story_plan
         try:
             if 'story_plan' in job:
-                story_timing = validate_story_plan(job['story_plan'], job.get('closing_overlay', []))
+                story_timing = validate_story_plan(job['story_plan'], (job.get('closing_overlay') or None)
+                                                   if silence91 else job.get('closing_overlay', []))
                 check_story_segments(job['story_plan'], job['clips'])
             else:
                 validate_story_turns(job['clips'])
@@ -1513,7 +1530,9 @@ def main():
                     try:
                         if script_lines(job['clips'][i]) and native_reports[i].get('status') != 'aligned':
                             raise ValueError('FILM_91_ASR_UNVERIFIED: approved dialogue is not fully aligned')
-                        speech = speech_windows(shot, duration, ff, job.get('speech_language'))
+                        speech = speech_windows(shot, duration, ff, job.get('speech_language'),
+                                                aligned=bool(script_lines(job['clips'][i])) and native_reports[i].get('status') == 'aligned',
+                                                warnings=speech_warnings, clip=i + 1)
                         quiet = detect(ff, shot, duration)
                         protected = protected_windows(job['clips'][i], duration)
                         if i in visual_windows:
@@ -1650,6 +1669,12 @@ def main():
                     for cue, translation in zip(shot_cues, secondary):
                         cue['text2'] = translation
                 cues.extend(shot_cues)
+            if silence91 and not music_brand:
+                # Concat advances by encoded duration, not the planned cut length.
+                measured = probe(fp, shot)[0]
+                if abs(measured - dur) > 0.3:
+                    raise Stop(f'FILM_PLAYBACK_TIMELINE_MISMATCH: clip {i + 1} encoded duration drift', 2)
+                dur = measured
             t += dur
             if i + 1 < len(job['clips']):
                 segment_boundaries.append(t)
@@ -1667,9 +1692,9 @@ def main():
             valid = (count in (3, 4) and minimum <= planned <= 60) if explainer else (
                 (count == 1 and 6 <= planned <= 15) or (count == 2 and planned == 30))
             if (type(count) is not int or len(job['clips']) != count or type(planned) is not int or not valid
-                    or not (job.get('end_card') or job.get('closing_overlay'))):
+                    or not (silence91 or job.get('end_card') or job.get('closing_overlay'))):
                 raise Stop('FILM_DIALOGUE_SEGMENTS_INVALID', 2)
-            if card_span is None:
+            if card_span is None and job.get('closing_overlay'):
                 card_span = (max(0, t - 2.5), t)
         elif job.get('closing_overlay'):
             card_span = (max(0.1, t - 2.5), t)
@@ -1764,7 +1789,7 @@ def main():
         if silence91:
             options['quality_policy_revision'] = '91'
         if job.get('short_dialogue_seconds'):
-            options.update(short_dialogue_seconds=job['short_dialogue_seconds'], outro_start=card_span[0],
+            options.update(short_dialogue_seconds=job['short_dialogue_seconds'], outro_start=card_span[0] if card_span else t,
                            film_schema_version=job.get('film_schema_version'))
         if job.get('film_rules_revision') == '2.4':
             options['segment_boundaries'] = segment_boundaries
@@ -1843,6 +1868,7 @@ def main():
             result.update(subtitle_timing='review_required', missing_caption_lines=missing_caption_lines)
         passed, diagnostics, sheet, report = run_delivery_check(ff, fp, out, srt, options)
         diagnostics.extend(thermal_warnings)
+        diagnostics.extend(speech_warnings)
         for source_report in source_reports.values():
             if source_report.get('out_of_order'):
                 diagnostics.append({'code': 'FILM_SOURCE_DIALOGUE_OUT_OF_ORDER', 'severity': 'warning',

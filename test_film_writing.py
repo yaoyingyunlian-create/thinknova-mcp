@@ -107,13 +107,21 @@ class WritingFlowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'events use none'):
                 advance(path,4)
 
+    def test_recent_setup(self):
+        from film_writing import repeated_setup
+        candidate = dict(scene='desk', audience='family', pain='delay', opening_image='queue')
+        old = dict(scene='Desk', opening_image='QUEUE')
+        self.assertTrue(repeated_setup(candidate, [old]))
+        self.assertFalse(repeated_setup(candidate, [old] + [{}] * 7))
+        self.assertFalse(repeated_setup(candidate, [dict(scene='desk')]))
+
     def test_guided_resume_quote_and_invalidations(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'job.json'
             job = draft('genre')
             job.update(project_key='fixture', writing_sources=['menu.txt'], topic_hook_check={
                        'source':'local topics file', 'used':False, 'reason':'no current hook'},
-                       writing_story={'synopsis':'Customer saves the shoe', 'absurd_element':'shoe detective'},
+                       writing_story={'synopsis':'Customer saves the shoe'},
                        writing_candidates=[dict(grid=i, audience='客人', scene='路上', pain='开胶',
                                                 opening_image='掉鞋', reason='能看见') for i in (1,2,3)])
             for c in job['knowledge_cards']:

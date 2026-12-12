@@ -63,21 +63,36 @@ def recognize91(path, language, ff):
             for segment in payload]
 
 
-def speech_windows(path, duration, ff, language):
+def speech_windows(path, duration, ff, language, *, aligned=False, warnings=None, clip=None):
     try:
         segments = recognize91(path, language, ff)
         words = [word for segment in segments for word in (segment.words or []) if word.word.strip()]
-        if (not words or any(not all(type(n) in (int, float) and math.isfinite(n) for n in (w.start, w.end))
-                             or not 0 <= w.start < w.end <= duration + 0.05
-                             or not math.isfinite(getattr(w, 'probability', 0))
-                             or getattr(w, 'probability', 0) < 0.8 for w in words)
-                or any(not math.isfinite(getattr(segment, 'no_speech_prob', 1))
-                       or getattr(segment, 'no_speech_prob', 1) > 0.5
-                       for segment in segments if segment.text.strip())):
-            raise ValueError('unreliable or empty word timestamps')
+        if not words:
+            raise ValueError('empty word timestamps')
+        for number, segment in enumerate(segments, 1):
+            silence = getattr(segment, 'no_speech_prob', None)
+            if segment.text.strip() and (not any(w.word.strip() for w in segment.words or [])
+                    or type(silence) not in (int, float) or not 0 <= silence <= 0.5):
+                raise ValueError(f'unverified speech segment {number}')
+        low = []
+        for index, word in enumerate(words):
+            start, end = getattr(word, 'start', None), getattr(word, 'end', None)
+            confidence = getattr(word, 'probability', None)
+            if (not all(type(n) in (int, float) and math.isfinite(n) for n in (start, end))
+                    or not 0 <= start < min(end, duration) or end > duration + 0.05
+                    or (index and start < words[index - 1].end - 0.001)):
+                raise ValueError(f'invalid timestamp at word {index + 1}')
+            if (type(confidence) not in (float, int) or not 0 <= confidence <= 1
+                    or (confidence < 0.8 and not aligned)):
+                raise ValueError(f'unverified confidence at word {index + 1}')
+            if confidence < 0.8:
+                low.append(index + 1)
+        if low and warnings is not None:
+            warnings.append(dict(code='FILM_91_ASR_LOW_CONFIDENCE', severity='warning',
+                                 clip=clip, words=low, message='Aligned low-confidence words protected from cuts.'))
         return [(w.start, min(duration, w.end)) for w in words]
-    except (RuntimeError, ImportError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
-        raise ValueError('FILM_91_ASR_UNVERIFIED: ' + str(exc)) from exc
+    except (RuntimeError, ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as exc:
+        raise ValueError(f'FILM_91_ASR_UNVERIFIED: clip {clip}: {exc}') from exc
 
 
 def protected_windows(clip, duration):

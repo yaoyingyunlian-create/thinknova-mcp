@@ -1,5 +1,16 @@
 # Quality 91 / 质量91
 
+重拼已有原片：先核对原任务、文件摘要、版本和隐私凭据，在原工程副本使用新输出名。
+只运行本地拼片，不重新报价、生成或发布。商品贴图错误按报错段检查文件、位置、时段和形状，
+不要用删除片尾文字代替。已对齐台词的低置信度词保留时间窗并告警；缺词时间或时间逆序仍阻断。
+核对预检返回的 local_toolkit_version 和 local_toolkit_revision，不用仓库版本代替客户机实测。
+
+For local reassembly, verify task IDs, hashes, revisions and privacy receipts. Use a project copy
+and a new output name. Do not requote, regenerate or publish. Fix product overlay placement,
+timing, shape and file in the reported segment, not the closing text. Aligned low-confidence
+words stay protected with a warning. Missing or disordered timestamps still block delivery.
+Check local_toolkit_version and local_toolkit_revision from preflight on the actual device.
+
 ## Scope / 版本边界
 
 New work selects the string `quality_policy_revision: "91"` only after the server advertises

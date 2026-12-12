@@ -235,6 +235,16 @@ class Quality91Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'STORY_PLAN_INVALID'):
             q.review_status(bind(job))
 
+    def test_bad_overlays_block_before_quote(self):
+        job = draft()
+        job['segments'][1]['product_overlays'] = [{'kind': 'closing'}]
+        with self.assertRaisesRegex(ValueError, 'FILM_81_OVERLAY_INVALID: segment 2'):
+            q.check_structure(job)
+        with self.assertRaisesRegex(ValueError, 'FILM_CLOSING_OVERLAY_INVALID'):
+            q.check_structure(dict(draft(), closing_overlay=['']))
+        with self.assertRaisesRegex(ValueError, 'FILM_91_NATIVE_TIMELINE_REQUIRED'):
+            q.check_structure(dict(draft(), ambience='mask.wav'))
+
     def test_no_forced_overlay_and_explicit_closing_preserved(self):
         job = draft()
         self.assertEqual(q.review_status(job)['status'], 'ready')

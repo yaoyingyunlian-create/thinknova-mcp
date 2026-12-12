@@ -19,6 +19,36 @@ from render.check_quality91 import detect, final_check, parse_silence, plan_edit
 
 
 class Quality91UnitTests(unittest.TestCase):
+    def test_closing_duplicate_and_trim_start(self):
+        job = dict(quality_policy_revision='91', closing_overlay=['Here!', 'A shop'])
+        self.assertEqual(assemble.primary_caption_end(job, dict(start=6, end=9, text='Here.'), (7, 10)), 7)
+        self.assertEqual(assemble.primary_caption_end(job, dict(start=1, end=2, text='Here.'), (7, 10)), 2)
+        self.assertEqual(assemble.primary_caption_end(job, dict(start=8, end=9, text='Different'), (7, 10)), 9)
+        self.assertEqual(assemble.edited_timestamp(11, 3, [(0, 2), (4, 7)]) / 1.25, 4)
+
+    def test_aligned_uncertain_words_remain_protected(self):
+        warnings = []
+        word = SimpleNamespace(word='hello', start=1, end=2, probability=0.1)
+        part = SimpleNamespace(words=[word], text='hello', no_speech_prob=0.01)
+        with patch('render.check_quality91.recognize91', return_value=[part]):
+            spans = speech_windows('fake', 15, 'ffmpeg', 'en', aligned=True, warnings=warnings, clip=2)
+            self.assertEqual(spans, [(1, 2)])
+            self.assertEqual(warnings[0]['words'], [1])
+            for start in (0, None, math.nan, 15):
+                part.words = [word, SimpleNamespace(word='again', start=start, end=3, probability=.9)]
+                with self.assertRaisesRegex(ValueError, 'clip 2: invalid timestamp at word 2'):
+                    speech_windows('fake', 15, 'ffmpeg', 'en', aligned=True, clip=2)
+
+    def test_optional_closing_91_only(self):
+        job = dict(out='out.mp4', clips=[dict(file='clip.mp4')], quality_policy_revision='91')
+        assemble.validate_job(job)
+        assemble.validate_job(dict(job, closing_overlay=[]))
+        for invalid in (None, '', [42], ['']):
+            with self.assertRaisesRegex(assemble.Stop, 'CLOSING_OVERLAY_INVALID'):
+                assemble.validate_job(dict(job, closing_overlay=invalid))
+        with self.assertRaisesRegex(assemble.Stop, 'CLOSING_OVERLAY_INVALID'):
+            assemble.validate_job(dict(job, quality_policy_revision='90', closing_overlay=[]))
+
     def test_explicit_revision_only(self):
         for revision in (None, '90', 91, ''):
             self.assertFalse(quality_policy.silence91({'quality_policy_revision': revision}))
@@ -276,7 +306,7 @@ class Quality91MediaTests(unittest.TestCase):
                                  'end_seconds': 11, 'occupied_regions': []}}]
         job = {'film': True, 'film_profile': 'store_v2', 'script_rules_revision': '81',
                'quality_policy_revision': '91', 'speech_language': 'en', 'out': 'assembled.mp4',
-               'featured_service': 'Repair', 'closing_overlay': ['Here.'], 'clips': clips,
+               'featured_service': 'Repair', 'closing_overlay': [], 'clips': clips,
                'reversals': [{'shot': 1, 'result': 'Opens'}, {'shot': 2, 'result': 'Finds shoe'}]}
         requirements = {'version': 1, 'rules': [{'role': 'Guest', 'appearance': 'Blue coat',
             'restriction': 'no_front_face', 'original': 'No front face', 'source_reference': 'synthetic fixture'}]}
@@ -290,6 +320,8 @@ class Quality91MediaTests(unittest.TestCase):
         path = self.root / 'job.json'
         path.write_text(json.dumps(job), encoding='utf-8')
         native = {'status': 'aligned', 'cues': {'0': [3, 5], '1': [9, 11]}, 'task_id': 'synthetic'}
+        recognized = [SimpleNamespace(text='test', no_speech_prob=0.01, words=[
+            SimpleNamespace(start=t, end=t + 2, probability=0.55, word='test') for t in (3, 9)])]
         # Real FFmpeg normalization/edit/speed/loudnorm and final detector;
         # controlled recognition and unrelated editorial checks only.
         def gate(ff, fp, video, srt, options):
@@ -300,7 +332,7 @@ class Quality91MediaTests(unittest.TestCase):
                 patch('render.shot_dialogue.inspect_source', side_effect=lambda *a, **kw: {'lines': [{}, {}]}), \
                 patch('render.shot_dialogue.protect_cut'), \
                 patch('render.native_dialogue.inspect_store_clip', return_value=native), \
-                patch('render.check_quality91.speech_windows', return_value=[(3, 5), (9, 11)]), \
+                patch('render.check_quality91.recognize91', return_value=recognized), \
                 patch.object(assemble, 'run_delivery_check', side_effect=gate), \
                 patch.object(assemble, 'emit') as emitted:
             self.assertEqual(assemble.main(), 0)
@@ -312,6 +344,14 @@ class Quality91MediaTests(unittest.TestCase):
         self.assertAlmostEqual(output['silence_edit']['edited_source_seconds'] / 1.25,
                                output['duration_seconds'], delta=0.35)
         self.assertTrue(all(item['internal_cuts'] for item in output['edit_timeline']))
+        movie = str(self.root / 'assembled.mp4')
+        quiet = detect(self.ff, movie, self.duration(movie))
+        captions = assemble.parse_srt(assemble.delivery_targets(movie)[1])
+        self.assertEqual(len(captions), 6)
+        self.assertEqual(len(quiet), 7)
+        for cue, before, after in zip(captions, quiet, quiet[1:]):
+            self.assertAlmostEqual(cue['start'], before[1], delta=0.3)
+            self.assertAlmostEqual(cue['end'], after[0], delta=0.3)
         [overlay] = output['product_overlays']
         self.assertEqual(overlay['status'], 'applied')
         expected = assemble.edited_timestamp(9, 0, output['edit_timeline'][0]['internal_cuts']) / 1.25

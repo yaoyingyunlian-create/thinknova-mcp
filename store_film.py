@@ -214,7 +214,8 @@ def validate_day_plan(plan):
     story = plan.get('script_rules_revision') == '65' and plan.get('story_narrative') is True
     if story and 'story_plan' in plan:
         from story_plan import check_story_segments, validate_story_plan
-        validate_story_plan(plan['story_plan'], plan.get('closing_overlay', []))
+        validate_story_plan(plan['story_plan'], (plan.get('closing_overlay') or None)
+                            if plan.get('quality_policy_revision') == '91' else plan.get('closing_overlay', []))
         check_story_segments(plan['story_plan'], segments)
     for segment in segments:
         lines = segment.get('subs')
