@@ -39,6 +39,10 @@ def material(job, step):
         ('quality91_review',),
     )
     data = {k: job.get(k) for k in fields[step-1]}
+    if form(job) == 'music_brand' and step == 4:
+        from music_brand import concept
+        if concept(job):
+            data['footage_mode'] = 'concept'
     if form(job) == 'music_brand' and step in (1, 5):
         data['film_form'] = 'music_brand'
         if step == 5:
@@ -257,13 +261,15 @@ def advance(path, requested):
 
 def guidance(job, count, rules):
     if form(job) == 'music_brand':
-        from music_brand import STEPS
-        rules = rules[:3] + STEPS
+        from music_brand import steps
+        rules = rules[:3] + steps(job)
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
     if count >= 2:
         result['selected_card_id'] = job['selected_card_id']
     if count >= 3:
         result.update(choice=job['writing_choice'], opening_type=job['opening_type'], structure=job['story_structure'])
+        if form(job) == 'music_brand':
+            return result
         result['examples'] = [x for x in read(RULES/'writing-openings.json')['examples']
                               if x['type'] == job['opening_type']]
     return result

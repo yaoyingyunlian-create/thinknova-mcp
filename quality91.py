@@ -50,6 +50,66 @@ def quote_fields(job, run_id):
             for i,c in enumerate(clips,1)]
 
 
+def video_request(job, fields, inputs):
+    """Build one read-only request without exporting local media or review notes."""
+    from dialogue_encoding import validate_text
+    from store_film import ASSET
+    optional = ('prompt', 'client_request_id', 'resolution', 'visual_subject', 'reference_asset_ids',
+                'reference_roles', 'first_frame_asset_id', 'continuity_asset_id', 'privacy_receipt_id',
+                'key_action', 'forbidden_objects', 'same_scene_expected', 'same_scene_reference_asset_id')
+    if not isinstance(inputs, dict) or set(inputs) - set(optional):
+        raise ValueError('FILM_QUOTE_INPUT_INVALID: use only segment generation inputs')
+    i = fields['film_segment_number']
+    clip = job.get('segments', job.get('clips'))[i-1]
+    args = dict(fields)
+    for key in optional:
+        original = args.get(key, clip.get(key, job.get(key) if key == 'resolution' else None))
+        if key in inputs and original and inputs[key] != original:
+            raise ValueError('FILM_QUOTE_INPUT_CONFLICT: ' + key)
+        value = inputs.get(key, original)
+        if value is not None:
+            args[key] = value
+    for key in ('prompt', 'continuity_asset_id'):
+        if not isinstance(args.get(key), str) or not args[key].strip():
+            raise ValueError('FILM_QUOTE_INPUT_REQUIRED: ' + key)
+    validate_text(args['prompt'])
+    if len(args['prompt'].encode('utf-8')) > 3500:
+        raise ValueError('FILM_PROMPT_TOO_LONG')
+    refs = args.get('reference_asset_ids', [])
+    first = args.pop('first_frame_asset_id', None)
+    if not isinstance(refs, list):
+        raise ValueError('FILM_REFERENCE_INVALID')
+    if first and first not in refs:
+        refs = [first, *refs]
+    if not refs or (first and refs[0] != first):
+        raise ValueError('FILM_FIRST_FRAME_REQUIRED')
+    if any(not isinstance(ref, str) or not ASSET.fullmatch(ref) for ref in [*refs, args['continuity_asset_id']]):
+        raise ValueError('FILM_REFERENCE_INVALID')
+    if len(refs) > 9 or len(set(refs)) != len(refs):
+        raise ValueError('FILM_REFERENCE_COUNT_OR_DUPLICATE')
+    roles = args.get('reference_roles')
+    if roles is not None or len(refs) > 3:
+        if (not isinstance(roles, list) or len(roles) != len(refs) or roles[0] != 'first_frame'
+                or any(r not in ('cast','customer','staff','subject','scene','product','prop') for r in roles[1:])):
+            raise ValueError('FILM_REFERENCE_ROLES_INVALID')
+    if 'privacy_requirements' in args and not re.fullmatch('[a-f0-9]{48}', str(args.get('privacy_receipt_id', ''))):
+        raise ValueError('FILM_PRIVACY_FIRST_FRAME_RECEIPT_REQUIRED')
+    if not re.fullmatch('[a-f0-9]{32}', str(args.get('film_run_id', ''))) or job.get('film_run_id') != args['film_run_id']:
+        raise ValueError('FILM_QUOTE_RUN_CHANGED')
+    args.update(reference_asset_ids=refs, ratio='9:16')
+    args.setdefault('client_request_id', f"film:{args['film_run_id']}:{i}")
+    if 'resolution' in args:
+        if not isinstance(args['resolution'], str) or not re.fullmatch('[1-9][0-9]{2,3}[pP]', args['resolution']):
+            raise ValueError('FILM_QUOTE_INPUT_INVALID: resolution')
+        args['resolution'] = args['resolution'].lower()
+    if 'visual_subject' in args and args['visual_subject'] not in ('customer_identity', 'generic'):
+        raise ValueError('FILM_QUOTE_INPUT_INVALID: visual_subject')
+    if (not isinstance(args['client_request_id'], str) or not args['client_request_id'].strip()
+            or len(args['client_request_id'].encode('utf-8')) > 128):
+        raise ValueError('FILM_QUOTE_INPUT_INVALID: client_request_id')
+    return {'quote_request': {'tool':'animate_image', 'arguments':args}}
+
+
 def generation_arguments(job, segment, args, *, segment_index=None):
     """Carry 91 into the actual quote request, without calling a paid reviewer."""
     if job.get('quality_policy_revision') != '91':
@@ -63,7 +123,14 @@ def generation_arguments(job, segment, args, *, segment_index=None):
             segment_index = next((i for i, item in enumerate(job['segments']) if item is segment), None)
         if segment_index is None or job['segments'][segment_index] != segment:
             raise ValueError('FILM_MUSIC_SEGMENT_INVALID')
-        result.update(quote_fields(job, job['film_run_id'])[segment_index])
+        for key in ('dialogue', 'native_dialogue_required', 'dialogue_language', 'story_narrative', 'story_plan'):
+            if result.pop(key, None):
+                raise ValueError('FILM_MUSIC_ARGUMENT_CONFLICT: ' + key)
+        fields = quote_fields(job, job['film_run_id'])[segment_index]
+        for key in ('reference_asset_ids', 'reference_roles'):
+            if key in fields and key in result and fields[key] != result[key]:
+                raise ValueError('FILM_QUOTE_INPUT_CONFLICT: ' + key)
+        result.update(fields)
     elif form(job) not in ('shop', 'genre', 'event_promo'):
         raise ValueError('FILM_QUALITY_FORM_INVALID')
     if job.get('privacy_requirements') is not None:
@@ -154,8 +221,8 @@ def checks(job):
 
 def event_checks(job):
     if music(job) and (job.get('shop_profile') or {}).get('category') == 'event_promo':
-        from music_brand import EVENT_CHECKS as event
-        return event
+        import music_brand
+        return music_brand.CONCEPT_CHECKS if music_brand.concept(job) else music_brand.EVENT_CHECKS
     return EVENT_CHECKS if form(job) == 'event_promo' else ()
 
 
@@ -201,8 +268,8 @@ def review_context(job):
         from film_writing import RULES, read
         context['writing_rules'] = read(RULES/'writing-v02.json')
         if music(job):
-            from music_brand import STEPS
-            context['writing_rules'][3:] = STEPS
+            from music_brand import steps
+            context['writing_rules'][3:] = steps(job)
             context['draft']['music_license'] = job.get('music_license')
         context['draft'].update(story_structure=job.get('story_structure'), opening_type=job.get('opening_type'),
                                 story=job.get('writing_story'))

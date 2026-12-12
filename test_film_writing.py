@@ -143,6 +143,13 @@ class WritingFlowTests(unittest.TestCase):
                 self.assertEqual(fields['film_segment_number'],i+1)
                 self.assertEqual(fields['storyboard'],job['segments'][i]['storyboard'])
                 self.assertEqual(fields['writing_draft_sha256'],result['writing']['draft_sha256'])
+            from quality91 import video_request
+            request = video_request(job, result['video_quote_fields'][0],
+                                    dict(prompt='Repair', reference_asset_ids=['asset_first','asset_cast'],
+                                         continuity_asset_id='asset_cast', client_request_id='original-request'))
+            args = request['quote_request']['arguments']
+            self.assertEqual(args['client_request_id'],'original-request')
+            self.assertEqual(args['dialogue'],job['segments'][0]['dialogue'])
             job['writing_candidates'][0]['scene']='changed'
             with self.assertRaisesRegex(ValueError,'STEP_REQUIRED: 3'):
                 check_ready(job)

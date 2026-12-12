@@ -1,4 +1,6 @@
 # ThinkNova 视频制作工具包
+赛事无对白概念片在单片 JOB 保留 shop_profile.category=event_promo、film_form=music_brand，明确设置 event_profile.footage_mode=concept。允许比赛段全部新生成，检查赛场全景和设计的关键回合。跳过下文真实场馆、当天实况及喊名要求，文案注明概念演绎。真实品牌、赛事事实和报名依据仍须核对。未选概念模式沿用原要求。
+For an event_promo music_brand concept set event_profile.footage_mode=concept in the local job only. Use a generated arena reveal and staged play instead of documented venue, live action or spoken name. Label the concept in copy and verify brand, event and registration claims.
 
 客户明确选音乐品牌片时用 [music_brand](rules/music-brand.md)，保留 event_promo 等项目分类。此模式以动作、现场声和授权音乐代替对白结构，免口播、语音识别和逐句字幕，仍核对事实、隐私、素材和费用。未选时沿用原片型。
 Only for an explicit music_brand brief, follow the [visual and music workflow](rules/music-brand.md). Keep the project category. Spoken-script requirements apply to dialogue films only.
@@ -17,8 +19,8 @@ Use materials placed in the current project's knowledge and asset libraries dire
 
 新稿和内部样片统一从出片技能的 `film-writing JOB.json` 开始，每次只执行返回的一个步骤，六步完成后做本地预检。Start with the guided writing command for every new script. Use the earlier instructions below only to resume an existing versioned draft.
 
-新门店稿先从本地资料取事实、品牌、许可和客户原话。旧模板的片型和版本不决定新片流程。手动、定时及巡检都执行 `python .thinknova-run.py film-preflight JOB.json --script-only`。返回 writing 时由助理按 next 填当前步并续跑，不把缺步骤交给店主。独立复核必须有真实证据。ready 后把对应段 video_quote_fields 合入视频报价，补齐提示、首帧、整片同一 continuity_asset_id 和请求号。核对回传 81、91 和稿件摘要。旧连接不支持摘要时只省略该字段，记录未核验。图片报价不带视频字段。已有报价、任务或原片用原记录接续。
-For new store films use local facts, permissions and confirmed preferences. Run film-preflight JOB.json --script-only for manual, scheduled and recovery work. Complete the returned writing step from local sources and resume. Merge video_quote_fields per segment into video quotes only. Verify 81, 91 and the draft digest. Omit only the digest on older schemas and record it as unverified. Preserve existing quotes, tasks and media.
+新门店稿先从本地资料取事实、品牌、许可和客户原话。旧模板的片型和版本不决定新片流程。手动、定时及巡检都执行 `python .thinknova-run.py film-preflight JOB.json --script-only`。返回 writing 时由助理按 next 填当前步并续跑，不把缺步骤交给店主。独立复核必须有真实证据。ready 后执行 python .thinknova-run.py film-preflight JOB.json --quote-segment 1 --quote-input shot1.json（逐段换编号）。shot1.json 只补缺的 prompt、reference_asset_ids（首帧第一）、全片同一 continuity_asset_id 和已有 client_request_id。原样用输出的 get_balance 值调用 MCP。保存回执后原命令加 --quote-response reply.json，拿到 quote_check 再核预算。不得手拼 video_quote_fields 或改片型。图片报价不带视频字段。已有报价、任务或原片用原记录接续。
+For new store films use local facts, permissions and confirmed preferences. Run film-preflight JOB.json --script-only for manual, scheduled and recovery work. Complete the returned writing step from local sources and resume. Run film-preflight JOB.json --quote-segment 1 --quote-input shot1.json per segment. Supply missing prompt, reference_asset_ids (first frame first), continuity_asset_id and existing client_request_id. Send the get_balance object unchanged. Repeat with --quote-response reply.json and require quote_check before checking the budget. Keep the selected film form. Preserve existing quotes, tasks and media.
 
 ## 已有 91 稿件恢复 / Existing quality 91 drafts
 

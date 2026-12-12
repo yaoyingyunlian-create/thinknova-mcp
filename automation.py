@@ -359,7 +359,17 @@ def quoted_generation_args(client, tool, args, balance, require_duration=False, 
     # Quotes always use a read-only tool. Old/mixed deployments can omit the quote, but cannot create paid work.
     if balance.get('quote_mode_supported') is not True:raise RuntimeError('MCP_QUOTE_NOT_SUPPORTED')
     response=client.tool('get_balance',{'quote_request':{'tool':tool,'arguments':args}})
-    quote=response.get('generation_quote') or {}
+    quote = response.get('generation_quote') or {}
+    credits = verify_generation_quote(tool, args, quote, require_duration, dialogue_check)
+    creation = {**args, 'max_credits': credits}
+    if quote.get('quote_fingerprint'):
+        creation['quote_fingerprint'] = quote['quote_fingerprint']
+    return creation
+
+
+def verify_generation_quote(tool, args, quote, require_duration=False, dialogue_check=None, *, guided=False):
+    if not isinstance(quote, dict):
+        raise RuntimeError('MCP_QUOTE_INVALID_RESPONSE')
     if args.get('film_form') == 'music_brand' and (tool != 'animate_image'
             or quote.get('film_form') != 'music_brand' or quote.get('audio_mode') != 'natural_sound_local_music'):
         raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: music_brand')
@@ -384,10 +394,16 @@ def quoted_generation_args(client, tool, args, balance, require_duration=False, 
             raise RuntimeError('MCP_VIDEO_QUOTE_DURATION_MISMATCH')
     if 'reference_roles' in args and quote.get('applied_reference_asset_ids') != args['reference_asset_ids']:
         raise RuntimeError('MCP_FILM_QUOTE_REFERENCE_MISMATCH')
-    creation = {**args, 'max_credits': credits}
-    if quote.get('quote_fingerprint'):
-        creation['quote_fingerprint'] = quote['quote_fingerprint']
-    return creation
+    if guided or ('writing_draft_sha256' in args and 'film_segment_number' in quote):
+        for key in ('film_form', 'film_run_id', 'film_segment_number', 'client_request_id'):
+            if key not in args or quote.get(key) != args[key] or type(quote.get(key)) is not type(args[key]):
+                raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: ' + key)
+        specification = quote.get('configured_video_specification') or quote.get('specification') or {}
+        if args.get('resolution') and args['resolution'] != specification.get('resolution'):
+            raise RuntimeError('MCP_VIDEO_QUOTE_RESOLUTION_MISMATCH')
+        if quote.get('applied_reference_asset_ids') != args.get('reference_asset_ids'):
+            raise RuntimeError('MCP_FILM_QUOTE_REFERENCE_MISMATCH')
+    return credits
 
 
 @keep_run_alive
@@ -1044,7 +1060,7 @@ def assistant_schedule():
                                'inspect_today_before_waiting_for_publication': True,
                                'when_tasks_exist': 'Recover original task IDs and media before generating anything new.',
                                'when_no_draft': 'Start film-writing for the same project and date using local facts. Complete the returned step and repeat film-preflight until ready.',
-                               'when_draft_blocked': 'Resume the returned writing step. Use video_quote_fields only for video quotes. Never downgrade a new draft to revision 64.',
+                               'when_draft_blocked': 'Resume the returned writing step. Use film-preflight --quote-segment N --quote-input shot.json for video quotes and verify with --quote-response reply.json. Never downgrade a new draft to revision 64.',
                                'when_inputs_missing': 'Record the exact missing fact or viewer action and preserve the local draft.',
                                'script_preflight': 'python .thinknova-run.py film-preflight job.json --script-only',
                                'repeat_unchanged_failed_draft': False,

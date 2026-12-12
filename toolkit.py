@@ -435,6 +435,9 @@ def main(oauth_get_result=None) -> int:
     film_preflight_parser = sub.add_parser("film-preflight", help="Test local rendering, captions and speech before creating paid jobs")
     film_preflight_parser.add_argument('job', type=Path, nargs='?', help='Film job path for queuing diagnostic events')
     film_preflight_parser.add_argument('--creative-review-report', type=Path, help='Save the completed review against its current fingerprint')
+    film_preflight_parser.add_argument('--quote-segment', type=int, help='Build get_balance arguments for one guided video segment (1-based)')
+    film_preflight_parser.add_argument('--quote-input', type=Path, help='Segment prompt, references and original request ID JSON')
+    film_preflight_parser.add_argument('--quote-response', type=Path, help='Verify an existing get_balance response locally')
     film_preflight_parser.add_argument('--script-only', action='store_true', help='Check draft dialogue and segment durations without a media or network probe')
     film_parser = sub.add_parser("film", help="Render and prepare a local film for review")
     film_parser.add_argument("job", type=Path)
@@ -688,7 +691,35 @@ def main(oauth_get_result=None) -> int:
         if job_path and result.get('status') == 'ready' and guided:
             from quality91 import quote_fields
             result['writing'] = dict(completed=6, version='0.2', draft_sha256=quality90_report['draft_sha256'])
-            result['video_quote_fields'] = quote_fields(draft, run_id)
+            if args.quote_segment is None:
+                result['video_quote_fields'] = quote_fields(draft, run_id)
+        if result.get('status') == 'ready' and (args.quote_segment is not None or args.quote_input or args.quote_response):
+            try:
+                from quality91 import video_request
+                from automation import verify_generation_quote
+                if not guided or args.quote_segment is None:
+                    raise ValueError('FILM_GUIDED_QUOTE_SEGMENT_REQUIRED')
+                fields = quote_fields(draft, run_id)
+                if not 1 <= args.quote_segment <= len(fields):
+                    raise ValueError('FILM_QUOTE_SEGMENT_INVALID')
+                inputs = json.loads(args.quote_input.read_text(encoding='utf-8-sig')) if args.quote_input else {}
+                request = video_request(draft, fields[args.quote_segment-1], inputs)
+                if args.quote_response:
+                    response = json.loads(args.quote_response.read_text(encoding='utf-8-sig'))
+                    if isinstance(response, dict):
+                        response = response.get('structuredContent', response)
+                    if not isinstance(response, dict):
+                        raise ValueError('MCP_QUOTE_INVALID_RESPONSE')
+                    quote = response.get('generation_quote', response)
+                    credits = verify_generation_quote('animate_image', request['quote_request']['arguments'],
+                                                      quote, require_duration=True, guided=True)
+                    result['quote_check'] = dict(segment=args.quote_segment, estimated_credits=credits,
+                                                 next_action='check_budget_before_creation')
+                else:
+                    result['get_balance'] = request
+            except (ValueError, RuntimeError, OSError) as exc:
+                result.update(status='blocked', error='FILM_QUOTE_FILE_INVALID' if isinstance(exc, OSError)
+                              else str(exc), segment=args.quote_segment)
         print(json.dumps(result, ensure_ascii=False))
         return 0 if result["status"] == "ready" else 2
     if args.command == "prepare-reference":

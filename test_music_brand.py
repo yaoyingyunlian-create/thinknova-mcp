@@ -73,11 +73,23 @@ class MusicTest(unittest.TestCase):
                 self.assertGreater(energy(hz), max(10000, energy(1100)*10))
 
     def test_steps(self):
+        self.run_steps(False)
+
+    def test_concept(self):
+        self.run_steps(True)
+
+    def run_steps(self, concept):
         import quality91 as q
         from film_writing import advance
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             job = fixture(root)
+            if concept:
+                job['event_profile']['footage_mode'] = 'concept'
+                if shutil.which('ffmpeg') and shutil.which('ffprobe'):
+                    track = root/job['music']
+                    subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i','sine=880:d=36',str(track)],check=True)
+                    job['music_license']['sha256'] = hashlib.sha256(track.read_bytes()).hexdigest()
             path = root/'draft.json'
             job.update(writing_sources=['arena.txt'], topic_hook_check=dict(used=False, source='local', reason='none'),
                        writing_candidates=[dict(grid=i, audience='player', scene=str(i), pain='nerves',
@@ -93,7 +105,14 @@ class MusicTest(unittest.TestCase):
             self.assertEqual(job['shop_profile']['category'], 'event_promo')
             old = job['quality91_review']
             report = q.review_template(job)
-            self.assertIn('documented_venue',report['event_checks'])
+            if concept:
+                self.assertEqual(set(report['event_checks']),set(music_brand.CONCEPT_CHECKS))
+                context = q.review_context(job)
+                self.assertNotIn('documented_venue',context['checklist'])
+                self.assertNotIn('event_day_climax',context['checklist'])
+                self.assertIn('staged key play',context['writing_rules'][3][2])
+            else:
+                self.assertIn('documented_venue',report['event_checks'])
             for group in ('checks','event_checks'):
                 for check in report[group].values():
                     check.update(status='pass', evidence=['synthetic visual test'])
@@ -103,12 +122,57 @@ class MusicTest(unittest.TestCase):
             job['quality91_review']=report
             path.write_text(json.dumps(job), encoding='utf8')
             self.assertEqual(advance(path,6)['completed'],6)
+            if concept:
+                from film_writing import check_ready
+                changed = json.loads(path.read_text(encoding='utf8'))
+                changed['event_profile'].pop('footage_mode')
+                with self.assertRaisesRegex(ValueError,'STEP_REQUIRED: 4'):
+                    check_ready(changed)
+                self.assertEqual(q.review_status(changed)['status'], 'blocked')
             r = subprocess.run([sys.executable,'toolkit.py','film-preflight',str(path),'--script-only'],
                                env=candidate_env(), capture_output=True)
             self.assertEqual(r.returncode,0,(r.stderr+r.stdout)[:1200])
             fields=json.loads(r.stdout)['video_quote_fields']
             self.assertEqual([entry['film_segment_number'] for entry in fields],[1,2,3])
             self.assertTrue(all('dialogue' not in entry and entry['film_form']=='music_brand' for entry in fields))
+
+            inputs = root/'inputs.json'
+            inputs.write_text(json.dumps(dict(prompt='Arena wide shot', first_frame_asset_id='asset_frame',
+                                              reference_asset_ids=['asset_cast'], continuity_asset_id='asset_cast')),encoding='utf8')
+            def call(*extra):
+                r = subprocess.run([sys.executable,'toolkit.py','film-preflight',str(path),'--script-only',
+                                    '--quote-segment','2','--quote-input',str(inputs),*extra],
+                                   env=candidate_env(), capture_output=True)
+                self.assertIn(r.returncode,(0,2),r.stderr)
+                return json.loads(r.stdout)
+            if concept and shutil.which('ffmpeg') and shutil.which('ffprobe'):
+                full = subprocess.run([sys.executable,'toolkit.py','film-preflight',str(path),
+                                       '--quote-segment','2','--quote-input',str(inputs)],
+                                      env=candidate_env(),capture_output=True)
+                self.assertEqual(full.returncode,0,(full.stdout+full.stderr)[:1200])
+                self.assertEqual(json.loads(full.stdout)['get_balance'],call()['get_balance'])
+            request = call()['get_balance']['quote_request']
+            args = request['arguments']
+            self.assertEqual(request['tool'],'animate_image')
+            self.assertEqual(args['film_form'],'music_brand')
+            self.assertEqual(args['film_segment_number'],2)
+            self.assertEqual(args['reference_asset_ids'],['asset_frame','asset_cast'])
+            self.assertFalse({'music','music_license','dialogue','native_dialogue_required'} & args.keys())
+            quote = {k:args[k] for k in ('film_form','film_segment_number','film_run_id','client_request_id',
+                                          'writing_draft_sha256','script_rules_revision','quality_policy_revision')}
+            quote.update(quote_only=True, creates_task=False, reserves_credits=False, estimated_credits=60,
+                         audio_mode='natural_sound_local_music',applied_reference_asset_ids=args['reference_asset_ids'],
+                         configured_video_specification=dict(ratio='9:16',duration_seconds=15))
+            response = root/'response.json'
+            def verify(**changes):
+                response.write_text(json.dumps(dict(structuredContent=dict(generation_quote=dict(quote,**changes)))),encoding='utf8')
+                return call('--quote-response',str(response))
+            self.assertEqual(verify()['quote_check']['estimated_credits'],60)
+            for changes in (dict(film_segment_number=1),dict(audio_mode='dialogue'),dict(film_form='event_promo'),
+                            dict(applied_reference_asset_ids=['asset_cast']),dict(reserves_credits=True)):
+                self.assertEqual(verify(**changes)['status'],'blocked')
+            inputs.write_text('{"film_form":"event_promo"}',encoding='utf8')
+            self.assertNotIn('get_balance',call())
 
     def test_invalid(self):
         from quality91 import check_structure
@@ -121,6 +185,12 @@ class MusicTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'QUOTE_FILM_FORM'):
                 use_quoted_revision(job)
             job['segments'][0].pop('generation_quote')
+            job['event_profile']['footage_mode'] = 'unknown'
+            with self.assertRaisesRegex(ValueError,'FOOTAGE_MODE'):
+                music_brand.validate(job)
+            job['event_profile']['footage_mode'] = 'concept'
+            with self.assertRaisesRegex(ValueError,'FOOTAGE_MODE'):
+                music_brand.validate(dict(job, shop_profile={'category':'shop'}))
             for changes in (dict(voice='tts.wav'), dict(audio='mute'), dict(dialogue=[dict(text='hi')])):
                 with self.assertRaises(ValueError):
                     music_brand.validate(dict(job, segments=[dict(c,**changes) for c in job['segments']]))

@@ -75,7 +75,7 @@ class StoreFilmTests(unittest.TestCase):
             self.assertEqual(render_final_playback('ffmpeg', 'joined.mp4', 'paced.mp4', 1.0), 'joined.mp4')
             ffmpeg.assert_not_called()
             self.assertEqual(render_final_playback('ffmpeg', 'joined.mp4', 'paced.mp4', 1.25), 'paced.mp4')
-            self.assertIn('setpts=PTS/1.25', ffmpeg.call_args.args[1])
+            self.assertIn('settb=AVTB,setpts=(PTS-STARTPTS)/1.25,fps=30', ffmpeg.call_args.args[1])
             self.assertIn('atempo=1.25', ffmpeg.call_args.args[1])
         self.assertFalse(playback_matches_timeline(28.7, 35.8, 1.0))
         self.assertTrue(playback_matches_timeline(35.8, 35.8, 1.0))

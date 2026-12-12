@@ -18,6 +18,33 @@ STEPS = [
 ]
 
 
+CONCEPT_CHECKS = ('generated_arena_reveal', 'staged_key_play', 'no_live_event_claim', 'confirmed_single_action')
+
+
+def concept(job):
+    event = job.get('event_profile')
+    if not isinstance(event, dict) or 'footage_mode' not in event:
+        return False
+    if event['footage_mode'] == 'documentary':
+        return False
+    if (event['footage_mode'] != 'concept' or job.get('film_form') != 'music_brand'
+            or (job.get('shop_profile') or {}).get('category') != 'event_promo'):
+        raise ValueError('FILM_EVENT_FOOTAGE_MODE_INVALID')
+    return True
+
+
+def steps(job):
+    if not concept(job):
+        return STEPS
+    return [
+        [*STEPS[0][:2], '生活动作引出挑战，切到生成的赛场全景，自编关键回合落在强拍。'
+         'Concept: show a generated arena and a staged key play.'],
+        STEPS[1],
+        [*STEPS[2][:2], '按分镜核对赛场、回合、品牌和音乐授权。文案注明概念演绎，禁止冒充真实场馆、赛果或现场记录。'
+         'Check brand and music rights. Label the concept in copy. No claims of actual venue, score or live footage.'],
+    ]
+
+
 def verify_track(ff, path, seconds, gain):
     # Measure the part used, before mixing: audible venue sound cannot hide a silent score.
     result = subprocess.run([ff, '-nostdin', '-hide_banner', '-xerror', '-i', str(path),
@@ -29,6 +56,7 @@ def verify_track(ff, path, seconds, gain):
 
 
 def validate(job, base=None):
+    concept(job)
     if (str(job.get('script_rules_revision')) != '81' or str(job.get('quality_policy_revision')) != '91'
             or any(job.get(k) for k in ('story_plan', 'story_narrative', 'srt', 'voice', 'ambience', 'badge', 'end_card'))):
         raise ValueError('FILM_MUSIC_BRAND_MODE_INVALID')
