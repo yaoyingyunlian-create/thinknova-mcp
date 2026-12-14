@@ -1,5 +1,6 @@
 """Versioned store-film decisions. Unknown recognition is a warning under policy 58."""
 import math
+import re
 
 HARD_CODES = {'S1', 'S1a', 'S1b', 'S1d', 'FILM_STORE_RESOLUTION', 'FILM_DURATION',
               'MEDIA_DECODE_FAILED', 'MEDIA_BLACK', 'S3_NEAR_SILENT', 'FILM_DIALOGUE_MISMATCH'}
@@ -10,16 +11,45 @@ NATIVE_WARNINGS = {'FILM_PACE_OUTSIDE_LIMIT', 'FILM_PACE_UNAVAILABLE', 'FILM_SEN
 THERMAL_VISUAL_CHECKS = {'skin_burn_like', 'unauthorized_logo_or_text', 'same_scene_drift'}
 
 
+EXP_SCRIPT = '81-exp1'
+EXP_QUALITY = '91-exp1'
+
+
+def experimental_store(job):
+    script = job.get('script_rules_revision') == EXP_SCRIPT
+    quality = job.get('quality_policy_revision') == EXP_QUALITY
+    if script != quality:
+        raise ValueError('FILM_EXPERIMENT_REVISION_MISMATCH')
+    if script and (job.get('film_profile', 'store_v2') != 'store_v2'
+                   or job.get('film_form', 'genre') not in ('shop', 'genre')
+                   or (job.get('shop_profile') or {}).get('category') == 'event_promo'
+                   or job.get('story_narrative', False) is not False or 'story_plan' in job or job.get('event_promo')
+                   or 'automation_run_id' in job or 'film_rules_revision' in job):
+        raise ValueError('FILM_EXPERIMENT_STORE_ONLY')
+    return script
+
+
+def require_experiment_rules(job):
+    # Local snapshot is guidance only. The API authorizes the actual user/project.
+    if experimental_store(job):
+        info = job.get('store_film_experiment')
+        if not isinstance(info, dict) or info.get('eligible') is not True:
+            raise ValueError('MCP_STORE_EXPERIMENT_NOT_AUTHORIZED: read get_content_rules for this project')
+        if not isinstance(job.get('project_key'), str) or not re.fullmatch('[a-z][a-z0-9_-]{0,47}', job['project_key']):
+            raise ValueError('FILM_EXPERIMENT_PROJECT_REQUIRED')
+
+
 def silence91(job):
-    return isinstance(job, dict) and job.get('quality_policy_revision') == '91'
+    return isinstance(job, dict) and job.get('quality_policy_revision') in ('91', EXP_QUALITY)
 
 
 def check_playback_receipt(revision, proof):
-    if str(revision) != '81' and str(proof.get('script_rules_revision')) != '81':
+    actual = str(proof.get('script_rules_revision'))
+    if str(revision) not in ('81', EXP_SCRIPT) and actual not in ('81', EXP_SCRIPT):
         return
     source = proof.get('source_edit_seconds')
     output = proof.get('duration_seconds')
-    if (str(proof.get('script_rules_revision')) != '81' or proof.get('final_playback_rate') != 1.25
+    if (actual != (EXP_SCRIPT if revision == EXP_SCRIPT else '81') or proof.get('final_playback_rate') != 1.25
             or not all(type(n) in (int, float) and math.isfinite(n) and n > 0 for n in (source, output))
             or abs(output - source / 1.25) > max(0.35, source / 1.25 * 0.01)):
         raise ValueError('FILM_81_PLAYBACK_UNVERIFIED: render the original clips with film job.json')
@@ -69,7 +99,7 @@ def store_job(job):
         return job['film_profile'] == 'store_v2'
     return (job.get('film_schema_version') == 3 and job.get('short_dialogue_seconds') is not None
             and job.get('dialogue_segment_count') is not None
-            and (job.get('film_rules_revision') == '2.4' or job.get('script_rules_revision') in ('59', '60', '64', '65', '81')))
+            and (job.get('film_rules_revision') == '2.4' or job.get('script_rules_revision') in ('59', '60', '64', '65', '81', EXP_SCRIPT)))
 
 
 def native_film(job):

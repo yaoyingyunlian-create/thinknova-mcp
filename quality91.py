@@ -4,6 +4,7 @@ import json
 import re
 
 from quality90 import DIGEST_FIELDS, FACT_GROUPS, filled
+from quality_policy import experimental_store, require_experiment_rules, silence91
 from story_plan import effective_line, validate_story_plan, check_story_segments
 from store_storyboard import validate_film, validate_overlays
 
@@ -30,6 +31,7 @@ def sha256(value):
 
 def draft_sha256(job):
     return sha256({key: job[key] for key in (*DIGEST_FIELDS, *EXTRA_FIELDS, 'writing_version', 'writing_sources',
+                  *(('project_key',) if experimental_store(job) else ()),
                   'writing_choice', 'opening_type', 'story_structure', 'writing_story',
                   *(('music', 'music_license', 'music_db', 'event_promo') if music(job) else ())) if key in job})
 
@@ -37,10 +39,16 @@ def draft_sha256(job):
 def quote_fields(job, run_id):
     from film_writing import check_ready
     check_ready(job)
+    experimental = experimental_store(job)
+    if experimental:
+        require_experiment_rules(job)
+        check_structure(job)
+        if not filled(job.get('project_key')) or job.get('film_run_id') != run_id:
+            raise ValueError('FILM_EXPERIMENT_PROJECT_OR_RUN_REQUIRED')
     clips = job.get('segments', job.get('clips'))
     shared = dict(film_profile='store_v2', film_run_id=run_id, film_segment_count=len(clips),
-                  script_rules_revision='81', quality_policy_revision='91', film_form=form(job),
-                  writing_draft_sha256=draft_sha256(job), duration_seconds=15)
+                  script_rules_revision=job['script_rules_revision'], quality_policy_revision=job['quality_policy_revision'],
+                  film_form=form(job), writing_draft_sha256=draft_sha256(job), duration_seconds=10 if experimental else 15)
     for key in ('project_key', 'continuity_asset_id', 'privacy_requirements'):
         if job.get(key):
             shared[key] = job[key]
@@ -60,6 +68,10 @@ def video_request(job, fields, inputs):
     if not isinstance(inputs, dict) or set(inputs) - set(optional):
         raise ValueError('FILM_QUOTE_INPUT_INVALID: use only segment generation inputs')
     i = fields['film_segment_number']
+    if experimental_store(job) or experimental_store(fields):
+        expected = quote_fields(job, job.get('film_run_id'))
+        if type(i) is not int or not 1 <= i <= len(expected) or sha256(fields) != sha256(expected[i-1]):
+            raise ValueError('FILM_QUOTE_INPUT_CONFLICT: experimental segment')
     clip = job.get('segments', job.get('clips'))[i-1]
     args = dict(fields)
     for key in optional:
@@ -112,13 +124,26 @@ def video_request(job, fields, inputs):
 
 def generation_arguments(job, segment, args, *, segment_index=None):
     """Carry 91 into the actual quote request, without calling a paid reviewer."""
-    if job.get('quality_policy_revision') != '91':
+    experimental = experimental_store(job)
+    if not silence91(job):
         return args
-    result = dict(args, quality_policy_revision='91', film_form=form(job))
+    result = dict(args, quality_policy_revision=job['quality_policy_revision'], film_form=form(job))
     for field in ('film_run_id', 'project_key'):
         if filled(job.get(field)):
             result[field] = job[field]
-    if music(job):
+    if experimental:
+        from quality_policy import EXP_SCRIPT
+        experimental_store(dict(result, script_rules_revision=result.get('script_rules_revision', EXP_SCRIPT)))
+        segments = job.get('segments', job.get('clips'))
+        if segment_index is None:
+            segment_index = next((i for i, item in enumerate(segments) if item is segment), None)
+        if type(segment_index) is not int or not 0 <= segment_index < len(segments) or segments[segment_index] != segment:
+            raise ValueError('FILM_EXPERIMENT_SEGMENT_INVALID')
+        fields = quote_fields(job, job['film_run_id'])[segment_index]
+        if any(key in args and sha256(args[key]) != sha256(value) for key, value in fields.items()):
+            raise ValueError('FILM_QUOTE_INPUT_CONFLICT: experimental segment')
+        result.update(fields)
+    elif music(job):
         if segment_index is None:
             segment_index = next((i for i, item in enumerate(job['segments']) if item is segment), None)
         if segment_index is None or job['segments'][segment_index] != segment:
@@ -163,7 +188,7 @@ def source_clips(job, base):
 
 def publication_privacy_recheck(package, get_result=None):
     """The host must inject its current OAuth tool call, never device credentials or JSON."""
-    if package.get('quality_policy_revision') != '91' or package.get('privacy_requirements') is None:
+    if not silence91(package) or package.get('privacy_requirements') is None:
         return None
     clips = package.get('source_clips')
     if not isinstance(clips, list) or not clips:
@@ -213,6 +238,11 @@ def music(job):
 
 
 def checks(job):
+    if experimental_store(job):
+        return tuple(key for key in CHECKS if key not in (
+            'specific_opening_trouble', 'selling_point_once_in_reply', 'opponent_and_two_reversals')) + (
+            'first_second_rule_with_benefit', 'three_escalations_product_resolution',
+            'three_distinct_benefit_expressions_with_visible_actions', 'store_sourced_location_and_action')
     if music(job):
         from music_brand import CHECKS as visual
         return visual
@@ -264,9 +294,11 @@ def review_context(job):
                                   declared={key: job[key] for key in ('prohibitions', 'customer_restrictions',
                                                                     'visual_constraints') if key in job}),
                 checklist=[*checks(job), *event_checks(job)])
+    if experimental_store(job) and 'location' in shop:
+        context['shop_facts']['location'] = shop['location']
     if job.get('writing_version') == '0.2':
-        from film_writing import RULES, read
-        context['writing_rules'] = read(RULES/'writing-v02.json')
+        from film_writing import writing_rules
+        context['writing_rules'] = writing_rules(job)
         if music(job):
             from music_brand import steps
             context['writing_rules'][3:] = steps(job)
@@ -277,9 +309,10 @@ def review_context(job):
 
 
 def review_template(job):
-    return dict(version=1, quality_policy_revision='91', draft_sha256=draft_sha256(job), attempt=0,
+    return dict(version=1, quality_policy_revision=job.get('quality_policy_revision', '91'), draft_sha256=draft_sha256(job), attempt=0,
                 reviewer='', provenance='independent', fact_evidence=[],
-                action_evidence=dict(text='', source='', confirmed=False, closing_lines=[]),
+                action_evidence=dict(text='', source='', confirmed=False, closing_lines=[],
+                                     **(dict(location='', location_source='') if experimental_store(job) else {})),
                 independent_context=dict(sha256=sha256(review_context(job)),
                                          sources=job.get('review_context_sources', []),
                                          input_scope='draft_facts_restrictions_checklist_only',
@@ -382,6 +415,14 @@ def check_materials(job, report, missing):
             or (valid_spec and action.get('spec') == spec))):
         missing.append('quality91_review.action_evidence')
     closing = action.get('closing_lines')
+    if experimental_store(job):
+        spec_location = spec.get('location') if isinstance(spec, dict) else None
+        location = action.get('location')
+        if (not filled(location) or not effective_line(location) or not filled(action.get('location_source'))
+                or location not in (spec_location, shop.get('location')) or not isinstance(closing, list)
+                or not all(filled(line) for line in closing)
+                or effective_line(location) not in effective_line(' '.join(closing))):
+            missing.append('quality91_review.action_evidence.location: sourced location in exact closing required')
     if music(job):
         if closing:
             missing.append('action_evidence: use platform copy without spoken closing_lines')
@@ -414,37 +455,43 @@ def check_materials(job, report, missing):
 
 
 def check_structure(job):
+    experimental = experimental_store(job)
+    duration = 10 if experimental else 15
+    minimum = 2 if experimental else 4
     clips = job.get('segments', job.get('clips'))
-    if not isinstance(clips, list) or len(clips) not in (3, 4):
+    if not isinstance(clips, list) or len(clips) not in (range(5, 8) if experimental else (3, 4)):
         raise ValueError('FILM_QUALITY_SEGMENTS_INVALID')
     mode = form(job)
     if music(job):
         from music_brand import validate
         return validate(job)
-    if mode not in ('shop', 'genre', 'event_promo') or (mode == 'genre' and len(clips) != 3 and job.get('writing_version') != '0.2'):
+    if mode not in ('shop', 'genre', 'event_promo') or (not experimental and mode == 'genre' and len(clips) != 3 and job.get('writing_version') != '0.2'):
         raise ValueError('FILM_QUALITY_FORM_INVALID')
     for clip in clips:
         if not isinstance(clip, dict):
             raise ValueError('FILM_QUALITY_SEGMENTS_INVALID')
         if (type(clip.get('duration_seconds', clip.get('planned_seconds'))) is not int
-                or clip.get('duration_seconds', clip.get('planned_seconds')) != 15
-                or ('planned_seconds' in clip and clip['planned_seconds'] != 15)):
+                or clip.get('duration_seconds', clip.get('planned_seconds')) != duration
+                or ('planned_seconds' in clip and clip['planned_seconds'] != duration)
+                or (experimental and type(clip.get('planned_seconds', duration)) is not int)):
             raise ValueError('FILM_QUALITY_DURATION_INVALID')
         lines = clip.get('dialogue')
         normalized = [effective_line(line.get('text', '')) if isinstance(line, dict)
                       and isinstance(line.get('text'), str) else '' for line in lines] if isinstance(lines, list) else []
-        if len(normalized) < 4 or any(not line for line in normalized) or len(set(normalized)) != len(normalized):
+        if len(normalized) < minimum or any(not line for line in normalized) or len(set(normalized)) != len(normalized):
             raise ValueError('FILM_QUALITY_DIALOGUE_INVALID')
         shots = clip.get('storyboard')
-        if not isinstance(shots, list) or len(shots) < 4:
+        if not isinstance(shots, list) or len(shots) < minimum or (experimental and len(shots) > 3):
             raise ValueError('FILM_QUALITY_SHOTS_INVALID')
         pairs = {(effective_line(shot.get('framing', '')), effective_line(shot.get('action', '')))
                  for shot in shots if isinstance(shot, dict) and filled(shot.get('framing')) and filled(shot.get('action'))}
-        if len(pairs) < 4:
+        if len(pairs) < minimum:
             raise ValueError('FILM_QUALITY_SHOTS_INVALID')
     # Existing validator enforces source coverage, dialogue order and real capacity.
-    validate_film([dict(clip, planned_seconds=15) for clip in clips], job.get('speech_language'), job.get('reversals'))
-    validate_overlays(clips)
+    validate_film([dict(clip, planned_seconds=duration) for clip in clips], job.get('speech_language'),
+                  job.get('reversals'), experimental=experimental)
+    if not experimental:
+        validate_overlays(clips)
     overlay = job.get('closing_overlay', [])
     top = job.get('closing_overlay_top', 220)
     if (not isinstance(overlay, list) or len(overlay) > 3
@@ -462,7 +509,7 @@ def check_structure(job):
             raise ValueError('FILM_QUALITY_STORY_VERSION_INVALID')
         validate_story_plan(story, job.get('closing_overlay') or None)
         check_story_segments(story, clips)
-    elif job.get('script_rules_revision') != '81':
+    elif not experimental and job.get('script_rules_revision') != '81':
         raise ValueError('FILM_QUALITY_ROUTE_INVALID')
 
 
@@ -470,12 +517,13 @@ def preflight(job, completing_review=False, *, for_quote=True):
     from film_writing import route
     if not completing_review and for_quote and route(job) == 'guided':
         from film_writing import check_ready
+        require_experiment_rules(job)
         check_ready(job)
     return review_status(job)
 
 
 def review_status(job):
-    if job.get('quality_policy_revision') != '91':
+    if not silence91(job):
         raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
     missing = []
     result = dict(status='blocked', draft_sha256=draft_sha256(job), missing_fields=missing,
@@ -513,7 +561,7 @@ def review_status(job):
         missing.append('quality91_review')
         return result
     if (type(report.get('version')) is not int or report['version'] != 1
-            or report.get('quality_policy_revision') != '91' or report.get('draft_sha256') != result['draft_sha256']
+            or report.get('quality_policy_revision') != job['quality_policy_revision'] or report.get('draft_sha256') != result['draft_sha256']
             or type(report.get('attempt')) is not int or report['attempt'] not in (0, 1)
             or not filled(report.get('reviewer')) or report.get('provenance') != 'independent'):
         missing.append('quality91_review.binding_or_header')
@@ -561,7 +609,7 @@ def publication_preflight(package, platform):
                   native_ai_label_verified=False, executor='customer_ai_assistant', browser='ego_lite',
                   automatic_publication=False, validation_scope='local_copy_and_evidence_binding_only',
                   privacy_receipt_authenticity='recheck_via_authenticated_get_result_before_publication')
-    if package.get('quality_policy_revision') != '91':
+    if not silence91(package):
         raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
     platforms = package.get('platforms')
     copy = platforms.get(platform) if isinstance(platforms, dict) else None

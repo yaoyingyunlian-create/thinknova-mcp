@@ -19,6 +19,7 @@ from automation_client import Client, keep_run_alive
 from media_download import download, validate_media
 import secure_state
 from generation_quality import prepare_prompt
+from quality_policy import experimental_store, silence91
 
 ROOT=Path(__file__).resolve().parent
 STATE=(Path.home() / 'Library/Application Support' if platform.system()=='Darwin' else Path(os.environ.get('LOCALAPPDATA', str(Path.home())))) / 'ThinkNova' / 'automation'
@@ -155,6 +156,8 @@ def inspect_store_dialogue(lines, directory):
 
 
 def preflight_store_script(plan, rules, directory, steps):
+    if experimental_store(plan):
+        raise ValueError('FILM_EXPERIMENT_MANUAL_ANIMATE_IMAGE_ONLY')
     from film_writing import route, check_ready
     recovering = any(value and re.fullmatch(r'(?:task|quote_credits)_\d+', key) for key,value in steps.items())
     if not recovering and route(plan, directory) == 'guided':
@@ -345,10 +348,28 @@ def preflight_store_script(plan, rules, directory, steps):
     plan.update(candidate)
 
 
+def experimental_quote(tool, args):
+    if not experimental_store(args):
+        return False
+    count, number = args.get('film_segment_count'), args.get('film_segment_number')
+    if (tool != 'animate_image' or args.get('film_profile') != 'store_v2'
+            or args.get('ratio') != '9:16' or not re.fullmatch('[a-z][a-z0-9_-]{0,47}', str(args.get('project_key') or ''))
+            or not re.fullmatch('[a-f0-9]{32}', str(args.get('film_run_id', '')))
+            or not args.get('continuity_asset_id') or not args.get('client_request_id')
+            or not re.fullmatch('[a-f0-9]{64}', str(args.get('writing_draft_sha256', '')))
+            or type(count) is not int or not 5 <= count <= 7 or type(number) is not int or not 1 <= number <= count
+            or type(args.get('duration_seconds')) is not int or args['duration_seconds'] != 10):
+        raise ValueError('FILM_EXPERIMENT_QUOTE_INVALID')
+    from store_storyboard import validate_experimental_segment
+    validate_experimental_segment(dict(args, planned_seconds=10), number, args.get('dialogue_language'))
+    return True
+
+
 def quoted_generation_args(client, tool, args, balance, require_duration=False, dialogue_check=None):
     from dialogue_encoding import validate_text
     args = {key: value for key, value in args.items() if key not in ('quote_fingerprint', 'max_credits')}
-    if args.get('quality_policy_revision') == '91':
+    experimental_quote(tool, args)
+    if silence91(args):
         if args.get('film_form') not in ('shop', 'genre', 'event_promo', 'music_brand'):
             raise ValueError('FILM_QUALITY_FORM_INVALID')
         if args.get('privacy_requirements') is not None and not re.fullmatch(
@@ -370,6 +391,13 @@ def quoted_generation_args(client, tool, args, balance, require_duration=False, 
 def verify_generation_quote(tool, args, quote, require_duration=False, dialogue_check=None, *, guided=False):
     if not isinstance(quote, dict):
         raise RuntimeError('MCP_QUOTE_INVALID_RESPONSE')
+    if experimental_quote(tool, args):
+        guided = require_duration = True
+        if not re.fullmatch('[a-f0-9]{64}', str(quote.get('quote_fingerprint', ''))):
+            raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: quote_fingerprint')
+        for key in ('project_key', 'film_segment_count'):
+            if key in quote and (quote[key] != args[key] or type(quote[key]) is not type(args[key])):
+                raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: ' + key)
     if args.get('film_form') == 'music_brand' and (tool != 'animate_image'
             or quote.get('film_form') != 'music_brand' or quote.get('audio_mode') != 'natural_sound_local_music'):
         raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: music_brand')
@@ -390,7 +418,8 @@ def verify_generation_quote(tool, args, quote, require_duration=False, dialogue_
             from store_film import check_dialogue_capacity
             check_dialogue_capacity(*dialogue_check[:3], revision=dialogue_check[3] if len(dialogue_check) > 3 else None,
                                     duration=specification['duration_seconds'], require_fill=args.get('story_narrative') is not True)
-        if require_duration and specification.get('duration_seconds') != args['duration_seconds']:
+        if require_duration and (specification.get('duration_seconds') != args['duration_seconds']
+                                 or (experimental_store(args) and type(specification.get('duration_seconds')) is not int)):
             raise RuntimeError('MCP_VIDEO_QUOTE_DURATION_MISMATCH')
     if 'reference_roles' in args and quote.get('applied_reference_asset_ids') != args['reference_asset_ids']:
         raise RuntimeError('MCP_FILM_QUOTE_REFERENCE_MISMATCH')
@@ -672,6 +701,8 @@ def reviewed_store_segment(client, args, segment, index, prior, plan, budget, di
 
 
 def execute_store_day(client, claim, plan, budget, rules, balance, directory, steps, checkpoint):
+    if experimental_store(plan):
+        raise ValueError('FILM_EXPERIMENT_MANUAL_ANIMATE_IMAGE_ONLY')
     from store_film import generation_arguments
     from store_editorial import scripted_segment
 

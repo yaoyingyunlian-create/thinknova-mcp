@@ -1,4 +1,17 @@
 # ThinkNova 视频制作工具包
+
+## 单句待复核 / One missing line
+
+91 和 91-exp1：出现 dialogue_review 时，候选区间仅供回听，不是字幕时间。只交预览，不发布、不补拍、不猜时间。在工具包根目录由本人运行
+`python -m render.review_dialogue "预览回执绝对路径"`，回听原片确认逐字一致后输入 YES 和原片实际起止秒，再用原制作任务执行 `film JOB.json --recheck`。没有预览回执也用该复检命令恢复原素材。连续漏句、缺首尾句、时间冲突或无声不得自行放行。
+
+When dialogue_review is present, show the preview only. A person must listen to the original and enter its actual times interactively, never the inferred gap. Do not confirm on their behalf. Use film JOB.json --recheck even if no preview exists.
+
+## 受控实验 / Restricted experiment
+
+仅当前账号、当前项目的 get_content_rules 返回 store_film_experiment.eligible=true 且明确选择实验时，新稿配对使用 81-exp1 / 91-exp1。5–7 段，每段 10 秒、至少 2 句、2–3 镜；首秒立规矩，三轮加码后靠产品破局，同一卖点三种说法各配动作，结尾保留有来源的位置。逐段核实报价和预算，不支持时停止，不改成 15 秒。常规客户仍按原规则。
+
+Use the experimental pair only for a new, explicitly opted-in, eligible project. Quote each 10-second segment before generation. Never convert old jobs or silently substitute a different duration.
 赛事无对白概念片在单片 JOB 保留 shop_profile.category=event_promo、film_form=music_brand，明确设置 event_profile.footage_mode=concept。允许比赛段全部新生成，检查赛场全景和设计的关键回合。跳过下文真实场馆、当天实况及喊名要求，文案注明概念演绎。真实品牌、赛事事实和报名依据仍须核对。未选概念模式沿用原要求。
 For an event_promo music_brand concept set event_profile.footage_mode=concept in the local job only. Use a generated arena reveal and staged play instead of documented venue, live action or spoken name. Label the concept in copy and verify brand, event and registration claims.
 音乐片建单先核预算及原任务。quote_check.creation_route 为 legacy_creation.arguments 时，用同一连接把 generation_quote.legacy_creation.arguments 原样交给 animate_image，仅含 prompt 短时凭据和原 client_request_id。禁止另加字段、补对白或记录凭据。仅支持 quote_id 时用原请求号、quote_id、已批准 max_credits 三项；连接丢字段就停，勿改用裸提示词。凭据过期沿用原首帧和请求号重报，结果不明先查原单。

@@ -139,7 +139,7 @@ def recover_missing(path, lines, language, ffmpeg, duration, terms, previous, re
                                  audio_window=[begin, end - begin])
         except (RuntimeError, ImportError, OSError):
             # Save any lines recovered earlier and allow the failed intervals to resume.
-            return {**previous, 'lines': rows, 'actual_order':
+            return {**previous, 'lines': rows, 'retry_unavailable': True, 'actual_order':
                     [r['line'] for r in rows if r['status'] == 'located']}
         words = [SimpleNamespace(word=word.word, start=word.start + begin, end=word.end + begin)
                  for span in spans for word in span.words or ()]

@@ -11,6 +11,47 @@ from local_state import state_lock
 
 
 class FilmRecoveryTests(unittest.TestCase):
+    def test_revision91_recheck_without_preview_uses_original_inputs_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'manifest.json').write_text('{"version":"fixture"}', encoding='utf-8')
+            path = root / 'job.json'
+            job = dict(film_profile='store_v2', script_rules_revision='81', quality_policy_revision='91',
+                       clips=[dict(file='clip.mp4')])
+            path.write_text(json.dumps(job), encoding='utf-8')
+            failure = dict(error='FILM_91_ASR_UNVERIFIED: shot 2 line 2', exit_code=2)
+            with patch('film_recovery.subprocess.run', return_value=subprocess.CompletedProcess(
+                    [], 2, stdout=json.dumps(failure))) as execute:
+                self.assertEqual(render_film(root, path, job, True)[1]['error'], 'FILM_RECHECK_SOURCE_MISSING')
+                execute.assert_not_called()
+                (root / 'clip.mp4').write_bytes(b'fixture')
+                for _ in range(2):
+                    self.assertEqual(render_film(root, path, job, True)[1]['error'], failure['error'])
+                execute.assert_called_once()
+                self.assertEqual(execute.call_args.args[0][2], str(path))
+                self.assertEqual(execute.call_args.kwargs['env']['THINKNOVA_RESUME_CAPTIONS'], '1')
+
+    def test_only_single_bounded_gap_can_receive_verified_source_times(self):
+        from render.review_dialogue import gap, confirmed_cue
+        rows = [dict(line=i, status='located', source_start=a, source_end=b, text='fixture')
+                for i, (a, b) in enumerate([(0.56, 2.94), (None, None), (9.19, 10.69), (12.75, 14.45)], 1)]
+        rows[1].update(status='unmatched', text='咸豆浆点了才冲，才结花。')
+        report = dict(status='reported', task_id='task_30d19d425d12', source_sha256='a'*64,
+                      script_sha256='b'*64, lines=rows, applied_cut=[0, 16.083])
+        item = gap(report, 2)
+        self.assertEqual(item['candidate_source_seconds'], [2.94, 9.19])
+        review = dict(gap=item, confirmed=True, source_start=4, source_end=7)
+        self.assertEqual(confirmed_cue(item, review), (4, 7))
+        for change in (dict(source_start=2), dict(source_end=10), dict(source_start=7),
+                       dict(confirmed=False), dict(gap=dict(item, source_sha256='c'*64))):
+            with self.assertRaises(ValueError):
+                confirmed_cue(item, dict(review, **change))
+        for other in (dict(report, out_of_order=True), dict(report, applied_cut=[1, 16]),
+                      dict(report, lines=rows[:2]), dict(report, status='missing_audio')):
+            self.assertIsNone(gap(other, 2))
+        rows[2]['status'] = 'unmatched'
+        self.assertIsNone(gap(report, 2))
+
     def test_cli_queues_early_faults_and_final_delivery_with_one_run(self):
         from io import StringIO
         import sys

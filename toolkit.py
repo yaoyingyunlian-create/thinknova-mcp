@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from local_state import LocalStateBusy, state_lock
 from file_integrity import manifest_mismatches
+from quality_policy import EXP_SCRIPT, experimental_store, silence91
 
 ROOT = Path(__file__).resolve().parent
 MEMORY = ROOT / "memory.md"
@@ -174,7 +175,7 @@ def film_review(job_path, recheck=False, existing=False):
             continue
         title = copy.get('title')
         body = copy.get('description') or copy.get('caption') or copy.get('body')
-        tags = copy.get('tags', copy.get('topics', []) if job.get('quality_policy_revision') == '91' else [])
+        tags = copy.get('tags', copy.get('topics', []) if silence91(job) else [])
         if (not all(isinstance(value, str) and value.strip() for value in (title, body))
                 or not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)):
             copy_pending.append(platform_name)
@@ -185,7 +186,7 @@ def film_review(job_path, recheck=False, existing=False):
             'publish_time': copy.get('publishAt') or copy.get('schedule'),
             'status': 'platform_rules_pending' if copy.get('platform_rules_status') == 'draft' else 'platform_review_required',
         }
-        if job.get('quality_policy_revision') == '91':
+        if silence91(job):
             for field in ('body', 'topics', 'quality91_publication_review'):
                 if field in copy:
                     review[platform_name][field] = copy[field]
@@ -236,8 +237,8 @@ def film_review(job_path, recheck=False, existing=False):
                'film_receipt': str(Path(result['film_receipt'])), 'video': str(video), 'sha256': digest,
                'cover': str(cover) if cover.is_file() else None,
                'contact_sheet': result.get('contact_sheet'), 'platforms': review, 'run_id': result['run_id'], 'project_key': job.get('project_key')}
-    if job.get('quality_policy_revision') == '91':
-        package['quality_policy_revision'] = '91'
+    if silence91(job):
+        package['quality_policy_revision'] = job['quality_policy_revision']
         for field in ('asset_sha256', 'task_sha256', 'required_identifiers', 'privacy_requirements', 'film_run_id'):
             if field in job:
                 package[field] = job[field]
@@ -486,11 +487,11 @@ def main(oauth_get_result=None) -> int:
             print(json.dumps(dict(status='blocked', error='FILM_SCRIPT_DRAFT_INVALID',
                                   missing_fields=['job: JSON object required'])))
             return 2
-        if draft.get('quality_policy_revision') == '91':
+        if silence91(draft):
             from quality91 import review_template, review_context
         else:
             from quality90 import review_template
-        if args.command == 'film-review-context' and draft.get('quality_policy_revision') != '91':
+        if args.command == 'film-review-context' and not silence91(draft):
             print(json.dumps(dict(status='blocked', error='FILM_QUALITY_POLICY_REVISION_INVALID')))
             return 2
         print(json.dumps(review_context(draft) if args.command == 'film-review-context' else review_template(draft),
@@ -540,20 +541,21 @@ def main(oauth_get_result=None) -> int:
                         draft = json.loads(job_path.read_text(encoding='utf-8-sig'))
                     from store_storyboard import use_quoted_revision
                     use_quoted_revision(draft)
-                    if draft.get('quality_policy_revision') == '91':
+                    if silence91(draft):
                         from quality91 import preflight as quality90_preflight
                     else:
                         from quality90 import preflight as quality90_preflight
-                    quality90_report = quality90_preflight(draft, for_quote=guided) if draft.get('quality_policy_revision') == '91' else quality90_preflight(draft)
+                    quality90_report = quality90_preflight(draft, for_quote=guided) if silence91(draft) else quality90_preflight(draft)
                 if isinstance(draft, dict) and draft.get('film_form') == 'music_brand':
                     from music_brand import validate
                     validate(draft, job_path.parent)
                     script_report['story_review'] = dict(mode='music_brand', speech='not_applicable')
-                elif isinstance(draft, dict) and draft.get('script_rules_revision') == '81':
+                elif isinstance(draft, dict) and draft.get('script_rules_revision') in ('81', EXP_SCRIPT):
                     from store_storyboard import validate_film
-                    validate_film(draft.get('segments', draft.get('clips')), draft.get('speech_language'),
-                                  draft.get('reversals'))
                     clips = draft.get('segments', draft.get('clips'))
+                    if not experimental_store(draft):
+                        validate_film(clips, draft.get('speech_language'), draft.get('reversals'))
+                    # Exp1 already validated normalized source times in quality91.check_structure.
                     event = (draft.get('shop_profile') or {}).get('category') == 'event_promo'
                     from unicodedata import normalize
                     seen_turns = set()
@@ -571,10 +573,15 @@ def main(oauth_get_result=None) -> int:
                         'segment_count': len(clips), 'reversal_shots': [turn['shot'] for turn in draft['reversals']],
                         'next_action': 'Check that each reversal changes the situation. Revise only weak shots before quoting.',
                     }
+                    if experimental_store(draft):
+                        script_report['story_review'].update(
+                            inspect_before_quote=['first-second rule with benefit', 'three escalating challenges',
+                                                  'product solution', 'three visible demonstrations', 'sourced closing'],
+                            next_action='Verify three escalations followed by the product solution before quoting.')
                 elif isinstance(draft, dict) and 'story_plan' in draft:
                     from story_plan import validate_story_plan
                     closing = draft.get('closing_overlay')
-                    if draft.get('quality_policy_revision') == '91' and not closing:
+                    if silence91(draft) and not closing:
                         closing = None
                     story_timing = validate_story_plan(draft['story_plan'], closing)
                     for index, segment in enumerate(draft['story_plan']['segments'], 1):
@@ -650,7 +657,7 @@ def main(oauth_get_result=None) -> int:
         result['local_toolkit_version'] = manifest['version']
         result['local_toolkit_revision'] = manifest.get('revision')
         if quality90_report is not None:
-            quality_stage = 'quality91' if draft.get('quality_policy_revision') == '91' else 'quality90'
+            quality_stage = 'quality91' if silence91(draft) else 'quality90'
             result[quality_stage] = quality90_report
             if quality90_report['status'] != 'ready':
                 result.update(status='blocked', stage=quality_stage, error=quality90_report['error'],
@@ -667,7 +674,7 @@ def main(oauth_get_result=None) -> int:
                 if checked.get('repeated'):
                     result.update(status='blocked', error='FILM_CREATIVE_REPEAT',
                                   next_action='revise_new_draft_before_quote')
-                if draft.get('quality_policy_revision') in ('90', '91') and checked.get('conflicts'):
+                if (draft.get('quality_policy_revision') == '90' or silence91(draft)) and checked.get('conflicts'):
                     result.update(status='blocked', error='FILM_CREATIVE_RULE_CONFLICT',
                                   next_action='pause_quote_preserve_customer_rules')
             except (OSError, ValueError, LocalStateBusy) as exc:
@@ -718,6 +725,8 @@ def main(oauth_get_result=None) -> int:
                                                       quote, require_duration=True, guided=True)
                     checked = dict(segment=args.quote_segment, estimated_credits=credits,
                                    next_action='check_budget_before_creation')
+                    if experimental_store(draft):
+                        checked.update(quote_fingerprint=quote['quote_fingerprint'], tool='animate_image')
                     if quote.get('film_form') == 'music_brand':
                         from music_brand import creation_route
                         checked['creation_route'] = creation_route(quote)
@@ -757,7 +766,7 @@ def main(oauth_get_result=None) -> int:
             plan = read_input(args.plan, 'plan')
             if args.package:
                 package = read_input(args.package, 'package')
-                if '91' in (package.get('quality_policy_revision'), plan.get('quality_policy_revision')):
+                if silence91(package) or silence91(plan):
                     from quality91 import publication_preflight
                     checked = publication_preflight(package, args.platform)
                     if checked['status'] != 'ready_for_handoff':
@@ -771,7 +780,7 @@ def main(oauth_get_result=None) -> int:
             result = (reserve(args.workspace.resolve(), args.package.resolve(), plan, args.platform,
                               args.observed_account, args.verified_absent) if args.package
                       else {'reports': schedule_requests(plan)})
-            if args.package and package.get('quality_policy_revision') == '91':
+            if args.package and silence91(package):
                 result.update(native_ai_label_status='pending_manual', native_ai_label_verified=False,
                               privacy_publication_check=privacy_checked or 'no_applicable_privacy_requirements')
         except PublicationInputError as error:

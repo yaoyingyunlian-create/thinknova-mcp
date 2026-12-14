@@ -2,6 +2,7 @@
 
 import math
 import re
+from quality_policy import EXP_SCRIPT, experimental_store
 
 
 
@@ -13,6 +14,7 @@ def _error(field, segment=None, shot=None):
 
 def use_quoted_revision(job):
     """A saved receipt can identify either the compatible or the storyboard contract."""
+    experimental = experimental_store(job)
     if job.get('script_rules_revision') == 81:
         job['script_rules_revision'] = '81'
     clips = job.get('clips', job.get('segments'))
@@ -22,6 +24,8 @@ def use_quoted_revision(job):
     if any(not isinstance(record, dict) for record in records):
         _error('quote_revision')
     for record in records:
+        if record and experimental_store(record) != experimental:
+            _error('quote_revision')
         if record and (job.get('film_form') == 'music_brand' or record.get('film_form') == 'music_brand'):
             if (job.get('film_form') != 'music_brand' or record.get('film_form') != 'music_brand'
                     or record.get('audio_mode') != 'natural_sound_local_music'):
@@ -29,7 +33,7 @@ def use_quoted_revision(job):
     versions = [record['script_rules_revision'] for record in records if 'script_rules_revision' in record]
     if not versions:
         return
-    if any(version not in ('64', '65', '81') for version in versions) or len(set(versions)) != 1:
+    if any(version not in ('64', '65', '81', EXP_SCRIPT) for version in versions) or len(set(versions)) != 1:
         _error('quote_revision')
     if len(versions) != len(clips) and job.get('script_rules_revision') != versions[0]:
         _error('quote_revision')
@@ -38,7 +42,7 @@ def use_quoted_revision(job):
 
 def resolve_film_profile(job):
     use_quoted_revision(job)
-    if job.get('script_rules_revision') == '81':
+    if job.get('script_rules_revision') in ('81', EXP_SCRIPT):
         if job.get('film_profile', 'store_v2') != 'store_v2':
             raise ValueError('FILM_81_PROFILE_CONFLICT: use store_v2 for the quoted revision')
         job.update(film=True, film_profile='store_v2')
@@ -85,8 +89,33 @@ def validate_segment(clip, segment, language, duration=15):
             _error('dialogue_capacity', segment)
 
 
-def validate_film(clips, language, reversals):
-    if not isinstance(clips, list) or len(clips) not in (3, 4):
+def validate_experimental_segment(clip, index, language):
+    from story_plan import effective_line
+    validate_segment(clip, index, language, duration=10)
+    shots = clip['storyboard']
+    lines = {effective_line(line['text']) for line in clip['dialogue']}
+    pairs = {(effective_line(shot['framing']), effective_line(shot['action'])) for shot in shots}
+    last_end = 0
+    for shot in shots:
+        for number in shot['dialogue_indexes']:
+            line = clip['dialogue'][number - 1]
+            if 'start_seconds' not in line and 'end_seconds' not in line:
+                continue
+            start, end = line.get('start_seconds'), line.get('end_seconds')
+            if (any(type(value) not in (int, float) or not math.isfinite(value) for value in (start, end))
+                    or not max(last_end, shot['start_seconds']) <= start < end <= shot['end_seconds']):
+                _error('dialogue_timing', index)
+            last_end = end
+    if (len(lines - {''}) < 2 or len(shots) not in (2, 3) or len(pairs) != len(shots)
+            or any(not framing or not action for framing, action in pairs)
+            or type(clip['planned_seconds']) is not int or type(clip.get('duration_seconds', 10)) is not int
+            or clip.get('duration_seconds', 10) != 10 or shots[-1]['end_seconds'] != 10
+            or any(shot['start_seconds'] != (shots[i-1]['end_seconds'] if i else 0) for i, shot in enumerate(shots))):
+        _error('storyboard', index)
+
+
+def validate_film(clips, language, reversals, *, experimental=False):
+    if not isinstance(clips, list) or len(clips) not in (range(5, 8) if experimental else (3, 4)):
         _error('segments')
     total = 0
     cast = set()
@@ -94,7 +123,10 @@ def validate_film(clips, language, reversals):
     for index, clip in enumerate(clips, 1):
         if not isinstance(clip, dict):
             _error('storyboard', index)
-        validate_segment(clip, index, language)
+        if experimental:
+            validate_experimental_segment(clip, index, language)
+        else:
+            validate_segment(clip, index, language)
         cast.update(line['speaker'].strip().casefold() for line in clip['dialogue'])
         for shot in clip['storyboard']:
             total += 1
@@ -102,7 +134,10 @@ def validate_film(clips, language, reversals):
                 last_dialogue_shot = total
     if len(cast) < 2:
         _error('cast')
-    if (not isinstance(reversals, list) or len(reversals) < 2 or any(
+    if experimental:
+        validate_overlays(clips, duration=10)
+    # Exp1 uses the existing ordered slots for three escalations and the product solution.
+    if (not isinstance(reversals, list) or (len(reversals) != 4 if experimental else len(reversals) < 2) or any(
             not isinstance(item, dict) or type(item.get('shot')) is not int
             or not 1 <= item['shot'] < last_dialogue_shot
             or not isinstance(item.get('result'), str) or not item['result'].strip() for item in reversals)
@@ -139,7 +174,7 @@ def add_event_logo(job, report=None):
             overlays.append(overlay)
 
 
-def validate_overlays(clips):
+def validate_overlays(clips, *, duration=15):
     counts = {'detail': 0, 'closing': 0}
     for index, clip in enumerate(clips, 1):
         overlays = clip.get('product_overlays', [])
@@ -154,7 +189,7 @@ def validate_overlays(clips):
             if (kind not in ('detail', 'closing')
                     or (kind == 'closing' and index != len(clips))
                     or any(type(x) not in (int, float) or not math.isfinite(x) for x in (start, end))
-                    or not 0 <= start < end <= 15
+                    or not 0 <= start < end <= duration
                     or item.get('corner') not in ('top_left', 'top_right', 'bottom_left', 'bottom_right')
                     or type(item.get('width')) is not int or not 160 <= item['width'] <= 400
                     or item.get('shape') not in ('circle', 'rounded', 'original')

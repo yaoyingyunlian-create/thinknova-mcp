@@ -156,7 +156,7 @@ def delivery_context(job_path, digest):
 
 
 def _render(root, job_path, job, recheck, state_path, atomic):
-    from quality_policy import store_job
+    from quality_policy import silence91, store_job
     store_film = store_job(job)
     if not recheck and job.get('film') is not True and not store_film:
         raise ValueError('FILM_REVIEW_PROFILE_REQUIRED')
@@ -165,6 +165,7 @@ def _render(root, job_path, job, recheck, state_path, atomic):
     except FileNotFoundError:
         state = {'run_id': uuid.uuid4().hex, 'events': []}
     requested_receipt = job.get('pending_receipt') or state.get('result', {}).get('pending_receipt')
+    dialogue_review = None
     toolkit_version = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['version']
     media_job = {key: value for key, value in job.items()
                  if key not in ('platforms', 'cover')}
@@ -203,7 +204,8 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         try:
             process = subprocess.run([sys.executable, str(root / 'render' / 'assemble.py'), *operation['args'], '--json'],
                 cwd=job_path.parent, env=dict(os.environ, THINKNOVA_REVIEW_PREVIEW='1', THINKNOVA_RENDER_CHECKPOINT=str(checkpoint),
-                                              THINKNOVA_RESUME_CAPTIONS='1' if recheck else '0'),
+                                              THINKNOVA_RESUME_CAPTIONS='1' if recheck else '0',
+                                              THINKNOVA_DIALOGUE_REVIEW=json.dumps(operation.get('dialogue_review'))),
                 stdout=subprocess.PIPE, stderr=sys.stderr, encoding='utf-8', errors='replace', timeout=1800)
             report = json.loads(process.stdout)
             if isinstance(report, dict):
@@ -244,6 +246,8 @@ def _render(root, job_path, job, recheck, state_path, atomic):
 
     def run_stage(stage, args):
         state['operation'] = {'id': uuid.uuid4().hex, 'stage': stage, 'args': args}
+        if dialogue_review:
+            state['operation']['dialogue_review'] = dialogue_review
         event(stage, 'started')
         return resume_stage()
 
@@ -252,7 +256,7 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         code, checked = execute(operation)
         if checked.get('error') == 'FILM_RUN_BUSY':
             return code, checked
-        if code and operation['stage'] in ('captions', 'recheck'):
+        if code and operation['stage'] in ('captions', 'recheck') and not checked.get('pending_receipt'):
             checked = {**state['result'], **checked}
         record(code, checked, operation['stage'])
         (job_path.parent / ('.film-render-' + operation['id'] + '.json')).unlink(missing_ok=True)
@@ -260,6 +264,19 @@ def _render(root, job_path, job, recheck, state_path, atomic):
 
     if state.get('operation'):
         code, result = resume_stage()
+    elif recheck and not requested_receipt and store_film and silence91(job):
+        if state.get('code') == 0:
+            return 0, {**state['result'], 'run_id': state['run_id'], 'diagnostic_events': state['events'][:50]}
+        clips = job.get('clips') or []
+        missing = [i for i, clip in enumerate(clips, 1) if not isinstance(clip, dict)
+                   or not isinstance(clip.get('file'), str) or not (job_path.parent / clip['file']).is_file()]
+        if not clips or missing:
+            return 2, {'error': 'FILM_RECHECK_SOURCE_MISSING', 'missing_clips': missing,
+                       'next_action': 'Restore original clips and run film --recheck.'}
+        if 'source_recheck' in state['repairs'] or len(state['repairs']) >= 2:
+            return state['code'], {**state['result'], 'run_id': state['run_id'], 'diagnostic_events': state['events'][:50]}
+        state['repairs'].append('source_recheck')
+        code, result = run_stage('recheck', [str(job_path)])
     elif recheck:
         if not requested_receipt:
             return 2, {'error': 'FILM_PENDING_RECEIPT_MISSING'}
@@ -274,6 +291,18 @@ def _render(root, job_path, job, recheck, state_path, atomic):
             return 2, {'error': error}
         options = pending.get('options', {})
         saved = pending.get('result', {})
+        review_path = path.with_name('dialogue-review.json')
+        if saved.get('dialogue_review') and review_path.is_file():
+            from render.review_dialogue import confirmed_cue
+            try:
+                dialogue_review = json.loads(review_path.read_text(encoding='utf-8'))
+                confirmed_cue(saved['dialogue_review'], dialogue_review)
+            except (ValueError, OSError):
+                return 2, {'error': 'FILM_DIALOGUE_REVIEW_INVALID', 'pending_receipt': str(path)}
+        elif (saved.get('dialogue_review') and state['result'].get('dialogue_review') == saved['dialogue_review']
+              and state['result'].get('pending_receipt') == str(path)):
+            # The bounded second ASR pass already ran. Reuse the verified preview until human input changes.
+            return 2, {**state['result'], 'run_id': state['run_id'], 'diagnostic_events': state['events'][:50]}
         obsolete_profile = store_film and options.get('film_profile') != 'store_v2'
         stale_captions = options.get('caption_alignment_pending') and (
             saved.get('missing_caption_lines') or store_film)

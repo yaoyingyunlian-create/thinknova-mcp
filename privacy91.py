@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import time
 import unicodedata
+from quality_policy import silence91
 
 
 def normalize(value):
@@ -37,7 +38,7 @@ def blocked(code, **extra):
 
 
 def validate(job, media=False, base=None):
-    if job.get('quality_policy_revision') != '91':
+    if not silence91(job):
         return None
     raw = job.get('privacy_requirements')
     if raw is None:

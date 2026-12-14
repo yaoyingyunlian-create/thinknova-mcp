@@ -9,8 +9,32 @@ from automation import atomic
 from creative_review import normalize
 from local_state import state_lock
 from quality91 import check_structure, form, preflight, sha256
+from quality_policy import EXP_QUALITY, experimental_store, require_experiment_rules
 
 RULES = Path(__file__).parent / 'rules'
+
+
+def writing_rules(job):
+    rules = read(RULES/'writing-v02.json')
+    if experimental_store(job):
+        rules[0][2] += (' 先核对本项目 get_content_rules 的 store_film_experiment.eligible=true；'
+                        '仅用 animate_image。Check project eligibility before writing; animate_image only.')
+        rules[3][2] = ('首秒产品入画，立一条带卖点的规矩。对手连续三轮加码，每轮有新难题，'
+                       '最后靠产品的实际作用破局。First second: show the product and set a rule tied to its benefit. '
+                       'Escalate three times; let the product resolve the conflict.')
+        rules[4][2] = ('全片5–7段，每段10秒，至少2句、2–3镜。逐镜填时间、景别、动作、声音和台词序号，'
+                       '中文每句最多16字。两人以上。reversals 按全片镜号递增填4条 shot/result：三轮升级、产品破局。'
+                       '同一卖点三次不同表达，各配可见动作。'
+                       '末段说店名、有证据的位置和一个行动，缺位置证据不编造。'
+                       'Use 5–7 ten-second segments, each with at least two lines and 2–3 shots. '
+                       'Use four ordered reversals entries: three escalations then product resolution. '
+                       'Express one benefit three ways, each with visible action. '
+                       'Close with the store name, sourced location and one action.')
+        rules[5][2] = ('独立核对首秒规矩、三轮加码、产品破局、三种表达和动作、结尾位置出处及行动。'
+                       'action_evidence.location 和 location_source 必填。失败改一次，再失败停稿。'
+                       'Verify the opening rule, three escalations, product solution, '
+                       'three distinct demonstrations and sourced closing independently. Revise once, then stop.')
+    return rules
 
 
 def read(path):
@@ -48,6 +72,8 @@ def material(job, step):
         if step == 5:
             data.update({key: job.get(key) for key in ('music', 'music_license', 'music_db', 'event_promo')})
     if step == 1:
+        if experimental_store(job):
+            data.update(script_rules_revision=job['script_rules_revision'], quality_policy_revision=job['quality_policy_revision'])
         shop = job.get('shop_profile') or {}
         data['shop_profile'] = {k: shop.get(k) for k in ('name','featured_service','category')}
     return data
@@ -78,6 +104,7 @@ def history(path, project):
 
 def route(job, base=None):
     """Only a real receipt/source or an explicit alternative workflow can resume outside writing."""
+    experimental = experimental_store(job)
     if job.get('story_narrative') is True or job.get('story_plan') and str(job.get('script_rules_revision')) == '65':
         return 'numbered_story'
     clips = job.get('segments') or job.get('clips') or []
@@ -90,6 +117,8 @@ def route(job, base=None):
                     receipt.get(k) for k in ('quote_id', 'quote_fingerprint', 'script_rules_revision'))
                 or base and entry.get('file') and (base / entry['file']).is_file()):
             return 'resume'
+    if experimental:
+        return 'guided'
     if form(job) == 'shop' and isinstance(job.get('customer_intro_request'), str) and job['customer_intro_request'].strip():
         return 'customer_directed'
     if (form(job) == 'music_brand' or job.get('film_profile') == 'store_v2' or job.get('shop_profile') or job.get('writing_version')
@@ -105,9 +134,9 @@ def prepare(path):
         job = read(path)
         if route(job, path.parent) != 'guided':
             return None
-        if job.get('quality_policy_revision', '91') not in ('90','91',90,91):
+        if job.get('quality_policy_revision', '91') not in ('90','91',90,91,EXP_QUALITY):
             raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
-        if job.get('quality_policy_revision') != '91' or job.get('script_rules_revision') != '81':
+        if not experimental_store(job) and (job.get('quality_policy_revision') != '91' or job.get('script_rules_revision') != '81'):
             backup = path.with_name('.' + path.name + '.before-writing-' + sha256(job)[:16] + '.json')
             if not backup.exists():
                 atomic(backup, job)
@@ -133,12 +162,12 @@ def prepare(path):
 
 
 def advance(path, requested):
-    rules = read(RULES/'writing-v02.json')
     with state_lock(path):
         job = read(path)
+        rules = writing_rules(job)
         if route(job, path.parent) in ('resume', 'numbered_story'):
             return {'status':'resume_original', 'next_action':'use_original_snapshot'}
-        if job.get('quality_policy_revision', '91') not in ('91', '90', 90, 91):
+        if job.get('quality_policy_revision', '91') not in ('91', '90', 90, 91, EXP_QUALITY):
             raise ValueError('Existing versioned jobs keep their original workflow.')
         if route(job) == 'customer_directed':
             return {'status':'customer_directed', 'request':job['customer_intro_request']}
@@ -154,6 +183,7 @@ def advance(path, requested):
         music = form(job) == 'music_brand'
         event = form(job) == 'event_promo' or (job.get('shop_profile') or {}).get('category') == 'event_promo'
         if requested == 1:
+            require_experiment_rules(job)
             for source in items(job.get('writing_sources'), 'writing_sources'):
                 required(source, 'writing_sources[]')
             shop = job.get('shop_profile') or {}
@@ -161,7 +191,9 @@ def advance(path, requested):
             required(shop.get('featured_service'), 'shop_profile.featured_service')
             from film_recovery import film_run_id
             job['writing_steps'] = []
-            job.update(writing_version='0.2', quality_policy_revision='91', script_rules_revision='81',
+            if not experimental_store(job):
+                job.update(quality_policy_revision='91', script_rules_revision='81')
+            job.update(writing_version='0.2',
                        film_profile='store_v2', film_run_id=film_run_id(path), film_form='music_brand' if music else 'event_promo' if event else 'genre')
         elif requested == 2:
             cards = items(job.get('knowledge_cards'), 'knowledge_cards')
@@ -233,7 +265,7 @@ def advance(path, requested):
                 validate(job, path.parent)
             for clip in ([] if music else clips):
                 lines, shots = clip['dialogue'], clip['storyboard']
-                if len(lines) != len(shots) or len(lines) not in (4,5):
+                if not experimental_store(job) and (len(lines) != len(shots) or len(lines) not in (4,5)):
                     raise ValueError('segments: need 4 or 5 paired lines and shots')
                 for shot in shots:
                     required(shot.get('sound'), 'storyboard.sound')

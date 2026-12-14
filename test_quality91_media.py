@@ -288,6 +288,50 @@ class Quality91MediaTests(unittest.TestCase):
             assemble.check_store_source(self.ff, self.fp, str(source), 1)
 
     @unittest.skipUnless(importlib.util.find_spec('PIL'), 'PIL absent; run using the existing Python media environment')
+    def test_bounded_gap_preview_then_human_recheck(self):
+        from test_store_storyboard import segment
+        source = Path(self.make_source())
+        clips = [dict(segment(name), file=source.name, task_id=f'task_{i:012d}')
+                 for i, name in enumerate(('Guest', 'Staff', 'Guest'), 1)]
+        for clip in clips:
+            clip['dialogue'].extend([dict(speaker='Staff', text=text) for text in ('Wait.', 'Here.', 'Okay.')])
+            clip['storyboard'][0]['dialogue_indexes'] = [1, 2, 3, 4]
+        path = self.root / 'job.json'
+        path.write_text(json.dumps(dict(film=True, film_profile='store_v2', script_rules_revision='81',
+            quality_policy_revision='91', speech_language='en', out='final.mp4', featured_service='Repair',
+            closing_overlay=[], clips=clips, reversals=[dict(shot=1, result='Opens'), dict(shot=2, result='Finds')])),
+            encoding='utf-8')
+
+        def inspect(file, lines, lang, ff, duration, audio, cache, task, terms, *, resume):
+            rows = []
+            for i, (a, b) in enumerate([(3, 3.5), (3.6, 4), (4.1, 5), (9, 11)], 1):
+                missing = task.endswith('2') and i == 2
+                rows.append(dict(line=i, text=lines[i - 1]['text'], status='unmatched' if missing else 'located',
+                                 source_start=None if missing else a, source_end=None if missing else b))
+            return dict(status='reported', lines=rows, task_id=task, script_sha256='a'*64,
+                        source_sha256=assemble.file_digest(file), retried_missing=resume)
+
+        recognized = [SimpleNamespace(text='test', no_speech_prob=.01, words=[
+            SimpleNamespace(start=t, end=t + 2, probability=.55, word='test') for t in (3, 9)])]
+        with patch.object(sys, 'argv', ['assemble.py', str(path)]), \
+                patch.dict(os.environ, THINKNOVA_REVIEW_PREVIEW='1', THINKNOVA_DIALOGUE_REVIEW='null'), \
+                patch('render.shot_dialogue.inspect_source', side_effect=inspect), \
+                patch('render.check_quality91.recognize91', return_value=recognized), \
+                patch.object(assemble, 'run_delivery_check', side_effect=lambda *a: (True, [], 'none', 'fixture')), \
+                patch.object(assemble, 'emit') as emitted:
+            self.assertEqual(assemble.main(), 2)
+            result = emitted.call_args.args[0]
+            self.assertTrue(Path(result['preview']).is_file())
+            self.assertFalse((self.root / 'final.mp4').exists())
+            self.assertEqual(result['stage'], 'shot 2 line 2')
+            self.assertEqual(result['dialogue_review']['candidate_source_seconds'], [3.5, 4.1])
+            self.assertIsNone(result['source_dialogue_timing'][1]['lines'][1]['source_start'])
+            os.environ['THINKNOVA_DIALOGUE_REVIEW'] = json.dumps(dict(gap=result['dialogue_review'],
+                confirmed=True, source_start=3.6, source_end=4))
+            self.assertEqual(assemble.main(), 0)
+            receipt = json.loads((self.root / 'final.mp4.film.json').read_text(encoding='utf-8'))
+            self.assertEqual(receipt['confirmed_dialogue']['source_start'], 3.6)
+
     def test_actual_assembly_records_91_timeline(self):
         from PIL import Image
         import privacy91
