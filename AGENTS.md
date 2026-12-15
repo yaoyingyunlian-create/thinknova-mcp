@@ -1,11 +1,13 @@
 # ThinkNova 视频制作工具包
 
-## 单句待复核 / One missing line
+## 逐句复核 / Review each missing line
 
-91 和 91-exp1：出现 dialogue_review 时，候选区间仅供回听，不是字幕时间。只交预览，不发布、不补拍、不猜时间。在工具包根目录由本人运行
+91 和 91-exp1：出现 dialogue_reviews（旧版 dialogue_review）时，候选区间仅供回听，不是字幕时间。只交预览，不发布、不补拍、不猜时间。在工具包根目录由本人运行
 `python -m render.review_dialogue "预览回执绝对路径"`，回听原片确认逐字一致后输入 YES 和原片实际起止秒，再用原制作任务执行 `film JOB.json --recheck`。没有预览回执也用该复检命令恢复原素材。连续漏句、缺首尾句、时间冲突或无声不得自行放行。
 
-When dialogue_review is present, show the preview only. A person must listen to the original and enter its actual times interactively, never the inferred gap. Do not confirm on their behalf. Use film JOB.json --recheck even if no preview exists.
+同段或跨段多处独立漏句逐条确认，中断后用同一回执继续。silence_review 表示仍有超过 1.2 秒的无声停顿，核对原声和必要动作标记后复检，不能手动标记通过。
+
+For dialogue_reviews (legacy dialogue_review), show the preview only. A person must listen to the original and enter each line’s actual times interactively, never the inferred gap. Resume with the same receipt. Do not confirm on their behalf. Inspect silence_review for pauses over 1.2 seconds. Use film JOB.json --recheck even if no preview exists.
 
 ## 受控实验 / Restricted experiment
 

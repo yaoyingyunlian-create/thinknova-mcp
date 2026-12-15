@@ -126,10 +126,19 @@ def protected_windows(clip, duration):
     return result
 
 
-def plan_edits(intervals, duration, speech, protected, speed):
+def long_pauses(intervals, boundaries, timeline):
+    return [dict(timeline=timeline, start=a, end=b, seconds=round(b-a, 4),
+                 clips=list(range(1 + sum(t <= a for t in boundaries), 2 + sum(t < b for t in boundaries))))
+            for a, b in intervals if b - a > 1.2]
+
+
+def plan_edits(intervals, duration, speech, protected, speed, *, pending=(), confirmed=()):
     if not speech:
         raise ValueError('FILM_91_ASR_UNVERIFIED: no reliable dialogue')
-    barriers = sorted((max(0, a - 0.2), min(duration, b + 0.2)) for a, b in [*speech, *protected])
+    groups = {'speech': speech, 'visual_action': protected,
+              'pending_dialogue': pending, 'confirmed_dialogue': confirmed}
+    barriers = sorted((max(0, a - 0.2), min(duration, b + 0.2), reason)
+                      for reason, spans in groups.items() for a, b in spans)
     cuts, report = [], []
     for left, right in intervals:
         # Reserve less than half the final limit at each clip edge, so two
@@ -137,7 +146,10 @@ def plan_edits(intervals, duration, speech, protected, speed):
         target = (0.45 if left < 0.05 or right >= duration - 0.05 else 1.0) * speed
         remaining = max(0.0, right - left - target)
         available = [(max(0.04, left + 0.04), min(duration - 0.04, right - 0.04))]
-        for a, b in barriers:
+        reasons = set()
+        for a, b, reason in barriers:
+            if a < right and b > left:
+                reasons.add(reason)
             available = [(x, y) for lo, hi in available for x, y in
                          ((lo, min(hi, a)), (max(lo, b), hi)) if y > x]
         removed = 0.0
@@ -148,6 +160,8 @@ def plan_edits(intervals, duration, speech, protected, speed):
                 removed += take
                 remaining -= take
         report.append({'start': left, 'end': right, 'source_seconds': right - left,
+                       'remaining_playback_seconds': (right - left - removed) / speed,
+                       'reasons': sorted(reasons) if remaining > 0.001 else ['within_edit_target'],
                        'removed_seconds': removed, 'remaining_seconds': right - left - removed})
     return sorted(cuts), report
 

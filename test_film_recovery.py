@@ -11,6 +11,41 @@ from local_state import state_lock
 
 
 class FilmRecoveryTests(unittest.TestCase):
+    def test_interrupted_human_review_resumes_at_unconfirmed_line(self):
+        from render.review_dialogue import main, read_reviews
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'preview.mp4.film.json'
+            items = [dict(line=i, candidate_source_seconds=[i, i+1]) for i in (2, 4)]
+            record = dict(result=dict(dialogue_reviews=items))
+            with patch('render.assemble.pending_media', return_value=(record, None, None)), \
+                    patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
+                    patch('builtins.print'):
+                with patch('builtins.input', side_effect=['YES', '2', '3', 'NO']), self.assertRaises(SystemExit):
+                    main(path)
+                saved = path.with_name('dialogue-review.json')
+                self.assertEqual(len(read_reviews(saved, items)), 1)
+                with patch('builtins.input', side_effect=['YES', '4', '5']):
+                    main(path)
+                self.assertEqual([r['gap'] for r in read_reviews(saved, items)], items)
+
+    def test_partial_review_rejects_stale_and_duplicate_confirmations(self):
+        from render.review_dialogue import pending_items, read_reviews
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'dialogue-review.json'
+            item = dict(clip=1, line=2, task_no='original', source_sha256='a'*64,
+                        script_sha256='b'*64, candidate_source_seconds=[1, 3])
+            items = [item, dict(item, line=4)]
+            first = dict(gap=item, confirmed=True, source_start=1.5, source_end=2)
+            path.write_text(json.dumps(first), encoding='utf-8')
+            self.assertEqual(read_reviews(path, pending_items({'dialogue_review': item})), [first])
+            self.assertEqual(read_reviews(path, pending_items({'dialogue_reviews': items})), [first])
+            for key in ('task_no', 'source_sha256', 'script_sha256'):
+                with self.assertRaisesRegex(ValueError, 'REVIEW_MISMATCH'):
+                    read_reviews(path, [dict(item, **{key: 'changed'})])
+            path.write_text(json.dumps([first, first]), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'REVIEW_MISMATCH'):
+                read_reviews(path, items)
+
     def test_revision91_recheck_without_preview_uses_original_inputs_once(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

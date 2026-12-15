@@ -1,5 +1,9 @@
 """Offline installation/update regressions. No installs, accounts or publishing."""
 import tempfile
+import hashlib
+import json
+import io
+import contextlib
 import subprocess
 import shutil
 import unittest
@@ -7,6 +11,12 @@ from pathlib import Path
 from unittest.mock import patch
 import bootstrap
 import toolkit
+import workspace_launcher
+
+
+def verified_report():
+    return dict(active_version='candidate', active_commit='a' * 40, latest_commit='a' * 40,
+                active_revision='b' * 64, local_ready=True, integrity_verified=True, update_status='current')
 
 
 class BootstrapTests(unittest.TestCase):
@@ -52,12 +62,12 @@ class BootstrapTests(unittest.TestCase):
             fresh_setup.assert_called_once_with([bootstrap.sys.executable, str(bootstrap.ROOT / 'bootstrap.py'), 'setup'], check=True)
 
     def test_network_failure_is_not_latest(self):
-        with patch.object(bootstrap, 'git', side_effect=[bootstrap.REPOSITORY, 'abc', RuntimeError('offline'), '']):
+        with patch.object(bootstrap, 'git', side_effect=[str(bootstrap.ROOT), bootstrap.REPOSITORY, 'abc', RuntimeError('offline'), '']):
             with self.assertRaisesRegex(RuntimeError, 'update status unknown'): bootstrap.check()
 
     def test_gitee_fallback_identifies_mirror_and_fetches_exact_commit(self):
         revision = 'a' * 40
-        lookup = [bootstrap.REPOSITORY, 'b' * 40, RuntimeError('offline'), f'{revision} refs/heads/main']
+        lookup = [str(bootstrap.ROOT), bootstrap.REPOSITORY, 'b' * 40, RuntimeError('offline'), f'{revision} refs/heads/main']
         with patch.object(bootstrap, 'git', side_effect=lookup):
             result = bootstrap.check()
         self.assertFalse(result['github_verified'])
@@ -88,20 +98,23 @@ class BootstrapTests(unittest.TestCase):
 
     def test_workspace_update_falls_back_when_legacy_install_cannot_merge(self):
         with patch.object(bootstrap, 'update', side_effect=RuntimeError('local changes')), patch.object(
-                bootstrap, 'recovery_report', return_value={'status': 'ready', 'active_toolkit': 'clean'}) as recover:
+                bootstrap, 'recovery_report', return_value={'status': 'ready', 'active_toolkit': 'clean',
+                'version_status': 'current', 'recovery': 'clean_copy'}) as recover:
             workspace = Path('customer workspace')
             self.assertEqual(bootstrap.workspace_update(workspace)['active_toolkit'], 'clean')
             recover.assert_called_once_with(workspace)
 
     def test_offline_ready_requires_working_local_runtime(self):
-        with patch.object(bootstrap, 'check', side_effect=RuntimeError('offline')), patch.object(
+        with patch.object(bootstrap, 'verified_manifest', return_value={}), patch.object(
+                bootstrap, 'check', side_effect=bootstrap.RemoteUnavailable()), patch.object(
                 bootstrap, 'workspace_runtime', side_effect=[None, 'verified-python']) as runtime:
             blocked = bootstrap.recovery_report(Path('customer workspace'))
             ready = bootstrap.recovery_report(Path('customer workspace'))
         self.assertEqual(blocked['error'], 'TOOLKIT_LOCAL_RUNTIME_NOT_READY')
         self.assertEqual(ready['version_status'], 'unknown')
         self.assertEqual(ready['python'], 'verified-python')
-        self.assertTrue(runtime.call_args.kwargs['repair'])
+        self.assertEqual(ready['status'], 'local_only')
+        self.assertFalse(runtime.call_args.kwargs['repair'])
 
     def test_workspace_launcher_runs_recovered_toolkit_instead_of_old_copy(self):
         import json
@@ -116,7 +129,7 @@ class BootstrapTests(unittest.TestCase):
             new.mkdir()
             launcher = install(workspace, bootstrap.ROOT)
             bootstrap.write_workspace_json(workspace / '.thinknova-toolkit.json', {'toolkit': str(old)})
-            report = {'status': 'ready', 'version_status': 'current', 'active_toolkit': str(new),
+            report = {**verified_report(), 'status': 'ready', 'version_status': 'current', 'active_toolkit': str(new),
                       'python': sys.executable}
             (old / 'bootstrap.py').write_text('print(' + repr(json.dumps(report)) + ')', encoding='utf-8')
             (old / 'toolkit.py').write_text('raise AssertionError("old copy ran")', encoding='utf-8')
@@ -154,9 +167,9 @@ class BootstrapTests(unittest.TestCase):
             new = Path(directory) / 'active toolkit'
             for path in (workspace, old, new):
                 path.mkdir()
-            for name in ('toolkit.py', 'workspace_launcher.py', 'local_state.py', 'file_integrity.py'):
+            for name in ('toolkit.py', 'workspace_launcher.py', 'local_state.py', 'file_integrity.py', 'quality_policy.py'):
                 shutil.copyfile(bootstrap.ROOT / name, old / name)
-            report = {'status': 'ready', 'version_status': 'current', 'active_version': 'candidate',
+            report = {**verified_report(), 'status': 'ready', 'version_status': 'current',
                       'active_toolkit': str(new), 'python': sys.executable}
             for path in (old, new):
                 (path / 'bootstrap.py').write_text(
@@ -194,13 +207,119 @@ class BootstrapTests(unittest.TestCase):
                 self.assertEqual(memory.read_text(encoding='utf-8'), 'Customer memory')
 
 
+class WorkspaceVerificationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.workspace = self.root / 'workspace'
+        hashes = {}
+        for name in ('bootstrap.py', 'toolkit.py', 'workspace_launcher.py'):
+            (self.root / name).write_bytes(b'fixture')
+            hashes[name] = hashlib.sha256(b'fixture').hexdigest()
+        revision = hashlib.sha256(json.dumps(hashes, separators=(',', ':')).encode()).hexdigest()
+        self.manifest = json.dumps(dict(version='fixture-v1', revision=revision,
+            files=[dict(path=k, sha256=v) for k, v in hashes.items()]))
+        (self.root / 'manifest.json').write_text(self.manifest, encoding='utf-8')
+        self.remote = dict(source=bootstrap.REPOSITORY, installed_commit='b' * 40,
+                           latest_commit='a' * 40, update_available=True)
+        def git(*args, **kwargs):
+            if args[0] == 'diff': return ''
+            if args[0] == 'show': return self.manifest
+            if args[0] == 'rev-parse': return str(self.root) if args[1] == '--show-toplevel' else 'a' * 40
+            raise AssertionError(args)
+        patches = [patch.object(bootstrap, 'ROOT', self.root), patch.object(bootstrap, 'git', side_effect=git),
+                   patch.object(bootstrap, 'workspace_runtime', return_value=bootstrap.sys.executable)]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+    def run_cli(self, command):
+        output = io.StringIO()
+        with patch.object(bootstrap.sys, 'argv', ['bootstrap.py', command, '--workspace', str(self.workspace)]), \
+                contextlib.redirect_stdout(output):
+            code = bootstrap.main()
+        return code, json.loads(output.getvalue())
+
+    def test_offline_update_blocks_recover_is_local_only(self):
+        with patch.object(bootstrap, 'check', side_effect=bootstrap.RemoteUnavailable()):
+            code, report = self.run_cli('update')
+            self.assertEqual((code, report['status'], report['update_status']), (2, 'blocked', 'failed'))
+            self.assertTrue(report['local_ready'])
+            self.assertFalse((self.workspace / '.thinknova-toolkit.json').exists())
+            code, recovered = self.run_cli('recover')
+            self.assertEqual((code, recovered['status'], recovered['version_status']), (0, 'local_only', 'unknown'))
+        result = subprocess.CompletedProcess([], 2, stdout=json.dumps(report))
+        with patch.object(subprocess, 'run', side_effect=[result, subprocess.CompletedProcess([], 0)]) as run:
+            self.assertEqual(workspace_launcher.dispatch(self.workspace, ['film']), 0)
+            self.assertEqual(run.call_count, 2)
+        with patch.object(subprocess, 'run', return_value=result) as run, contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, 'REMOTE_UNKNOWN'):
+                workspace_launcher.dispatch(self.workspace, ['check-update'])
+            run.assert_called_once()
+
+    def test_damage_or_wrong_directory_never_runs_offline(self):
+        with patch.object(bootstrap, 'check', side_effect=bootstrap.RemoteUnavailable()):
+            with patch.object(bootstrap, 'git', return_value=str(self.root.parent)):
+                self.assertFalse(self.run_cli('update')[1]['local_ready'])
+            (self.root / 'toolkit.py').write_bytes(b'damaged')
+            code, report = self.run_cli('recover')
+            self.assertEqual(code, 2)
+            self.assertIn('toolkit.py', report['integrity_mismatches'])
+            bootstrap.workspace_runtime.assert_not_called()
+
+    def test_post_merge_failure_cannot_become_ready_by_rechecking_head(self):
+        with patch.object(bootstrap, 'update', side_effect=subprocess.CalledProcessError(1, 'setup')), \
+                patch.object(bootstrap, 'check', return_value={**self.remote, 'update_available': False}):
+            code, report = self.run_cli('update')
+            self.assertEqual((code, report['status'], report['update_status']), (2, 'blocked', 'failed'))
+
+    def test_legacy_pointer_cannot_forward_false_success(self):
+        old = self.root / 'legacy'
+        old.mkdir()
+        (old / 'bootstrap.py').write_text('print(\'{"status":"ready","version_status":"unknown"}\')', encoding='utf-8')
+        bootstrap.write_workspace_json(self.workspace / '.thinknova-toolkit.json', {'toolkit': str(old)})
+        for command in ('update', 'recover'):
+            code, report = self.run_cli(command)
+            self.assertEqual((code, report['status']), (2, 'blocked'))
+
+    def test_verified_success_records_actual_release(self):
+        with patch.object(bootstrap, 'update', return_value=self.remote):
+            code, report = self.run_cli('update')
+            self.assertEqual((code, report['update_status'], report['active_version']), (0, 'updated', 'fixture-v1'))
+            self.assertEqual(report['active_commit'], self.remote['latest_commit'])
+            self.assertEqual(report['active_toolkit'], str(self.root))
+            self.assertTrue(report['integrity_verified'])
+            with self.assertRaisesRegex(RuntimeError, 'COMMIT_MISMATCH'):
+                bootstrap.verified_manifest(self.root, 'f' * 40)
+            (self.root / 'manifest.json').write_text(self.manifest.replace('fixture-v1', 'fake'), encoding='utf-8')
+            with self.assertRaisesRegex(RuntimeError, 'INVALID_MANIFEST'):
+                bootstrap.verified_manifest(self.root)
+
+
 class RealGitUpdateTests(unittest.TestCase):
+    def test_dubious_ownership_is_redacted_and_never_bypassed(self):
+        failure = subprocess.CompletedProcess([], 128, stderr='fatal: dubious ownership PRIVATE_USER S-1-5-21 SECRET')
+        with patch.object(subprocess, 'run', return_value=failure) as run:
+            for action in (bootstrap.workspace_update, bootstrap.recovery_report):
+                report = action(Path.cwd())
+                self.assertEqual(report['error'], 'GIT_DUBIOUS_OWNERSHIP')
+                self.assertNotRegex(json.dumps(report), 'PRIVATE_USER|S-1-5-21|SECRET')
+                self.assertIn('owner', report['remedy'])
+            self.assertNotIn('safe.directory', str(run.call_args_list))
+
+    def test_runtime_repair_must_recheck_environment(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, 'run') as setup:
+            self.assertIsNone(bootstrap.workspace_runtime(Path(directory), repair=True))
+            setup.assert_called_once()
+
     def test_local_instructions_and_source_protection(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def run(*args):
                 return subprocess.check_output(['git', *args], cwd=root).decode('utf-8').strip()
             run('init', '-q'); run('config', 'user.name', 'Fixture'); run('config', 'user.email', 'fixture@example.invalid')
+            run('config', 'core.excludesFile', str(root / '.git/info/exclude'))
             (root / 'source.txt').write_text('original', encoding='utf-8')
             run('add', 'source.txt'); run('commit', '-qm', 'fixture')
             local = root / 'AGENTS.local.md'; local.write_text('客户规矩', encoding='utf-8')

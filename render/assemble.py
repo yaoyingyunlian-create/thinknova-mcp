@@ -1180,8 +1180,15 @@ def report_pending(preview, receipt, diagnostics, report, diagnostics_only=False
     if details and details.get('native_audio_issues'):
         result.update(native_audio_issues=details['native_audio_issues'],
                       next_action='Check the original ThinkNova result for the affected clip and retain its native audio.')
+    if details and details.get('silence_edit'):
+        for key in ('silence_edit', 'final_quiet_intervals', 'silence_review'):
+            if key in details:
+                result[key] = details[key]
+        if details.get('silence_review'):
+            result['next_action'] = 'Inspect silence_review and protected actions. Correct only verified timing or action errors, then run film --recheck.'
     if details and details.get('dialogue_review'):
         item = details['dialogue_review']
+        result['dialogue_reviews'] = details.get('dialogue_reviews', [item])
         result.update(dialogue_review=item, stage=f"shot {item['clip']} line {item['line']}",
                       next_action='Listen to the original clip. Run python -m render.review_dialogue "<pending_receipt>" then film --recheck. Do not publish the preview.')
     if diagnostics_only and os.environ.get('THINKNOVA_REVIEW_PREVIEW') != '1':
@@ -1249,6 +1256,8 @@ def recheck(receipt, overwrite):
             if (type(source_seconds) in (int, float) and source_seconds > 0 and speed in (1.0, 1.25)
                     and not playback_matches_timeline(probe(fp, video)[0], source_seconds, speed)):
                 raise Stop('FILM_PLAYBACK_TIMELINE_MISMATCH: reassemble the original clips with the current toolkit', 2)
+        if record['result'].get('silence_review'):
+            raise Stop('FILM_91_SILENCE_REMAINS: reassemble the original clips', 2)
         if record['result'].get('dialogue_review') or (options.get('caption_alignment_pending') and (options.get('require_caption_alignment') or not quality_policy.enabled(options.get('quality_policy')))):
             raise Stop('FILM_CAPTION_ALIGNMENT_PENDING: reassemble with verified subtitle timing', 2)
         passed, diagnostics, sheet, report = run_delivery_check(ff, fp, video, temp_srt, options)
@@ -1437,8 +1446,10 @@ def main():
         caption_alignment_used = False
         caption_alignment_estimated = False
         missing_caption_lines = []
-        review_gap = human_review = None
-        review_input = json.loads(os.environ.get('THINKNOVA_DIALOGUE_REVIEW') or 'null')
+        review_gaps, human_reviews = [], []
+        review_input = json.loads(os.environ.get('THINKNOVA_DIALOGUE_REVIEW') or 'null') or []
+        if isinstance(review_input, dict):
+            review_input = [review_input]
         prepared = []
         native_issues = []
         native_reports = []
@@ -1461,9 +1472,9 @@ def main():
                                             resume=os.environ.get('THINKNOVA_RESUME_CAPTIONS') == '1')
                     protect_cut(c, duration, report, require_complete=store_film)
                     if silence91 and store_film:
-                        from render.review_dialogue import gap as bounded_gap
+                        from render.review_dialogue import gaps as bounded_gaps
                         if (not report.get('retried_missing') and not report.get('retry_unavailable')
-                                and bounded_gap(report, i + 1)):
+                                and bounded_gaps(report, i + 1)):
                             report = inspect_source(source, lines, job.get('speech_language'), ff, duration, has_audio,
                                                     Path(base) / '.native-dialogue', c.get('task_id'),
                                                     c.get('dialogue_critical_terms') or job.get('dialogue_critical_terms') or (),
@@ -1546,54 +1557,65 @@ def main():
                 for i, (shot, duration) in enumerate(prepared):
                     STAGE = f'shot {i + 1}'
                     native = native_reports[i]
-                    candidate = None
+                    candidates, pending_windows, confirmed_windows = [], [], []
                     try:
                         if script_lines(job['clips'][i]) and native.get('status') != 'aligned':
-                            from render.review_dialogue import gap as bounded_gap, confirmed_cue
+                            from render.review_dialogue import gaps as bounded_gaps, confirmed_cue
                             source_report = source_reports.get(i, {})
-                            candidate = bounded_gap(source_report, i + 1)
+                            candidates = bounded_gaps(source_report, i + 1)
                             missing = native.get('missing_lines') or []
                             if missing:
                                 STAGE += ' line ' + ','.join(map(str, missing))
-                            if (not candidate or review_gap or human_review or native.get('status') != 'timing_pending'
-                                    or missing != [candidate['line']] or not source_report.get('retried_missing')):
+                            if (not candidates or native.get('status') != 'timing_pending'
+                                    or missing != [item['line'] for item in candidates] or not source_report.get('retried_missing')):
                                 fault = dict(code='FILM_91_ASR_UNVERIFIED', clip=i + 1, task_no=native.get('task_id'),
                                              lines=missing, text=[row['text'] for row in source_report.get('lines', [])
                                                                   if row['line'] in missing])
                                 raise Stop(f'FILM_91_ASR_UNVERIFIED: {STAGE}: approved dialogue is not fully aligned', 2,
                                            diagnostics=[fault], next_action='Check the original audio and run film --recheck.')
                             offset = source_report['applied_cut'][0]
-                            if candidate['candidate_source_seconds'][1] > offset + duration + 0.001:
-                                raise ValueError('FILM_91_ASR_UNVERIFIED: candidate outside rendered clip')
-                            if review_input is not None:
-                                a, b = confirmed_cue(candidate, review_input)
-                                native['cues'][str(candidate['line'] - 1)] = [a - offset, b - offset]
+                            for item in candidates:
+                                a, b = item['candidate_source_seconds']
+                                if b > offset + duration + 0.001:
+                                    raise ValueError('FILM_91_ASR_UNVERIFIED: candidate outside rendered clip')
+                                if review_input:
+                                    approval = next((r for r in review_input if r.get('gap') == item), None)
+                                    a, b = confirmed_cue(item, approval)
+                                    native['cues'][str(item['line'] - 1)] = [a - offset, b - offset]
+                                    confirmed_windows.append((a - offset, b - offset))
+                                    human_reviews.append(approval)
+                                else:
+                                    review_gaps.append(item)
+                                    pending_windows.append((a - offset, b - offset))
+                            if confirmed_windows:
                                 native.update(status='aligned', missing_lines=[], code='', timing_source='human_review')
-                                human_review = review_input
-                            else:
-                                review_gap = candidate
+                                windows[i] = reliable[i] = sorted(native['cues'].values())
                         speech = speech_windows(shot, duration, ff, job.get('speech_language'),
-                                                aligned=bool(script_lines(job['clips'][i])) and (native.get('status') == 'aligned' or bool(candidate)),
+                                                aligned=bool(script_lines(job['clips'][i])) and (native.get('status') == 'aligned' or bool(candidates)),
                                                 warnings=speech_warnings, clip=i + 1)
                         quiet = detect(ff, shot, duration)
                         protected = protected_windows(job['clips'][i], duration)
-                        if candidate:
-                            a, b = candidate['candidate_source_seconds']
-                            if human_review:
-                                a, b = human_review['source_start'], human_review['source_end']
-                            if not any(x < b - offset and y > a - offset for x, y in speech):
+                        for a, b in pending_windows + confirmed_windows:
+                            if not any(x < b and y > a for x, y in speech) or any(
+                                    x <= a and b <= y for x, y in quiet):
                                 raise ValueError('FILM_91_ASR_UNVERIFIED: no speech evidence in candidate interval')
-                            protected.append((a - offset, b - offset))
                         if i in visual_windows:
                             protected.append(visual_windows[i])
-                        internal_cuts[i], gap_report[i] = plan_edits(quiet, duration, speech, protected, 1.25)
+                        internal_cuts[i], gap_report[i] = plan_edits(quiet, duration, speech, protected, 1.25,
+                            pending=pending_windows, confirmed=confirmed_windows)
+                        for interval in gap_report[i]:
+                            origin = float(job['clips'][i].get('start') or 0)
+                            interval.update(clip=i + 1, source_start=origin + interval['start'],
+                                            source_end=origin + interval['end'])
                     except ValueError as exc:
                         diagnostic = dict(code=str(exc).split(':', 1)[0], clip=i + 1,
                                           task_no=job['clips'][i].get('task_id'))
-                        if candidate:
-                            diagnostic.update(candidate)
+                        if candidates:
+                            diagnostic['gaps'] = candidates
                         raise Stop(str(exc), 2, diagnostics=[diagnostic],
                                    next_action='Check the original audio and run film --recheck.') from exc
+                if len(human_reviews) != len(review_input):
+                    raise Stop('FILM_DIALOGUE_REVIEW_MISMATCH', 2)
             elif storyboard81:
                 for i, (shot, _) in enumerate(prepared):
                     quiet = low_level_intervals(ff, shot, 1.2 * 1.25)
@@ -1807,13 +1829,11 @@ def main():
                 raise Stop(str(exc), 2) from exc
             cur = add_music(ff, cur, music, job.get('music_db', -6), t, wk)
         if silence91:
-            from render.check_quality91 import final_check
+            from render.check_quality91 import detect, long_pauses
             try:
-                final_check(ff, cur, probe(fp, cur)[0])
+                edited_quiet = detect(ff, cur, probe(fp, cur)[0])
             except ValueError as exc:
-                if not review_gap or not str(exc).startswith('FILM_91_SILENCE_REMAINS'):
-                    raise Stop(str(exc), 2) from exc
-                speech_warnings.append(dict(code='FILM_91_SILENCE_REMAINS', message=str(exc)))
+                raise Stop(str(exc), 2) from exc
         srt = None
         words = u"".join(c["text"] for c in cues) + u"".join(job.get("end_card", {}).get("lines", [])) + (job.get("badge") or u"")
         if job.get('closing_overlay'):
@@ -1916,17 +1936,34 @@ def main():
                 raise Stop(str(exc), 2) from exc
             result['final_quiet_intervals'] = {'threshold_db': -35, 'minimum_seconds': 1.2,
                                                'status': 'measured', 'intervals': quiet}
+            result['silence_edit']['edited_intervals'] = edited_quiet
+            pauses = long_pauses(edited_quiet, segment_boundaries, 'edited') + long_pauses(quiet, segment_boundaries, 'final')
+            if pauses:
+                result['silence_review'] = pauses
         elif storyboard81:
             quiet = low_level_intervals(ff, out, 1.2)
             result['final_quiet_intervals'] = {'threshold_db': -35, 'minimum_seconds': 1.2,
                 'status': 'measured' if quiet is not None else 'unavailable', 'intervals': quiet}
         if missing_caption_lines:
             result.update(subtitle_timing='review_required', missing_caption_lines=missing_caption_lines)
-        if review_gap:
-            result['dialogue_review'] = review_gap
-        if human_review:
-            result.update(confirmed_dialogue=human_review, subtitle_timing='human_reviewed')
+        if review_gaps:
+            result.update(dialogue_review=review_gaps[0], dialogue_reviews=review_gaps)
+        if human_reviews:
+            result.update(confirmed_dialogue=human_reviews[0] if len(human_reviews) == 1 else human_reviews,
+                          subtitle_timing='human_reviewed')
         passed, diagnostics, sheet, report = run_delivery_check(ff, fp, out, srt, options)
+        if result.get('silence_review'):
+            passed = False
+            if not any(d.get('code') == 'FILM_91_SILENCE_REMAINS' for d in diagnostics):
+                diagnostics.append(dict(code='FILM_91_SILENCE_REMAINS', message='Silence exceeds 1.2s. See silence_review.'))
+            report += '\n  [FILM_91_SILENCE_REMAINS] ' + json.dumps(result['silence_review'])
+        if review_gaps:
+            service = re.sub(r'\W+', '', job.get('featured_service', '')).casefold()
+            for diagnostic in diagnostics:
+                if diagnostic.get('code') == 'FILM_FEATURED_SERVICE_MISSING' and service:
+                    diagnostic['possible_caption_gaps'] = [
+                        {'clip': item['clip'], 'line': item['line']} for item in review_gaps
+                        if service in re.sub(r'\W+', '', item['text']).casefold()]
         diagnostics.extend(thermal_warnings)
         diagnostics.extend(speech_warnings)
         for source_report in source_reports.values():
@@ -1958,7 +1995,7 @@ def main():
                                 'message': 'Some subtitle timings could not be verified.'})
         if caption_alignment_pending and job.get('film'):
             options['caption_alignment_pending'] = True
-        if review_gap or (caption_alignment_pending and job.get('film') and not standard_production and (revision64 or not relaxed or job.get('require_caption_alignment'))):
+        if review_gaps or (caption_alignment_pending and job.get('film') and not standard_production and (revision64 or not relaxed or job.get('require_caption_alignment'))):
             passed = False
             message = 'The spoken words could not be matched to the reviewed captions; reassemble with verified timing.'
             if missing_caption_lines:

@@ -40,6 +40,8 @@ def active_install(workspace):
 
 
 def dispatch(workspace, arguments, fallback_root=None):
+    explicit = arguments in (['check-update'], ['update'], ['recover'])
+    command = 'recover' if arguments == ['recover'] else 'update'
     try:
         root = active_install(workspace)
     except (OSError, ValueError, KeyError, RuntimeError):
@@ -47,24 +49,40 @@ def dispatch(workspace, arguments, fallback_root=None):
             raise
         root = fallback_root
     report_process = subprocess.run(
-        [sys.executable, str(root / 'bootstrap.py'), 'update', '--workspace', str(workspace), '--json'],
+        [sys.executable, str(root / 'bootstrap.py'), command, '--workspace', str(workspace), '--json'],
         cwd=workspace, stdout=subprocess.PIPE, encoding='utf-8',
         env=dict(os.environ, PYTHONIOENCODING='utf-8'),
     )
     report = json.loads(report_process.stdout or '{}')
-    if report_process.returncode or report.get('status') != 'ready':
-        raise RuntimeError(report.get('error') or 'TOOLKIT_UPDATE_FAILED: see the update diagnostics')
+    offline = (not explicit and report_process.returncode == 2 and report.get('status') == 'blocked'
+               and report.get('error') == 'TOOLKIT_REMOTE_UNKNOWN' and report.get('version_status') == 'unknown'
+               and report.get('local_ready') is True and report.get('integrity_verified') is True)
+    local_recovery = (command == 'recover' and not report_process.returncode and report.get('status') == 'local_only'
+                      and report.get('update_status') == 'unknown' and report.get('local_ready') is True)
+    if not (offline or local_recovery) and (report_process.returncode or report.get('status') != 'ready'
+                        or report.get('version_status') != 'current'):
+        error = report.get('error') or ('TOOLKIT_UPDATE_REQUIRED' if report.get('version_status') == 'update_available'
+                                        else 'TOOLKIT_UPDATE_FAILED')
+        if explicit:
+            print(json.dumps(report, ensure_ascii=False))
+        raise RuntimeError(report.get('remedy') or error)
     active = Path(report['active_toolkit'])
     python = Path(report['python'])
+    if (not report.get('active_version') or not report.get('active_revision') or not report.get('active_commit')
+            or report.get('local_ready') is not True or report.get('integrity_verified') is not True
+            or (offline and active.resolve() != root.resolve())
+            or (not offline and not local_recovery and (report.get('update_status') not in ('updated', 'current')
+                or report.get('active_commit') != report.get('latest_commit')))):
+        raise RuntimeError('TOOLKIT_ACTIVE_VERSION_UNVERIFIED')
     if not active.is_absolute() or not python.is_absolute() or not python.is_file() or not (active / 'toolkit.py').is_file():
         raise RuntimeError('TOOLKIT_ACTIVE_RUNTIME_INVALID')
     print(f'ThinkNova toolkit: {report.get("active_version", "unknown")} '
           f'{active} ({report.get("version_status", "unknown")})', file=sys.stderr)
-    if arguments == ['check-update']:
+    if offline:
+        print('Offline: verified local copy only; remote version unknown. 离线使用已验证本地版本，远端版本未知。', file=sys.stderr)
+    if explicit:
         print(json.dumps(report, ensure_ascii=False))
         return 0
-    if report.get('version_status') == 'update_available':
-        raise RuntimeError('TOOLKIT_UPDATE_REQUIRED: the newer release could not be activated')
     return subprocess.run(
         [str(python), str(active / 'toolkit.py'), *arguments], cwd=workspace,
         env=dict(os.environ, THINKNOVA_DISPATCHED_TOOLKIT=str(active.resolve())),

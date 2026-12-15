@@ -289,13 +289,22 @@ class Quality91MediaTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec('PIL'), 'PIL absent; run using the existing Python media environment')
     def test_bounded_gap_preview_then_human_recheck(self):
+        self.check_gap_preview(False)
+
+    @unittest.skipUnless(importlib.util.find_spec('PIL'), 'PIL absent')
+    def test_multiple_gaps_protect_pause_until_review(self):
+        self.check_gap_preview(True)
+
+    def check_gap_preview(self, multiple):
         from test_store_storyboard import segment
         source = Path(self.make_source())
         clips = [dict(segment(name), file=source.name, task_id=f'task_{i:012d}')
                  for i, name in enumerate(('Guest', 'Staff', 'Guest'), 1)]
+        timings = [(3, 3.5), (3.6, 4), (4.1, 5)] + ([(9, 10), (10, 11)] if multiple else [(9, 11)])
         for clip in clips:
-            clip['dialogue'].extend([dict(speaker='Staff', text=text) for text in ('Wait.', 'Here.', 'Okay.')])
-            clip['storyboard'][0]['dialogue_indexes'] = [1, 2, 3, 4]
+            lines = ['Wait.', 'Here.', 'Okay.'] + (['Thanks.'] if multiple else [])
+            clip['dialogue'].extend([dict(speaker='Staff', text=text) for text in lines])
+            clip['storyboard'][0]['dialogue_indexes'] = list(range(1, len(timings) + 1))
         path = self.root / 'job.json'
         path.write_text(json.dumps(dict(film=True, film_profile='store_v2', script_rules_revision='81',
             quality_policy_revision='91', speech_language='en', out='final.mp4', featured_service='Repair',
@@ -304,8 +313,10 @@ class Quality91MediaTests(unittest.TestCase):
 
         def inspect(file, lines, lang, ff, duration, audio, cache, task, terms, *, resume):
             rows = []
-            for i, (a, b) in enumerate([(3, 3.5), (3.6, 4), (4.1, 5), (9, 11)], 1):
+            for i, (a, b) in enumerate(timings, 1):
                 missing = task.endswith('2') and i == 2
+                if multiple:
+                    missing |= (task.endswith('2') and i == 4) or (task.endswith('3') and i == 2)
                 rows.append(dict(line=i, text=lines[i - 1]['text'], status='unmatched' if missing else 'located',
                                  source_start=None if missing else a, source_end=None if missing else b))
             return dict(status='reported', lines=rows, task_id=task, script_sha256='a'*64,
@@ -314,7 +325,7 @@ class Quality91MediaTests(unittest.TestCase):
         recognized = [SimpleNamespace(text='test', no_speech_prob=.01, words=[
             SimpleNamespace(start=t, end=t + 2, probability=.55, word='test') for t in (3, 9)])]
         with patch.object(sys, 'argv', ['assemble.py', str(path)]), \
-                patch.dict(os.environ, THINKNOVA_REVIEW_PREVIEW='1', THINKNOVA_DIALOGUE_REVIEW='null'), \
+                patch.object(os, 'environ', dict(os.environ, THINKNOVA_REVIEW_PREVIEW='1', THINKNOVA_DIALOGUE_REVIEW='null')), \
                 patch('render.shot_dialogue.inspect_source', side_effect=inspect), \
                 patch('render.check_quality91.recognize91', return_value=recognized), \
                 patch.object(assemble, 'run_delivery_check', side_effect=lambda *a: (True, [], 'none', 'fixture')), \
@@ -326,11 +337,15 @@ class Quality91MediaTests(unittest.TestCase):
             self.assertEqual(result['stage'], 'shot 2 line 2')
             self.assertEqual(result['dialogue_review']['candidate_source_seconds'], [3.5, 4.1])
             self.assertIsNone(result['source_dialogue_timing'][1]['lines'][1]['source_start'])
-            os.environ['THINKNOVA_DIALOGUE_REVIEW'] = json.dumps(dict(gap=result['dialogue_review'],
-                confirmed=True, source_start=3.6, source_end=4))
+            approvals = [dict(gap=item, confirmed=True, source_start=timings[item['line']-1][0],
+                              source_end=timings[item['line']-1][1]) for item in result['dialogue_reviews']]
+            if multiple:
+                self.assertTrue(result['silence_review'])
+                self.assertEqual([(r['gap']['clip'], r['gap']['line']) for r in approvals], [(2, 2), (2, 4), (3, 2)])
+            os.environ['THINKNOVA_DIALOGUE_REVIEW'] = json.dumps(approvals if multiple else approvals[0])
             self.assertEqual(assemble.main(), 0)
             receipt = json.loads((self.root / 'final.mp4.film.json').read_text(encoding='utf-8'))
-            self.assertEqual(receipt['confirmed_dialogue']['source_start'], 3.6)
+            self.assertEqual(receipt['confirmed_dialogue'], approvals if multiple else approvals[0])
 
     def test_actual_assembly_records_91_timeline(self):
         from PIL import Image

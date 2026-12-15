@@ -292,14 +292,21 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         options = pending.get('options', {})
         saved = pending.get('result', {})
         review_path = path.with_name('dialogue-review.json')
-        if saved.get('dialogue_review') and review_path.is_file():
-            from render.review_dialogue import confirmed_cue
+        from render.review_dialogue import pending_items, read_reviews
+        items = pending_items(saved)
+        if saved.get('silence_review') and not items and saved.get('confirmed_dialogue'):
+            dialogue_review = saved['confirmed_dialogue']
+        if items and review_path.is_file():
             try:
-                dialogue_review = json.loads(review_path.read_text(encoding='utf-8'))
-                confirmed_cue(saved['dialogue_review'], dialogue_review)
+                dialogue_review = read_reviews(review_path, items)
             except (ValueError, OSError):
                 return 2, {'error': 'FILM_DIALOGUE_REVIEW_INVALID', 'pending_receipt': str(path)}
-        elif (saved.get('dialogue_review') and state['result'].get('dialogue_review') == saved['dialogue_review']
+            if len(dialogue_review) < len(items):
+                return 2, {'error': 'FILM_DIALOGUE_REVIEW_INCOMPLETE', 'pending_receipt': str(path),
+                           'preview': str(path.with_name('preview.mp4')), 'run_id': state['run_id'],
+                           'dialogue_reviews': [item for item in items if not any(r['gap'] == item for r in dialogue_review)],
+                           'next_action': 'Continue human review using this same pending receipt.'}
+        elif (items and pending_items(state['result']) == items
               and state['result'].get('pending_receipt') == str(path)):
             # The bounded second ASR pass already ran. Reuse the verified preview until human input changes.
             return 2, {**state['result'], 'run_id': state['run_id'], 'diagnostic_events': state['events'][:50]}
@@ -312,7 +319,7 @@ def _render(root, job_path, job, recheck, state_path, atomic):
             obsolete_playback = False
         except ValueError:
             obsolete_playback = True
-        if obsolete_profile or obsolete_playback or (stale_captions and not options.get('native_audio_issues')
+        if obsolete_profile or obsolete_playback or saved.get('silence_review') or (stale_captions and not options.get('native_audio_issues')
                                 and not saved.get('native_audio_issues')):
             clips = job.get('clips', [])
             missing = [index for index, clip in enumerate(clips, 1)

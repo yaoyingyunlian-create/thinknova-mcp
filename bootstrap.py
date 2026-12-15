@@ -1,6 +1,7 @@
 """First installation and safe fast-forward toolkit updates are automatic."""
 from __future__ import annotations
 import argparse
+import hashlib
 import json
 import re
 import os
@@ -16,6 +17,16 @@ REPOSITORY = 'https://github.com/yaoyingyunlian-create/thinknova-mcp.git'
 GITEE_REPOSITORY = 'https://gitee.com/zhongjianghua_admin/thinknova-mcp.git'
 TRUSTED_ORIGINS = (REPOSITORY, 'git@github.com:yaoyingyunlian-create/thinknova-mcp.git', GITEE_REPOSITORY)
 SETUP_PHASE = 'not_started'
+
+
+class GitOwnershipError(RuntimeError):
+    def __init__(self):
+        super().__init__('GIT_DUBIOUS_OWNERSHIP: Verify the toolkit directory owner and run as that owner, '
+                         'or reinstall under your account. 请核对工具包目录归属，使用目录所有者账号运行或在本人目录重新安装。')
+
+
+class RemoteUnavailable(RuntimeError):
+    pass
 
 
 def refresh_path():
@@ -86,20 +97,26 @@ def repair_files():
         print('Restored missing toolkit files: ' + ', '.join(missing))
 
 
-def git(*args, timeout=60):
+def git(*args, timeout=60, root=None):
+    root = root or ROOT
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
-    result = subprocess.run(['git', '-c', 'core.autocrlf=false', *args], cwd=ROOT,
-                            env=env, capture_output=True, text=True, encoding='utf-8', timeout=timeout)
+    result = subprocess.run(['git', '-c', 'core.autocrlf=false', *args], cwd=root,
+                            env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
     if (result.returncode and os.name == 'nt' and args and args[0] in ('ls-remote', 'fetch')
             and re.search(r'SEC_E_NO_CREDENTIALS|schannel', result.stderr, re.I)):
         result = subprocess.run(['git', '-c', 'core.autocrlf=false', '-c', 'http.sslBackend=openssl',
-                                 '-c', 'http.sslVerify=true', *args], cwd=ROOT, env=env, capture_output=True,
+                                 '-c', 'http.sslVerify=true', *args], cwd=root, env=env, capture_output=True,
                                 text=True, encoding='utf-8', errors='replace', timeout=timeout)
-    if result.returncode: raise RuntimeError(result.stderr.strip() or 'Git command failed; update status unknown.')
+    if result.returncode:
+        if re.search(r'dubious ownership|safe\.directory|可疑的所有权', result.stderr, re.I):
+            raise GitOwnershipError()
+        raise RuntimeError('Git command failed; update status unknown.')
     return result.stdout.rstrip('\r\n')
 
 
 def check():
+    if Path(git('rev-parse', '--show-toplevel')).resolve() != ROOT.resolve():
+        raise RuntimeError('TOOLKIT_DIRECTORY_MISMATCH')
     origin = git('remote', 'get-url', 'origin')
     if origin not in TRUSTED_ORIGINS:
         raise RuntimeError('Unexpected toolkit remote; no update was applied.')
@@ -107,6 +124,8 @@ def check():
     for repository in (REPOSITORY, GITEE_REPOSITORY):
         try:
             remote = git('ls-remote', '--exit-code', repository, 'refs/heads/main', timeout=12).split()
+        except GitOwnershipError:
+            raise
         except (RuntimeError, subprocess.TimeoutExpired):
             continue
         if len(remote) != 2 or remote[1] != 'refs/heads/main' or not re.fullmatch(r'[0-9a-f]{40}', remote[0]):
@@ -115,7 +134,7 @@ def check():
                   'source': repository, 'github_verified': repository == REPOSITORY}
         print(json.dumps(result))
         return result
-    raise RuntimeError('GitHub and Gitee main branches are unavailable; update status unknown.')
+    raise RemoteUnavailable('GitHub and Gitee main branches are unavailable; update status unknown.')
 
 
 def update_blockers():
@@ -149,6 +168,8 @@ def update(confirmed=False, *, quiet=False):
     # An older mirror or divergent source may not replace the installed release.
     try:
         git('merge-base', '--is-ancestor', status['installed_commit'], status['latest_commit'])
+    except GitOwnershipError:
+        raise
     except RuntimeError as exc:
         raise RuntimeError('Toolkit source is older or divergent; update status unknown.') from exc
     git('merge', '--ff-only', status['latest_commit'])
@@ -174,15 +195,43 @@ def workspace_runtime(root, repair=False):
     python = root / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     try:
         check_args = [str(python), str(root / 'toolkit.py'), 'doctor']
-        if python.is_file() and subprocess.run(check_args, stdout=sys.stderr, timeout=100).returncode == 0:
+        probe = [str(python), '-I', '-X', 'utf8', '-c', 'import sys; print(sys.prefix)']
+        if (python.is_file() and Path(subprocess.check_output(probe, text=True, encoding='utf-8',
+                timeout=15).strip()).resolve() == (root / '.venv').resolve()
+                and subprocess.run(check_args, stdout=sys.stderr, timeout=100).returncode == 0):
             return str(python)
         if repair:
             subprocess.run([sys.executable, str(root / 'bootstrap.py'), 'setup'], check=True,
                            stdout=sys.stderr, timeout=1800)
-            return str(python)
-    except (OSError, subprocess.SubprocessError):
+            return workspace_runtime(root)
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return None
+
+
+def verified_manifest(root, expected=None):
+    from file_integrity import manifest_mismatches
+    if Path(git('rev-parse', '--show-toplevel', root=root)).resolve() != root.resolve():
+        raise RuntimeError('TOOLKIT_DIRECTORY_MISMATCH')
+    head = git('rev-parse', 'HEAD', root=root)
+    if not re.fullmatch('[0-9a-f]{40}', head) or (expected and head != expected):
+        raise RuntimeError('TOOLKIT_COMMIT_MISMATCH')
+    manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+    if (not isinstance(manifest, dict) or manifest != json.loads(git('show', 'HEAD:manifest.json', root=root))
+            or not isinstance(manifest.get('version'), str) or not manifest['version'].strip()
+            or manifest_mismatches(root, manifest)):
+        raise RuntimeError('TOOLKIT_INVALID_MANIFEST')
+    hashes = {entry['path']: entry['sha256'] for entry in manifest['files']}
+    digest = hashlib.sha256(json.dumps(hashes, separators=(',', ':')).encode('utf-8')).hexdigest()
+    if digest != manifest.get('revision') or not {'bootstrap.py', 'toolkit.py', 'workspace_launcher.py'} <= hashes.keys():
+        raise RuntimeError('TOOLKIT_INVALID_MANIFEST')
+    return dict(active_toolkit=str(root), active_commit=head, active_version=manifest['version'],
+                active_revision=digest, integrity_verified=True)
+
+
+def blocked(error, **details):
+    return {'status': 'blocked', 'version_status': 'unknown', 'local_ready': False,
+            'update_status': 'failed', 'error': error, **details}
 
 
 def workspace_update(workspace):
@@ -190,29 +239,38 @@ def workspace_update(workspace):
     try:
         with contextlib.redirect_stdout(sys.stderr):
             remote = update(quiet=True)
-        from file_integrity import manifest_mismatches
-        manifest = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))
-        if not manifest_mismatches(ROOT, manifest):
-            python = workspace_runtime(ROOT, repair=not remote['update_available'])
-            if python:
-                return {'status': 'ready', 'version_status': 'current', 'active_toolkit': str(ROOT),
-                        'python': python, 'source': remote['source'], 'active_commit': remote['latest_commit'],
-                        'recovery': 'fast_forward' if remote['update_available'] else 'current'}
+        verified = verified_manifest(ROOT, remote['latest_commit'])
+        python = workspace_runtime(ROOT, repair=not remote['update_available'])
+        if python:
+            return {**verified, 'status': 'ready', 'local_ready': True, 'version_status': 'current',
+                    'update_status': 'updated' if remote['update_available'] else 'current',
+                    'python': python, 'source': remote['source'], 'latest_commit': remote['latest_commit'],
+                    'recovery': 'fast_forward' if remote['update_available'] else 'current'}
+    except GitOwnershipError as exc:
+        return blocked('GIT_DUBIOUS_OWNERSHIP', remedy=str(exc))
+    except RemoteUnavailable:
+        report = recovery_report(workspace, offline=True)
+        return {**report, 'status': 'blocked', 'update_status': 'failed',
+                'error': report.get('error', 'TOOLKIT_REMOTE_UNKNOWN')}
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         pass
-    return recovery_report(workspace)
+    report = recovery_report(workspace)
+    if report.get('recovery') == 'clean_copy' and report['version_status'] == 'current':
+        return report
+    return {**report, 'status': 'blocked', 'update_status': 'failed',
+            'error': report.get('error', 'TOOLKIT_UPDATE_FAILED')}
 
 
 def install_workspace_entry(workspace, report):
     from workspace_launcher import install
     root = Path(report['active_toolkit'])
-    manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+    verified = verified_manifest(root, report['active_commit'])
+    if any(report.get(key) != value for key, value in verified.items()):
+        raise RuntimeError('TOOLKIT_ACTIVATION_MISMATCH')
     launcher = install(workspace, root)
     write_workspace_json(workspace / '.thinknova-toolkit.json',
                          {'toolkit': str(root), 'python': report['python']})
     report['launcher'] = str(launcher)
-    report['active_version'] = manifest['version']
-    report['active_revision'] = manifest.get('revision')
 
 
 def preserve_customer_state(source, candidate):
@@ -264,17 +322,33 @@ def remove_failed_candidate(candidate, parent):
     shutil.rmtree(candidate, onerror=retry_readonly)
 
 
-def recovery_report(workspace):
+def recovery_report(workspace, *, offline=False):
+    try:
+        return _recover(workspace, offline)
+    except GitOwnershipError as exc:
+        return blocked('GIT_DUBIOUS_OWNERSHIP', remedy=str(exc))
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return blocked('TOOLKIT_LOCAL_VERIFICATION_FAILED')
+
+
+def _recover(workspace, offline):
     import tempfile
     from file_integrity import manifest_mismatches
 
     def failures(root):
         try:
-            return manifest_mismatches(root, json.loads((root / 'manifest.json').read_text(encoding='utf-8')))
-        except (OSError, ValueError, TypeError, KeyError):
-            return ['manifest.json']
+            verified_manifest(root)
+            return []
+        except GitOwnershipError:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            try:
+                return manifest_mismatches(root, json.loads((root / 'manifest.json').read_text(encoding='utf-8'))) or ['manifest.json']
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                return ['manifest.json']
 
-    report = {'status': 'blocked', 'version_status': 'unknown', 'active_toolkit': None}
+    report = {'status': 'blocked', 'version_status': 'unknown', 'active_toolkit': None,
+              'local_ready': False, 'update_status': 'failed'}
     mismatches = failures(ROOT)
     report['missing'] = [name for name in mismatches if not (ROOT / name).is_file()]
     report['integrity_mismatches'] = mismatches
@@ -283,30 +357,38 @@ def recovery_report(workspace):
         substantive = set(git('diff', 'HEAD', '--ignore-cr-at-eol', '--name-only', '-z').split('\0'))
         report['source_changes'] = sorted(substantive - {''} - set(report['missing']))
         report['line_ending_changes'] = [name for name in changed if name and name not in substantive]
+    except GitOwnershipError:
+        raise
     except (OSError, RuntimeError, subprocess.SubprocessError):
         report['git_status'] = 'unknown'
     try:
         import contextlib
         with contextlib.redirect_stdout(sys.stderr):
+            if offline:
+                raise RemoteUnavailable()
             remote = check()
-        report.update(source=remote['source'], active_commit=remote['installed_commit'])
+        report.update(source=remote['source'], latest_commit=remote['latest_commit'])
         report['version_status'] = 'update_available' if remote['update_available'] else 'current'
         if remote['update_available']:
             try:
                 git('merge-base', '--is-ancestor', remote['latest_commit'], remote['installed_commit'], timeout=10)
+            except GitOwnershipError:
+                raise
             except (RuntimeError, subprocess.SubprocessError):
                 pass
             else:
                 # A stale mirror is not an upgrade; keep any verified newer local installation.
                 remote = None
                 report['version_status'] = 'unknown'
-    except (OSError, RuntimeError, subprocess.SubprocessError):
+    except RemoteUnavailable:
         remote = None
 
     if not mismatches and not (remote and remote['update_available']):
-        python = workspace_runtime(ROOT, repair=True)
+        python = workspace_runtime(ROOT, repair=bool(remote))
         if python:
-            return {**report, 'status': 'ready', 'active_toolkit': str(ROOT), 'python': python}
+            verified = verified_manifest(ROOT, remote['latest_commit'] if remote else None)
+            return {**report, **verified, 'status': 'ready' if remote else 'local_only',
+                    'update_status': 'current' if remote else 'unknown', 'local_ready': True, 'python': python}
         return {**report, 'error': 'TOOLKIT_LOCAL_RUNTIME_NOT_READY'}
 
     if remote:
@@ -335,9 +417,7 @@ def recovery_report(workspace):
                 subprocess.run(['git', '-c', 'http.sslBackend=openssl', '-c', 'http.sslVerify=true', *clone],
                                env=env, capture_output=True, check=True, timeout=120)
             report['recovery_stage'] = 'integrity'
-            head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=candidate, timeout=15).decode().strip()
-            if head != remote['latest_commit'] or failures(candidate):
-                raise RuntimeError('TOOLKIT_CANDIDATE_INTEGRITY_FAILED')
+            verified_manifest(candidate, remote['latest_commit'])
             report['recovery_stage'] = 'setup'
             setup_result = subprocess.run([sys.executable, str(candidate / 'bootstrap.py'), 'setup', '--json'],
                                           capture_output=True, timeout=1800)
@@ -360,9 +440,11 @@ def recovery_report(workspace):
             python = workspace_runtime(candidate)
             if not python:
                 raise RuntimeError('TOOLKIT_LOCAL_RUNTIME_NOT_READY')
-            return {**report, 'status': 'ready', 'active_toolkit': str(candidate), 'version_status': 'current',
-                    'active_commit': head, 'recovery': 'clean_copy', 'recovery_stage': 'complete', 'python': python}
-        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            return {**report, **verified_manifest(candidate, remote['latest_commit']),
+                    'status': 'ready', 'local_ready': True, 'version_status': 'current',
+                    'update_status': 'updated' if remote['update_available'] else 'current',
+                    'recovery': 'clean_copy', 'recovery_stage': 'complete', 'python': python}
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             report['recovery'] = 'clean_copy_failed'
             reason = str(exc)
             if reason.startswith('TOOLKIT_CUSTOMER_STATE_'):
@@ -373,10 +455,13 @@ def recovery_report(workspace):
                     remove_failed_candidate(candidate, candidate_parent)
                 except OSError:
                     report['candidate_cleanup'] = 'failed'
+            if isinstance(exc, GitOwnershipError):
+                raise
     if not mismatches:
         python = workspace_runtime(ROOT)
         if python:
-            return {**report, 'status': 'ready', 'active_toolkit': str(ROOT), 'python': python}
+            return {**report, **verified_manifest(ROOT), 'local_ready': True, 'python': python,
+                    'error': 'TOOLKIT_UPDATE_REQUIRED'}
         return {**report, 'error': 'TOOLKIT_LOCAL_RUNTIME_NOT_READY'}
     report['error'] = ('TOOLKIT_CLEAN_COPY_' + report['recovery_stage'].upper() + '_FAILED'
                        if report.get('recovery_stage') else 'TOOLKIT_INTEGRITY_RECOVERY_REQUIRED')
@@ -444,14 +529,34 @@ def main():
                     active = ROOT
                 if active == ROOT:
                     report = recovery_report(workspace) if args.command == 'recover' else workspace_update(workspace)
-                    if report['status'] == 'ready':
+                    usable = report['status'] == 'ready' or (args.command == 'recover' and report['status'] == 'local_only')
+                    if usable:
                         install_workspace_entry(workspace, report)
                     else:
                         write_workspace_json(workspace / 'thinknova-recovery.json', report)
                     print(json.dumps(report, ensure_ascii=False))
-                    return 0 if report['status'] == 'ready' else 2
-            return subprocess.run([sys.executable, str(active / 'bootstrap.py'), args.command,
-                                   '--workspace', str(workspace), '--json'], cwd=workspace).returncode
+                    return 0 if usable else 2
+            # A legacy workspace pointer may still dispatch a bootstrap that returns 0 for unknown versions.
+            result = subprocess.run([sys.executable, str(active / 'bootstrap.py'), args.command,
+                                     '--workspace', str(workspace), '--json'], cwd=workspace,
+                                    stdout=subprocess.PIPE, encoding='utf-8',
+                                    env=dict(os.environ, PYTHONIOENCODING='utf-8'))
+            try:
+                report = json.loads(result.stdout)
+            except ValueError:
+                report = None
+            if not isinstance(report, dict):
+                report = blocked('TOOLKIT_INVALID_UPDATE_REPORT')
+            if not result.returncode and not (
+                    report.get('local_ready') is True and report.get('integrity_verified') is True
+                    and ((report.get('status') == 'ready' and report.get('version_status') == 'current'
+                          and report.get('update_status') in ('updated', 'current')
+                          and report.get('active_commit') and report['active_commit'] == report.get('latest_commit'))
+                         or (args.command == 'recover' and report.get('status') == 'local_only'
+                             and report.get('update_status') == 'unknown'))):
+                report = blocked('TOOLKIT_ACTIVE_VERSION_UNVERIFIED')
+            print(json.dumps(report, ensure_ascii=False))
+            return result.returncode or (2 if report.get('status') == 'blocked' else 0)
         elif args.command == 'check': check()
         elif args.command == 'prepare-update': prepare_legacy_update()
         return 0
