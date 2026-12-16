@@ -11,6 +11,124 @@ from local_state import state_lock
 
 
 class FilmRecoveryTests(unittest.TestCase):
+    def fixture(self, root):
+        path = root / 'job.json'
+        job = dict(film=True, quality_policy_revision='91', project_key='store_1', script_rules_revision='81',
+                   clips=[dict(file='source.mp4', task_id='task_123456abcdef', text='private dialogue')])
+        path.write_text(json.dumps(job), encoding='utf-8')
+        (root / 'source.mp4').write_bytes(b'source')
+        (root / 'manifest.json').write_text('{"version":"v3.1.83"}', encoding='utf-8')
+        return path, job
+
+    def test_local_recheck_budget_and_task_events(self):
+        for report, reason in [
+            (dict(error='CHECK_FAILED', diagnostics=[dict(code='FILM_CAPTION_ALIGNMENT_PENDING', clip=1)],
+                  missing_caption_lines=[dict(clip=1)]), 'CAPTION_ALIGNMENT'),
+            (dict(error='LOCAL_RENDER_FAILED', stage='joining', failure='FileNotFoundError'), 'TEMP_MISSING'),
+            (dict(error='FILM_RENDER_REPORT_UNAVAILABLE'), 'ASSEMBLY_INTERRUPTED'),
+            (dict(error='FILM_91_SILENCE_REMAINS', silence_edit={'clips': [[]]}), 'SILENCE_TRIM'),
+        ]:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path, job = self.fixture(root)
+                failure = subprocess.CompletedProcess([], 2, json.dumps(report))
+                with patch('film_recovery.subprocess.run', return_value=failure) as run:
+                    self.assertEqual(render_film(root, path, job)[0], 2)
+                    self.assertEqual(run.call_count, 2)
+                    self.assertEqual(run.call_args.args[0][2:], [str(path), '--json'])
+                    self.assertEqual(run.call_args.kwargs['env']['THINKNOVA_RESUME_CAPTIONS'], '1')
+                    events = pending_events(path)
+                    self.assertEqual(events[2]['code'], 'FILM_AUTO_' + reason)
+                    self.assertEqual((events[2]['stage'], events[2]['outcome']), ('recheck', 'started'))
+                    self.assertEqual(events[-1]['outcome'], 'failed')
+                    self.assertTrue(all(e['task_no'] == 'task_123456abcdef' and e['project_key'] == 'store_1'
+                                        and e['toolkit_version'] == 'v3.1.83' and e['rule_version'] == '81' for e in events))
+                    self.assertNotIn('private dialogue', json.dumps(events))
+                    pending_events(path, {e['event_id'] for e in events})
+                    render_film(root, path, job)
+                    self.assertEqual(run.call_count, 2)
+                    state = json.loads((root / '.job.json.film-state.json').read_text(encoding='utf-8'))
+                    claim, = state['automatic_rechecks'].values()
+                    self.assertEqual(claim['source_sha256'], [hashlib.sha256(b'source').hexdigest()])
+                    self.assertEqual(claim['run_id'], events[0]['run_id'])
+                    self.assertEqual(len(claim['script_sha256']), 64)
+                    (root / 'source.mp4').write_bytes(b'other')
+                    render_film(root, path, job)
+                    (root / 'source.mp4').write_bytes(b'source')
+                    render_film(root, path, job)
+                    self.assertEqual(run.call_count, 5)
+
+    def test_changed_inputs_and_disabled_recheck_stop_before_retry(self):
+        for change in ('source', 'script', 'disabled', 'wrong_run'):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path, job = self.fixture(root)
+                if change == 'disabled':
+                    job['repair_policy'] = {'recheck': False}
+                if change == 'wrong_run':
+                    job['film_run_id'] = '0' * 32
+                path.write_text(json.dumps(job), encoding='utf-8')
+
+                def interrupt(*args, **kwargs):
+                    if change == 'source':
+                        (root / 'source.mp4').write_bytes(b'changed')
+                    if change == 'script':
+                        path.write_text('{}', encoding='utf-8')
+                    return subprocess.CompletedProcess([], 2, '{"error":"FILM_CHECK_TIMEOUT"}')
+
+                with patch('film_recovery.subprocess.run', side_effect=interrupt) as run:
+                    self.assertEqual(render_film(root, path, job)[0], 2)
+                    run.assert_called_once()
+
+    def test_concurrent_callers_share_one_recheck(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, job = self.fixture(root)
+            entered, release = Event(), Event()
+
+            def render(*args, **kwargs):
+                if kwargs['env']['THINKNOVA_RESUME_CAPTIONS'] == '0':
+                    return subprocess.CompletedProcess([], 2, '{"error":"FILM_CHECK_TIMEOUT"}')
+                entered.set()
+                self.assertTrue(release.wait(4))
+                return subprocess.CompletedProcess([], 0, '{"machine_check":"pass"}')
+
+            with patch('film_recovery.subprocess.run', side_effect=render) as run, ThreadPoolExecutor(2) as pool:
+                first = pool.submit(render_film, root, path, job)
+                self.assertTrue(entered.wait(3))
+                second = pool.submit(render_film, root, path, job)
+                release.set()
+                self.assertEqual(first.result(), second.result())
+                self.assertEqual(run.call_count, 2)
+
+    def test_no_automatic_review_override(self):
+        for extra in [dict(dialogue_review={'clip': 1}), dict(native_audio_issues=[1]),
+                      dict(diagnostics=[dict(code='FILM_91_ASR_UNVERIFIED')]),
+                      dict(silence_edit={'clips': [[{'reasons': ['visual_action']}]]})]:
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path, job = self.fixture(root)
+                report = dict(error='FILM_91_SILENCE_REMAINS', **extra)
+                with patch('film_recovery.subprocess.run', return_value=subprocess.CompletedProcess([], 2, json.dumps(report))) as run:
+                    self.assertEqual(render_film(root, path, job)[0], 2)
+                    self.assertEqual(run.call_count, 1)
+
+    def test_interrupted_original_and_interrupted_retry_are_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, job = self.fixture(root)
+            with patch('film_recovery.subprocess.run', side_effect=KeyboardInterrupt) as run:
+                for _ in range(2):
+                    with self.assertRaises(KeyboardInterrupt):
+                        render_film(root, path, job)
+                for _ in range(2):
+                    self.assertEqual(render_film(root, path, job)[0], 2)
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual([e['code'] for e in pending_events(path) if e['outcome'] == 'started'],
+                                 ['', 'FILM_AUTO_ASSEMBLY_INTERRUPTED'])
+
     def test_interrupted_human_review_resumes_at_unconfirmed_line(self):
         from render.review_dialogue import main, read_reviews
         with tempfile.TemporaryDirectory() as folder:
@@ -117,6 +235,20 @@ class FilmRecoveryTests(unittest.TestCase):
             last = second['diagnostic_events'][-1]
             self.assertEqual((last['stage'], last['outcome'], last['code']), ('delivery', 'passed', 'FILM_DELIVERED'))
             self.assertEqual(len(call('film-events', job, '--ack', last['event_id'])['events']), 2)
+            with patch('toolkit.film_review', return_value={'status': 'awaiting_review', 'delivery_status': 'delivered',
+                                                           'sha256': 'a' * 64}):
+                self.assertEqual(len(call('film', job)['diagnostic_events']), 2)
+            for stage in ('writing', 'rule_check', 'publication'):
+                result = call('film-events', job, '--record-stage', stage, '--outcome', 'passed',
+                              '--project-key', 'shop_1', '--met-count', '999', '--unmet-count', '0', '--unknown-count', '1')
+                item = result['events'][-1]
+                self.assertEqual((item['stage'], item['met_count'], item['unmet_count'], item['unknown_count']),
+                                 (stage, 999, 0, 1))
+            self.assertEqual(len(call('film-events', job, '--legacy', '--ack', item['event_id'])['events']), 2)
+            for invalid in ('-1', '1000'):
+                self.assertIn('error', call('film-events', job, '--record-stage', 'rule_check', '--outcome', 'passed',
+                                            '--met-count', invalid))
+            self.assertEqual(len(call('film-events', job)['events']), 5)
 
     def test_denial_survives_ack_and_only_suppresses_matching_scope(self):
         from film_recovery import record_external_event, denied_request

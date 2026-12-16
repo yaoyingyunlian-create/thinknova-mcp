@@ -15,11 +15,24 @@ from local_state import LocalStateBusy, state_lock
 TRANSIENT = {'FILM_CHECK_TIMEOUT', 'CONTACT_SHEET_FAILED', 'SPEECH_CHECK_PENDING', 'FILM_PACE_UNAVAILABLE'}
 CAPTION = {'FILM_CAPTIONS_REQUIRED', 'FILM_SUBTITLE_SPLIT_REQUIRED', 'FILM_DIALOGUE_CHECK_PENDING'}
 RECOVERY_ACTIONS = {'captions': 'THINKNOVA_FILM_REPAIR_CAPTIONS', 'recheck': 'THINKNOVA_FILM_REPAIR_RECHECK'}
+EXTRA_STAGES = ('writing', 'rule_check', 'publication')
+STAGES = ('preflight', 'generation', 'download', 'assembly', 'quality', 'captions', 'recheck', 'delivery') + EXTRA_STAGES
+COUNTS = ('met_count', 'unmet_count', 'unknown_count')
+PROJECT = re.compile('[a-z][a-z0-9_-]{0,47}')
 
 
 def rule_version(job):
     value = str(job.get('script_rules_revision') or job.get('film_rules_revision') or job.get('film_schema_version') or 'default')
     return value if re.fullmatch(r'[A-Za-z0-9_.-]{1,32}', value) else 'default'
+
+
+def clip_task(job, segment):
+    clips = job.get('clips')
+    if isinstance(clips, list) and type(segment) is int and 1 <= segment <= len(clips):
+        clip = clips[segment - 1]
+        task = clip.get('task_id') if isinstance(clip, dict) else None
+        if isinstance(task, str) and re.fullmatch(r'task_[a-f0-9]{12}', task):
+            return task
 
 
 def failure_codes(report):
@@ -78,9 +91,14 @@ def film_run_id(job_path):
             return run_id
 
 
-def record_external_event(root, job_path, stage, outcome, code, task_no=None, *, segment=None, fingerprint=None):
+def record_external_event(root, job_path, stage, outcome, code, task_no=None, *, segment=None, fingerprint=None,
+                          project_key=None, met_count=None, unmet_count=None, unknown_count=None):
     from automation import atomic
-    if stage not in ('preflight', 'generation', 'download', 'assembly', 'quality', 'captions', 'recheck', 'delivery') or outcome not in ('started', 'passed', 'failed'):
+    if stage not in STAGES or outcome not in ('started', 'passed', 'failed'):
+        raise ValueError('FILM_EVENT_INVALID')
+    counts = {k: v for k, v in zip(COUNTS, (met_count, unmet_count, unknown_count)) if v is not None}
+    if (any(type(v) is not int or not 0 <= v <= 999 for v in counts.values())
+            or project_key is not None and (not isinstance(project_key, str) or not PROJECT.fullmatch(project_key))):
         raise ValueError('FILM_EVENT_INVALID')
     if not re.fullmatch(r'[A-Z0-9_]{0,64}', code) or (outcome == 'failed' and not code):
         raise ValueError('FILM_EVENT_INVALID')
@@ -94,8 +112,11 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
             state = {'run_id': uuid.uuid4().hex, 'events': []}
         version = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['version']
         previous_failure = state.get('last_failure_event_id')
-        event_id = (hashlib.sha256(json.dumps([state['run_id'], stage, outcome, code, task_no, segment, fingerprint,
-                                              previous_failure if outcome != 'failed' else None]).encode()).hexdigest()[:32]
+        identity = [state['run_id'], stage, outcome, code, task_no, segment, fingerprint,
+                    previous_failure if outcome != 'failed' else None]
+        if counts or project_key:
+            identity.extend([project_key, counts])
+        event_id = (hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:32]
                     if fingerprint else uuid.uuid4().hex)
         if (fingerprint and outcome == 'failed'
                 and code in ('MCP_REFERENCE_NOT_AUTHORIZED','MCP_PROJECT_REFERENCE_NOT_AUTHORIZED','CLIENT_APPROVAL_DENIED')):
@@ -103,15 +124,26 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
             if fingerprint in denied:
                 return
             denied.append(fingerprint)
-        if event_id == previous_failure or any(event['event_id'] == event_id for event in state['events']):
+        if event_id in (previous_failure, state.get('last_delivery_event_id')) or any(event['event_id'] == event_id for event in state['events']):
             return
         try:
             versioned_job = json.loads(job_path.read_text(encoding='utf-8-sig'))
             revision = rule_version(versioned_job) if isinstance(versioned_job, dict) else 'default'
+            if isinstance(versioned_job, dict) and not project_key:
+                key = versioned_job.get('project_key')
+                if isinstance(key, str) and PROJECT.fullmatch(key):
+                    project_key = key
+            if isinstance(versioned_job, dict) and not task_no:
+                if stage == 'delivery' and isinstance(versioned_job.get('clips'), list) and len(versioned_job['clips']) == 1:
+                    segment = 1
+                task_no = clip_task(versioned_job, segment)
         except (OSError, ValueError):
             revision = 'default'
         item = {'event_id': event_id, 'run_id': state['run_id'], 'stage': stage,
                 'outcome': outcome, 'code': code, 'toolkit_version': version, 'rule_version': revision, 'occurred_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+        item.update(counts)
+        if project_key:
+            item['project_key'] = project_key
         if task_no:
             item['task_no'] = task_no
         if segment is not None:
@@ -119,6 +151,8 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
                 raise ValueError('FILM_EVENT_INVALID')
             item['segment'] = segment
         state['events'].append(item)
+        if fingerprint and stage == 'delivery' and outcome == 'passed':
+            state['last_delivery_event_id'] = event_id
         if outcome == 'failed':
             state['last_failure_event_id'] = event_id
         atomic(state_path, state)
@@ -132,16 +166,21 @@ def denied_request(job_path, fingerprint):
         return fingerprint in json.loads(path.read_text(encoding='utf-8')).get('denied_requests', [])
 
 
-def pending_events(job_path, acknowledged=()):
+def pending_events(job_path, acknowledged=(), *, legacy=False):
     from automation import atomic
     state_path = job_path.with_name('.' + job_path.name + '.film-state.json')
     with state_lock(state_path):
         if not state_path.is_file():
             return []
         state = json.loads(state_path.read_text(encoding='utf-8'))
+        if legacy:
+            acknowledged = set(acknowledged) - {e['event_id'] for e in state['events'] if e['stage'] in EXTRA_STAGES}
         if acknowledged:
             state['events'] = [event for event in state['events'] if event['event_id'] not in acknowledged]
             atomic(state_path, state)
+        if legacy:
+            return [{k: v for k, v in e.items() if k not in (*COUNTS, 'project_key')}
+                    for e in state['events'] if e['stage'] not in EXTRA_STAGES][:50]
         return state['events'][:50]
 
 
@@ -153,6 +192,30 @@ def delivery_context(job_path, digest):
         except FileNotFoundError:
             return digest[:32], []
         return state['run_id'], state['events'][:50]
+
+
+def source_retry(report, job):
+    """Only local, repeatable assembly work. Never infer consent from a failed check."""
+    from quality_policy import silence91
+    codes = failure_codes(report)
+    if 'FILM_CAPTION_ALIGNMENT_PENDING' in codes and codes <= {'FILM_CAPTION_ALIGNMENT_PENDING', 'SPEECH_CHECK_PENDING'}:
+        return 'FILM_AUTO_CAPTION_ALIGNMENT'
+    if silence91(job) and codes == {'FILM_91_SILENCE_REMAINS'}:
+        for gaps in (report.get('silence_edit') or {}).get('clips', []):
+            for gap in gaps:
+                if set(gap.get('reasons', [])) - {'within_edit_target'}:
+                    return None
+        return 'FILM_AUTO_SILENCE_TRIM'
+    if codes in ({'FILM_CHECK_TIMEOUT'}, {'FILM_RENDER_REPORT_UNAVAILABLE'}):
+        return 'FILM_AUTO_ASSEMBLY_INTERRUPTED'
+    stage = str(report.get('stage', ''))
+    if stage.startswith(('shot ', 'cutaway ', 'joining', 'loudness', 'render', 'normalize', 'subs', 'burning subtitles')):
+        if codes == {'LOCAL_RENDER_FAILED'} and report.get('failure') == 'FileNotFoundError':
+            return 'FILM_AUTO_TEMP_MISSING'
+        if (codes == {'LOCAL_RENDER_FAILED'} and report.get('failure') in ('InterruptedError', 'TimeoutExpired')
+                or not codes and str(report.get('error', '')).startswith('ffmpeg failed at: ' + stage)):
+            return 'FILM_AUTO_ASSEMBLY_INTERRUPTED'
+    return None
 
 
 def _render(root, job_path, job, recheck, state_path, atomic):
@@ -170,23 +233,52 @@ def _render(root, job_path, job, recheck, state_path, atomic):
     media_job = {key: value for key, value in job.items()
                  if key not in ('platforms', 'cover')}
     digest = hashlib.sha256(json.dumps([toolkit_version, media_job], sort_keys=True).encode())
-    for entry in [job.get('music'), job.get('srt'), *(clip.get('file') for clip in job.get('clips', [])),
+    clips = job.get('clips', [])
+    sources = {}
+    for entry in [job.get('music'), job.get('srt'), *(clip.get('file') for clip in clips),
                   *(clip.get('cutaway', {}).get('file') for clip in job.get('clips', []) if isinstance(clip.get('cutaway'), dict))]:
         if isinstance(entry, str):
             path = job_path.parent / entry
-            digest.update(sha256(path).encode() if path.is_file() else b'missing')
+            sources[entry] = sha256(path) if path.is_file() else None
+            digest.update((sources[entry] or 'missing').encode())
     if job.get('film_form') == 'music_brand':
         for entry in [(job.get('event_promo') or {}).get('logo_file'),
                       *(item.get('file') for clip in job.get('clips', []) for item in clip.get('product_overlays', []))]:
             if entry:
                 path = job_path.parent / entry
-                digest.update(sha256(path).encode() if path.is_file() else b'missing')
+                sources[entry] = sha256(path) if path.is_file() else None
+                digest.update((sources[entry] or 'missing').encode())
     fingerprint = digest.hexdigest()
+    script = [{k: c[k] for k in ('dialogue', 'text', 'subs', 'subs2', 'storyboard') if k in c} for c in clips]
+    binding = {'run_id': state['run_id'], 'source_sha256': [sources.get(c.get('file')) for c in clips],
+               'script_sha256': hashlib.sha256(json.dumps([script, sources.get(job.get('srt'))],
+                                                          sort_keys=True).encode()).hexdigest()}
+    retry_key = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+    attempts = state.setdefault('automatic_rechecks', {})
+    job_hash = sha256(job_path) if job_path.is_file() else None
+
+    def originals_intact():
+        try:
+            return (clips and all(binding['source_sha256']) and job_hash and job_path.is_file()
+                    and sha256(job_path) == job_hash and job.get('film_run_id', state['run_id']) == state['run_id']
+                    and all(value and (job_path.parent / name).is_file() and sha256(job_path.parent / name) == value
+                            for name, value in sources.items()))
+        except OSError:
+            return False
+
     if state.get('input_digest') != fingerprint:
-        state.update(input_digest=fingerprint, repairs=[], code=None, result={}, operation=None)
+        state.update(input_digest=fingerprint, repairs=[], code=None, result={}, operation=None, manual_result=False)
     revision = rule_version(job)
 
     def event(stage, outcome, code='', details=None):
+        details = dict(details or {})
+        project = job.get('project_key')
+        if isinstance(project, str) and PROJECT.fullmatch(project):
+            details['project_key'] = project
+        segment = details.get('segment', 1 if len(clips) == 1 else None)
+        task = clip_task(job, segment)
+        if task:
+            details.update(segment=segment, task_no=task)
         event_id = uuid.uuid4().hex
         if outcome == 'failed':
             state['last_failure_event_id'] = event_id
@@ -204,7 +296,7 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         try:
             process = subprocess.run([sys.executable, str(root / 'render' / 'assemble.py'), *operation['args'], '--json'],
                 cwd=job_path.parent, env=dict(os.environ, THINKNOVA_REVIEW_PREVIEW='1', THINKNOVA_RENDER_CHECKPOINT=str(checkpoint),
-                                              THINKNOVA_RESUME_CAPTIONS='1' if recheck else '0',
+                                              THINKNOVA_RESUME_CAPTIONS='1' if operation.get('resume', recheck) else '0',
                                               THINKNOVA_DIALOGUE_REVIEW=json.dumps(operation.get('dialogue_review'))),
                 stdout=subprocess.PIPE, stderr=sys.stderr, encoding='utf-8', errors='replace', timeout=1800)
             report = json.loads(process.stdout)
@@ -217,8 +309,10 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         return 2, {'error': 'FILM_RENDER_REPORT_UNAVAILABLE'}
 
     def record(code, report, stage):
-        state.update(code=code, result=report, operation=None)
+        state.update(code=code, result=report, manual_result=state['operation'].get('manual', recheck), operation=None)
         codes = sorted(failure_codes(report)) if code else []
+        if code and not codes and str(report.get('error', '')).startswith('ffmpeg failed at:'):
+            codes = ['LOCAL_RENDER_FAILED']
         for reason in (codes or ['FILM_CHECK_FAILED' if code else '']):
             matches = [item for item in report.get('diagnostics', [])
                        if isinstance(item, dict) and item.get('code') == reason] if code else []
@@ -232,6 +326,9 @@ def _render(root, job_path, job, recheck, state_path, atomic):
                         fault_stage = 'captions'
                 details = {}
                 clip, task = diagnostic.get('clip'), diagnostic.get('task_no')
+                shot = re.match(r'^(?:shot|cutaway) (\d{1,3})\b', str(report.get('stage', '')))
+                if clip is None and shot and int(shot[1]) <= len(clips):
+                    clip = int(shot[1])
                 if type(clip) is int and 1 <= clip <= 200:
                     details['segment'] = clip
                 if isinstance(task, str) and re.fullmatch(r'task_[a-f0-9]{12}', task):
@@ -244,11 +341,18 @@ def _render(root, job_path, job, recheck, state_path, atomic):
                         details.update(start_ms=start, end_ms=end)
                 event(fault_stage, 'failed' if code else 'passed', reason if code else '', details)
 
-    def run_stage(stage, args):
-        state['operation'] = {'id': uuid.uuid4().hex, 'stage': stage, 'args': args}
+    def run_stage(stage, args, reason=''):
+        state['operation'] = {'id': uuid.uuid4().hex, 'stage': stage, 'args': args,
+                              'resume': bool(recheck or reason), 'manual': recheck, 'automatic': reason}
         if dialogue_review:
             state['operation']['dialogue_review'] = dialogue_review
-        event(stage, 'started')
+        details = {}
+        if reason:
+            affected = {d['clip'] for d in state['result'].get('diagnostics', [])
+                        if isinstance(d, dict) and type(d.get('clip')) is int and 1 <= d['clip'] <= min(200, len(clips))}
+            if len(affected) == 1:
+                details['segment'] = affected.pop()
+        event(stage, 'started', reason, details)
         return resume_stage()
 
     def resume_stage():
@@ -262,8 +366,17 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         (job_path.parent / ('.film-render-' + operation['id'] + '.json')).unlink(missing_ok=True)
         return code, checked
 
-    if state.get('operation'):
-        code, result = resume_stage()
+    operation = state.get('operation')
+    if operation:
+        checkpoint = job_path.parent / ('.film-render-' + operation['id'] + '.json')
+        with state_lock(checkpoint, timeout=0):
+            interrupted = not checkpoint.is_file() and operation.get('manual') is False
+        if interrupted:
+            # No child or committed report. Consume the original attempt, never replay a claimed retry.
+            code, result = 2, {**state['result'], 'error': 'FILM_RENDER_REPORT_UNAVAILABLE'}
+            record(code, result, operation['stage'])
+        else:
+            code, result = resume_stage()
     elif recheck and not requested_receipt and store_film and silence91(job):
         if state.get('code') == 0:
             return 0, {**state['result'], 'run_id': state['run_id'], 'diagnostic_events': state['events'][:50]}
@@ -336,28 +449,38 @@ def _render(root, job_path, job, recheck, state_path, atomic):
     else:
         code, result = state['code'], state['result']
     repair_policy = job.get('repair_policy') or {}
-    for _ in range(2):
-        if not code or len(state['repairs']) >= 2:
-            break
+    if (not recheck and code and not state['repairs'] and retry_key not in attempts
+            and not state.get('manual_result') and not state.get('operation')
+            and not any(result.get(k) for k in ('native_audio_issues', 'dialogue_review', 'dialogue_reviews',
+                                                'confirmed_dialogue', 'review_required'))
+            and repair_policy.get('recheck') is not False and os.environ.get(RECOVERY_ACTIONS['recheck'], '1') != '0'):
         codes = failure_codes(result)
         repair = None
+        reason = source_retry(result, job)
         receipt = result.get('pending_receipt')
         if codes and codes <= TRANSIENT and isinstance(receipt, str):
-            path = Path(receipt).resolve()
-            if job_path.parent in path.parents and path.name == 'preview.mp4.film.json' and path.is_file():
-                repair, args = 'recheck', ['--recheck', str(path)]
-        elif codes & CAPTION and not result.get('missing_caption_lines') and os.environ.get(RECOVERY_ACTIONS['captions'], '1') != '0':
+            path = (job_path.parent / receipt).resolve()
+            reason = None
+            if job_path.parent in path.parents and path.name == 'preview.mp4.film.json' and path.parent.name.startswith('film_pending_'):
+                if path.is_file() and (not clips or path.with_name('preview.mp4').is_file()):
+                    reason, repair, args = 'FILM_AUTO_PREVIEW_CHECK', 'recheck', ['--recheck', str(path)]
+                else:
+                    reason = 'FILM_AUTO_TEMP_MISSING'
+        captions = repair_policy.get('captions') is not False and os.environ.get(RECOVERY_ACTIONS['captions'], '1') != '0'
+        if reason and not repair and (captions or reason != 'FILM_AUTO_CAPTION_ALIGNMENT') and originals_intact():
+            repair, args = 'recheck', [str(job_path)]
+        elif codes and codes <= CAPTION and captions and not result.get('missing_caption_lines') and originals_intact():
             revised = caption_repair(job)
             if revised:
                 candidate = job_path.with_name('.' + job_path.name + '.caption-repair.json')
                 atomic(candidate, revised)
-                repair, args = 'captions', [str(candidate)]
-        if (repair is None or repair in state['repairs'] or repair_policy.get(repair) is False
-                or os.environ.get(RECOVERY_ACTIONS[repair], '1') == '0'):
-            break
-        state['repairs'].append(repair)
-        code, result = run_stage(repair, args)
-    return code, {**result, 'diagnostic_events': state['events'][:50], 'run_id': state['run_id']}
+                reason, repair, args = 'FILM_AUTO_CAPTION_ALIGNMENT', 'captions', [str(candidate)]
+        if repair and (not clips or reason != 'FILM_AUTO_PREVIEW_CHECK' or originals_intact()):
+            attempts[retry_key] = {**binding, 'reason': reason}
+            state['repairs'].append(repair)
+            code, result = run_stage('recheck', args, reason)
+    return code, {**result, 'diagnostic_events': state['events'][:50], 'run_id': state['run_id'],
+                  'failure_recorded': bool(code and not state.get('operation'))}
 
 def replacement_request(job_path, decision, quoted=None):
     """Prepare one idempotent, quoted opt-in replacement. The MCP host submits it."""

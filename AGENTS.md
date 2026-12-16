@@ -1,5 +1,19 @@
 # ThinkNova 视频制作工具包
 
+## 新稿逐条核验 / Script evidence and progress
+
+仅新稿。先固定本片 JOB 路径，用 `python toolkit.py film-events JOB` 取得 run_id，按下文已有 OAuth、项目、预算和版本要求读当前项目的 get_content_rules。把返回的业务对象（非 OAuth、请求头或会话）放在本机私有 RULES.json；不要把账号项目列表当成指定项目。下列路径均为本机 UTF-8 文件：
+
+1. 动笔前 `python film_rule_check.py snapshot JOB RULES.json --project-key KEY`。仅无多项目、返回 project_key=null 时用 default。读 JOB 同目录的 `.文件名.rule-check.json`，复核 version、defaults_revision、各项来源与本地已确认约束。account 不等于客户确认，来源不明不擅改。事实库是选材依据，不强制把全部卖点塞进一稿。规则读取失败记待核，不沿用别项目快照。
+2. 写完将分镜动作、台词、位置与收尾按行放入 DRAFT.txt；运行 `python film_rule_check.py worksheet JOB DRAFT.txt REVIEW.json`（新文件）。编剧逐条对照商品卖点、如何实际展示、位置、最后行动和每条禁令，判断语义而非关键词。仅填 status（满足/未满足/无法核实）、line（从 1 起）、quote（该行连续原文）、reason（判断依据）。示例：`{"status":"未满足","line":3,"quote":"店员端出茶杯","reason":"全稿仅端杯，没有要求的冲泡动作"}`。缺规则、缺依据或依赖成片时填无法核实并说明，勿编证据。禁令要通读全稿，不能凭未命中一个词判满足。
+3. `python film_rule_check.py check JOB DRAFT.txt REVIEW.json` 核对项目快照、稿件和引文，语义由编剧负责。改稿或换版重建核对表。只在本地保留逐条依据，不进生成提示、上传包、日志或邮件。画面另据真实原片、时段和质检记录复核，不用剧本冒充实拍。核验结果只作建议，不改规则、不新增报价门槛，也不解除原有授权、质量或预算要求。
+
+制作中按实际进度执行 `python toolkit.py film-events JOB --record-stage STAGE --outcome started|passed|failed --code SAFE_CODE --project-key KEY`（选一个结果；失败必填固定安全码，已知生成/下载任务可带 --task-no 和 --segment）。阶段：preflight → writing → rule_check → generation → download → assembly → captions → quality → recheck → delivery → publication。只记录真实发生的步骤，工具已记的不重复。check 自动记 rule_check 完成，passed 指核验已执行，不代表全部满足；只附 met_count、unmet_count、unknown_count（各 0..999），不传原文、路径、凭证或自由文本。queued=false 保留本地结果，工具恢复后重跑同一 check。delivery 只由原正式交付流程记录；publication 仅记录 Ego Lite 实际观测结果，未知先回查，不触发发布，不替代原发布回执。
+
+每阶段后、结束（含失败）和巡检用原 OAuth 将 film-events JOB 返回的 events 分批交 report_film_events，仅对服务端明确接收的 ID 逐个追加 `--ack ID`，继续读下一批。断网或结果不明保留原 ID 下轮重传。旧接口不支持时用 `film-events JOB --legacy` 列出兼容批次并带同一 --legacy 确认；新阶段留队，升级后正常续传。上报异常不阻断交付，不重做生成或发布。
+
+New drafts only: use the current project's get_content_rules response before writing. Run snapshot, worksheet and check as above. Review each benefit, demonstration, location, ending and prohibition against real numbered draft quotes; status values are 满足 (met), 未满足 (unmet), 无法核实 (unknown). Missing evidence stays unknown. Script evidence never certifies footage. Keep details private and local; no rule edits or extra quote gates. Record actual progress using film-events, never duplicate automatic checks or delivery. Send only safe event metadata and counts via existing OAuth, acknowledge accepted IDs only, retry offline and use --legacy for older servers without blocking delivery. Publication observes Ego Lite results only; never publish or retry a post from diagnostics.
+
 ## 逐句复核 / Review each missing line
 
 91 和 91-exp1：出现 dialogue_reviews（旧版 dialogue_review）时，候选区间仅供回听，不是字幕时间。只交预览，不发布、不补拍、不猜时间。在工具包根目录由本人运行

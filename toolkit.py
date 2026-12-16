@@ -406,7 +406,14 @@ def main(oauth_get_result=None) -> int:
     film_events_parser.add_argument("job", type=Path)
     film_events_parser.add_argument("--ack", action="append", default=[])
     film_events_parser.add_argument("--segment", type=int)
-    film_events_parser.add_argument("--record-stage", choices=("preflight", "generation", "download", "assembly", "captions", "quality", "recheck"))
+    # A launcher upgrading an incomplete checkout must still parse unrelated commands.
+    if 'film-events' in sys.argv[1:]:
+        from film_recovery import STAGES, COUNTS
+        film_events_parser.add_argument("--record-stage", choices=[stage for stage in STAGES if stage != "delivery"])
+        film_events_parser.add_argument("--project-key")
+        for field in COUNTS:
+            film_events_parser.add_argument("--" + field.replace("_", "-"), type=int)
+        film_events_parser.add_argument("--legacy", action="store_true", help="List only legacy-compatible events; keep new stages queued")
     film_events_parser.add_argument("--outcome", choices=("started", "passed", "failed"))
     film_events_parser.add_argument("--code", default="")
     film_events_parser.add_argument("--task-no")
@@ -811,8 +818,9 @@ def main(oauth_get_result=None) -> int:
                 digest = sha256(json.dumps(context, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
             if args.record_stage:
                 record_external_event(ROOT, args.job.resolve(), args.record_stage, args.outcome,
-                                      args.code, args.task_no, segment=args.segment, fingerprint=digest)
-            events = pending_events(args.job.resolve(), set(args.ack))
+                                      args.code, args.task_no, segment=args.segment, fingerprint=digest,
+                                      project_key=args.project_key, **{key: getattr(args, key) for key in COUNTS})
+            events = pending_events(args.job.resolve(), set(args.ack), legacy=args.legacy)
             from social_profile import patrol_events, patrol_instructions
             events.extend(patrol_events(args.ack, 50 - len(events)))
             result = {'run_id': film_run_id(args.job.resolve()), 'events': events}
@@ -839,7 +847,7 @@ def main(oauth_get_result=None) -> int:
             result['run_id'] = film_run_id(job_path)
             if result.get('delivery_status') == 'delivered':
                 record_external_event(ROOT, job_path, 'delivery', 'passed', 'FILM_DELIVERED', fingerprint=result['sha256'])
-            elif not any(event['outcome'] == 'failed' for event in result.get('diagnostic_events', [])):
+            elif not result.pop('failure_recorded', False):
                 code = str(result.get('error', '')).split(':', 1)[0]
                 safe_code = code if re.fullmatch(r'[A-Z0-9_]{2,64}', code) else 'FILM_REVIEW_PREPARATION_FAILED'
                 record_external_event(ROOT, job_path, 'recheck' if args.recheck else 'quality', 'failed', safe_code)
