@@ -43,6 +43,24 @@ class RuleCheckTest(unittest.TestCase):
         self.call('worksheet', self.job, self.draft, self.sheet)
         return cli.read(self.sheet)
 
+    def test_reuse_script_evidence_only_when_unchanged(self):
+        self.prepare()
+        status = ('status', self.job, self.draft)
+        self.assertFalse(self.call(*status)['reusable'])
+        counts = self.call(*self.finish)['counts']
+        report = self.call(*status)
+        self.assertTrue(report['reusable'])
+        self.assertEqual(report['counts'], counts)
+        self.assertEqual(report['visual_status'], '无法核实')
+        original = self.draft.read_bytes()
+        self.draft.write_text('revision', encoding='utf-8')
+        self.assertFalse(self.call(*status)['reusable'])
+        self.draft.write_bytes(original)
+        self.data['version'] += 1
+        self.rules.write_text(json.dumps(self.data), encoding='utf-8')
+        self.call(*self.start)
+        self.assertFalse(self.call(*status)['reusable'])
+
     def test_evidence_summary_and_ack(self):
         sheet = self.prepare()
         self.assertEqual(len(sheet['items']), 9)

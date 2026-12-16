@@ -1,9 +1,154 @@
 """Prepare run-scoped image slots with stable task IDs and the existing quote/budget chain."""
 import hashlib
 import json
+import math
 import re
 import time
 from pathlib import Path
+
+import film_cost
+from automation_client import Client
+from local_state import state_lock
+
+
+def submit_once(client, directory, tool, args, atomic):
+    """A lost device response is not permission to repeat a paid call."""
+    if not isinstance(client, Client):
+        return client.tool(tool, args)
+    key = hashlib.sha256(args['client_request_id'].encode('utf-8')).hexdigest()
+    path = Path(directory) / ('.submission-' + key + '.json')
+    fingerprint = hashlib.sha256(json.dumps([tool, args], sort_keys=True).encode('utf-8')).hexdigest()
+    with state_lock(path):
+        if path.exists():
+            saved = json.loads(path.read_text(encoding='utf-8'))
+            if not saved.get('task_id'):
+                raise RuntimeError('TASK_SUBMISSION_UNCONFIRMED')
+            if saved.pop('fingerprint', None) != fingerprint:
+                raise RuntimeError('TASK_SUBMISSION_INPUT_CHANGED')
+            return saved
+        atomic(path, {'fingerprint': fingerprint})
+    # Disable Client.tool's automatic network replay for this creation only.
+    created = client.tool(tool, args, _retry=True)
+    if not isinstance(created.get('task_id'), str) or not created['task_id']:
+        raise RuntimeError('TASK_SUBMISSION_UNCONFIRMED')
+    receipt = {k: created[k] for k in ('task_id', 'applied_reference_asset_ids') if k in created}
+    atomic(path, dict(receipt, fingerprint=fingerprint))
+    return created
+
+
+class TaskWaiter:
+    """Persist only scheduling hints. Success is never trusted across runs."""
+    terminal = ('succeeded', 'failed', 'canceled', 'cancelled')
+
+    def __init__(self, client, directory, atomic, *, recovery=False):
+        self.client = client
+        self.atomic = atomic
+        self.metrics = Path(directory) / 'film-wait.jsonl'
+        self.path = Path(directory) / ('.recovery-wait.json' if recovery else '.task-wait.json')
+        self.schedule = json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else {}
+        self.done = {}
+        self.details = {}
+        self.batch = isinstance(client, Client) and bool(client.lease)
+
+    def delay(self, number):
+        return max(0, self.schedule.get(number, {}).get('next', 0) - time.time())
+
+    def measured_query(self, command, args):
+        started = time.monotonic()
+        size, code = 0, 1
+        try:
+            reply = self.client.tool(command, args)
+            size = len(json.dumps(reply, ensure_ascii=False).encode('utf-8'))
+            code = 0
+            return reply
+        finally:
+            elapsed = round((time.monotonic() - started) * 1000)
+            film_cost.record(self.metrics, command, elapsed, size, code)
+
+    def record(self, number, row):
+        status = row.get('status')
+        if status in self.terminal:
+            self.done[number] = status
+            self.schedule.pop(number, None)
+            return
+        queued = status in ('queued', 'pending', 'waiting', 'queueing')
+        retry = row.get('retry_after_seconds')
+        if type(retry) in (int, float) and retry > 0 and math.isfinite(retry):
+            seconds, errors = retry, 0
+        elif queued or status in ('processing', 'running', 'generating', 'rendering'):
+            low, high, default = (30, 60, 45) if queued else (45, 90, 60)
+            hint = row.get('poll_after_seconds')
+            seconds = max(low, min(high, hint)) if type(hint) is int else default
+            errors = 0
+        else:
+            errors = min(3, self.schedule.get(number, {}).get('errors', 0) + 1)
+            seconds = 30 * 2 ** (errors - 1)
+        self.schedule[number] = {'next': time.time() + seconds, 'errors': errors}
+
+    def query(self, numbers, detail=False):
+        if self.batch and not detail:
+            try:
+                reply = self.measured_query('get_tasks_status', {'task_nos': numbers})
+            except RuntimeError as exc:
+                if str(exc) not in ('MCP_TOOL_NOT_FOUND', 'MCP_UNKNOWN_TOOL', 'UNKNOWN_TOOL',
+                                    'TOOL_NOT_FOUND', 'METHOD_NOT_FOUND', 'MCP_TOOL_UNKNOWN', 'MCP_METHOD_NOT_FOUND',
+                                    'MCP_REQUEST_FAILED', 'MCP_TOOL_FAILED', 'AUTOMATION_TOOL_NOT_ALLOWED'):
+                    raise
+                reply = None
+            rows = reply.get('tasks') if isinstance(reply, dict) else None
+            if rows is None and isinstance(reply, dict) and reply.get('retry_after_seconds'):
+                rows = []
+            if isinstance(rows, list):
+                matched = {}
+                for row in rows:
+                    if isinstance(row, dict) and row.get('task_no') in numbers:
+                        key = row['task_no']
+                        matched[key] = row if key not in matched else {}
+                for number in numbers:
+                    self.record(number, {'retry_after_seconds': reply.get('retry_after_seconds'),
+                                         **matched.get(number, {})})
+                return
+            self.batch = False
+        number = numbers[0]
+        row = self.measured_query('get_task', {'task_id': number})
+        if not isinstance(row, dict) or row.get('task_no', number) != number or row.get('task_id', number) != number:
+            row = {}
+        if row.get('status') == 'succeeded':
+            self.details[number] = row
+        self.record(number, row)
+
+    def wait(self, number, peers=(), timeout=900, *, detail=False):
+        deadline = time.monotonic() + timeout
+        while True:
+            need_detail = detail and self.done.get(number) == 'succeeded' and number not in self.details
+            if number in self.done and not need_detail:
+                return self.done[number]
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            delay = self.delay(number)
+            if delay:
+                time.sleep(min(delay, remaining))
+                continue
+            due = [number]
+            if self.batch and not need_detail:
+                for peer in peers:
+                    if peer and peer not in due and peer not in self.done and not self.delay(peer):
+                        due.append(peer)
+                        if len(due) == 10:
+                            break
+            if need_detail:
+                self.done.pop(number)
+            try:
+                self.query(due, need_detail)
+            except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                if isinstance(exc, RuntimeError) and not re.fullmatch(
+                        r'DEVICE_HTTP_(408|429|5\d\d)|MCP_(REQUEST|TOOL)_FAILED|TIMEOUT|CONNECTION_CLOSED', str(exc)):
+                    raise
+                self.record(number, {})
+            self.atomic(self.path, self.schedule)
+            if self.schedule.get(number, {}).get('errors') == 3:
+                return None
 
 
 def prepare_assets(client, claim, plan, directory, budget, quote, atomic):
@@ -21,6 +166,7 @@ def prepare_assets(client, claim, plan, directory, budget, quote, atomic):
     steps = state['steps']
     bindings = dict(plan.get('asset_bindings') or {})
     remote_steps = dict(claim.get('steps') or {})
+    waiter = TaskWaiter(client, directory, atomic)
     spent = 0
 
     def checkpoint():
@@ -37,7 +183,7 @@ def prepare_assets(client, claim, plan, directory, budget, quote, atomic):
             current.update(task=remote_steps[task_key], credits=int(remote_steps[credit_key]))
         if slot not in bindings:
             args = current.get('arguments')
-            if args is None:
+            if args is None and not current.get('task'):
                 refs = [bindings.get(ref, ref) for ref in item['references']]
                 if any(ref.startswith('slot_') for ref in refs):
                     raise RuntimeError('DAY_PLAN_ASSET_DEPENDENCY_MISSING')
@@ -65,23 +211,19 @@ def prepare_assets(client, claim, plan, directory, budget, quote, atomic):
                 current.update(arguments=args, credits=args['max_credits'], tool=tool)
                 checkpoint()
             if 'task' not in current:
-                created = client.tool(current['tool'], args)
+                created = submit_once(client, directory, current['tool'], args, atomic)
                 current['task'] = created['task_id']
                 remote_steps[task_key] = current['task']
                 remote_steps[credit_key] = str(current['credits'])
                 checkpoint()
-            deadline = time.monotonic() + 900
-            while True:
-                task = client.tool('get_task', {'task_id': current['task']})
-                if task['status'] == 'succeeded':
-                    break
-                if task['status'] in ('failed', 'canceled', 'cancelled'):
-                    raise RuntimeError('DAY_PLAN_ASSET_GENERATION_FAILED')
-                if time.monotonic() >= deadline:
-                    client.receipt(claim['run_no'], remote_steps, 'pending', 'DAY_PLAN_ASSET_PENDING')
-                    raise RuntimeError('DAY_PLAN_ASSET_PENDING')
-                checkpoint()
-                time.sleep(10)
+            peers = [steps.get(item['slot'], {}).get('task') or remote_steps.get('asset_task_' + item['slot'])
+                     for item in graph[position + 1:] if item['slot'] not in bindings]
+            status = waiter.wait(current['task'], peers)
+            if status is None:
+                client.receipt(claim['run_no'], remote_steps, 'pending', 'DAY_PLAN_ASSET_PENDING')
+                raise RuntimeError('DAY_PLAN_ASSET_PENDING')
+            if status != 'succeeded':
+                raise RuntimeError('DAY_PLAN_ASSET_GENERATION_FAILED')
             response, _ = client.post('/mcp/device/day-plan/materialize', {
                 'run_no': claim['run_no'], 'bindings': {slot: current['task']}})
             plan = response['data']['plan']

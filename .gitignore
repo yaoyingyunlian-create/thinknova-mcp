@@ -40,3 +40,13 @@ publication_attempts/
 /.thinknova-toolkit.json
 /.thinknova-editorial-confirmations/
 /thinknova-recovery.json
+
+# Local project index, receipts, waiting state and measurements
+.film-index.sqlite3*
+.*.film-handoff.json*
+.*.film-state.json*
+.*.rule-check.json*
+.submission-*.json*
+.task-wait.json*
+.recovery-wait.json*
+*.jsonl

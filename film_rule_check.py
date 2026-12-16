@@ -138,10 +138,19 @@ def run(args):
                 state.pop('report', None)
             state['read_at'] = now()
             result = {'version': snap['version'], 'items': len(snap['items'])}
-        elif args.command in ('worksheet', 'check'):
+        elif args.command in ('worksheet', 'check', 'status'):
             snap = state['snapshot']
             require(not saved or saved == snap['project_key'])
             text = args.draft.read_text(encoding='utf-8-sig')
+            if args.command == 'status':
+                previous = state.get('report') or {}
+                current = worksheet(snap, text)
+                if any(previous.get(k) != current[k] for k in ('draft_hash', 'snapshot_hash')):
+                    return {'reusable': False, 'next_action': 'worksheet'}
+                checked = review(snap, text, previous)
+                require(checked['counts'] == previous['counts'])
+                return {'reusable': True, 'counts': checked['counts'], 'queued': state.get('queued', False),
+                        'scope': 'script', 'visual_status': '无法核实'}
             if args.command == 'worksheet':
                 sheet = worksheet(snap, text)
                 with args.sheet.open('x', encoding='utf-8') as stream:
@@ -167,7 +176,7 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('snapshot', 'worksheet', 'check'):
+    for name in ('snapshot', 'worksheet', 'check', 'status'):
         sub = commands.add_parser(name)
         sub.add_argument('job', type=Path)
         sub.add_argument('--project-key', required=name == 'snapshot')
@@ -175,7 +184,8 @@ def main(argv=None):
             sub.add_argument('rules', type=Path)
         else:
             sub.add_argument('draft', type=Path)
-            sub.add_argument('sheet', type=Path)
+            if name != 'status':
+                sub.add_argument('sheet', type=Path)
     args = parser.parse_args(argv)
     try:
         print(json.dumps(run(args), ensure_ascii=True))

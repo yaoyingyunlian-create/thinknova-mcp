@@ -1,7 +1,7 @@
 """Bounded speech recovery; original videos and local transcript evidence are retained."""
 import json
 from pathlib import Path
-import time
+from day_preparation import TaskWaiter, submit_once
 
 from render.speech_review import caption_agreement
 
@@ -61,21 +61,16 @@ def recover_clip(client, claim, plan, index, args, path, steps, checkpoint, quot
             else:
                 atomic(argument_file, changed)
         if changed is not None:
-            created = client.tool('animate_image', changed)
+            created = submit_once(client, Path(path).parent, 'animate_image', changed, atomic)
             steps[task_key] = created['task_id']
             steps[price_key] = str(changed['max_credits'])
             checkpoint()
     if task_key in steps:
-        deadline = time.monotonic() + 900
-        while True:
-            task = client.tool('get_task', {'task_id': steps[task_key]})
-            if task['status'] in ('succeeded', 'failed', 'canceled', 'cancelled'):
-                break
-            if time.monotonic() >= deadline:
-                raise RuntimeError('RECOVERY_TASK_PENDING')
-            checkpoint()
-            time.sleep(5)
-        if task['status'] == 'succeeded':
+        waiter = TaskWaiter(client, Path(path).parent, atomic, recovery=True)
+        status = waiter.wait(steps[task_key])
+        if status is None:
+            raise RuntimeError('RECOVERY_TASK_PENDING')
+        if status == 'succeeded':
             if not repaired_path.exists():
                 result = client.tool('get_result', {'task_id': steps[task_key]})
                 asset = next(item for item in result['assets'] if item['type'] == 'video')

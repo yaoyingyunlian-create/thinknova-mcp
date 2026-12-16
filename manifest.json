@@ -1,19 +1,27 @@
 {
-  "version": "thinknova-automation-toolkit-v3.1.83",
+  "version": "thinknova-automation-toolkit-v3.1.84",
   "text_line_endings": "lf",
-  "revision": "91e5807d7dc4913f49e12bb93fe57bd0aee75bf923ccaa71313741272081fb30",
+  "revision": "f86a4baeec33824e294506ebc65015540e72a493516a35474a36b0ce0a25228f",
   "files": [
     {
       "path": ".gitignore",
-      "sha256": "ca2d378a2310764e5694b305770ef2b84a8af815fd929d33ca33edb5b0911305"
+      "sha256": "4f19b1ec8d65fd29018e84255ec69e5826988f9efa4a7970d7dda5b071f77c3e"
     },
     {
       "path": "AGENTS.md",
-      "sha256": "4def5d7ca2757b1bf233be0005a55caada1e4dba5eae5861e8ad8046aaa255d7"
+      "sha256": "00204418eedf0a1e94eafaf17620be43e3939333ba1a287d9293b9c37078a86d"
     },
     {
       "path": "AUTOMATION.md",
       "sha256": "609fc8e6fa21881422a6bcc1257bfc7ea6ee2551b0af83c96ac232870693e13e"
+    },
+    {
+      "path": "LOW_USAGE.md",
+      "sha256": "dd4f457861bfb6e9c38651980fe4291c25e8d8823e7dd1ecc5458d8c6e2a1aec"
+    },
+    {
+      "path": "OPERATIONS_3.1.84.md",
+      "sha256": "a2313d7d66387ecc9fb7c3ea63dc7d0e1d8e212d899ebb30aeaf9f5d42f135ec"
     },
     {
       "path": "README.md",
@@ -29,7 +37,7 @@
     },
     {
       "path": "automation.py",
-      "sha256": "6d1fb93dbc772d450729cdb323c8ccca3e65dd64420ee52147778ade6e0add33"
+      "sha256": "8e4661f480788ab23ec6734d0bec8d2d14d75a7c01424df2514fa5956bdb2917"
     },
     {
       "path": "automation_client.py",
@@ -49,11 +57,11 @@
     },
     {
       "path": "build_manifest.py",
-      "sha256": "501559ee0e87617cc9faf75ecfeb0de3ac075f675dcbfc6d8a3e592d7941e24f"
+      "sha256": "31c6e75e7c09b976de429bb29ee53439b3249a1c756a249b38354cb1ddfab9e3"
     },
     {
       "path": "clip_recovery.py",
-      "sha256": "0423031b50b4fb9681b64a04a08f1469f2eaac5ad07cd473f33acb51344d7dd2"
+      "sha256": "345bf646cad35f596052f3ed5c8e1208591b7d664e9da464f02fdd18f639e382"
     },
     {
       "path": "creative_review.py",
@@ -61,7 +69,7 @@
     },
     {
       "path": "day_preparation.py",
-      "sha256": "62d29dfd2ce4893cb8ae7214c676982c14dee0b2fdc7db8c11fbd0f142f768a2"
+      "sha256": "4cc64f9610caa60b86dd7350e1cdd4947876c31e1b4b60488c615ff884f48506"
     },
     {
       "path": "delivery_boundary.py",
@@ -84,8 +92,24 @@
       "sha256": "3e3564fe112c65a2a195e8c4a52af43b9a474d38ab4cc1094f2c75b5fc8e9b5b"
     },
     {
+      "path": "film_cost.py",
+      "sha256": "7fa9d55551daa34b8f2de44e1e059b69f8500b6d9e91067ccc2ddadefcf6faa5"
+    },
+    {
+      "path": "film_handoff.py",
+      "sha256": "6f839956c7c841ead748466057b897aaa3b58aeba1998f94115c6afbf6e9c7fe"
+    },
+    {
+      "path": "film_index.py",
+      "sha256": "f4fb53694a49209fba4046cf4b0a11560a8ae8a63b25c8036e3cec6f3677e3fb"
+    },
+    {
       "path": "film_inventory.py",
       "sha256": "18749865c0297c5d59aa87257a62b4884a8cc15bb35f197815a5d1b56e629d71"
+    },
+    {
+      "path": "film_output.py",
+      "sha256": "39bd51f09f5dc8881ffce00db63cf40324439c1b8d8033b18c8bef0148cc5e5f"
     },
     {
       "path": "film_recovery.py",
@@ -93,7 +117,7 @@
     },
     {
       "path": "film_rule_check.py",
-      "sha256": "f1eb9e5898da033138a988b3b16bffc01e6658b2c6949e8d82ae5336fa0e8ca9"
+      "sha256": "d4f4e3c30cd9ac4eac49d898478fe78e817d97ea9b16ed9f4c7df15cda582258"
     },
     {
       "path": "film_writing.py",
@@ -580,8 +604,20 @@
       "sha256": "49c7dca45815bbb0ff8b194713998a4416521c599f4c4eb2c3d3ab280a16b43b"
     },
     {
+      "path": "test_film_cost.py",
+      "sha256": "a02012950a4f8ce1a9eda354e0ab1f945ab0ede8612ed2ed59d93fb10474bd7c"
+    },
+    {
       "path": "test_film_delivery.py",
       "sha256": "a3a674ec366468080bb4d7e92c9469c396b4b4e12e59ca5b265861a345918d1a"
+    },
+    {
+      "path": "test_film_handoff.py",
+      "sha256": "f22c59410df3df7839b10066b16e2b16214fe27221556431ea30892cb98cb5a0"
+    },
+    {
+      "path": "test_film_index.py",
+      "sha256": "4e7d900d8198c07d21049b7a524a3cc3fadb1862d283107287e03df8373311cf"
     },
     {
       "path": "test_film_recovery.py",
@@ -589,7 +625,7 @@
     },
     {
       "path": "test_film_rule_check.py",
-      "sha256": "278b55d605035e4451d4caf3ce4f77cbcccad9c2b0f9bf3a40adad83703b83f8"
+      "sha256": "b59deaaf66c7d385cde3cdcfbb35baed3be4e90382ecf1061912a6d2dfc47639"
     },
     {
       "path": "test_film_writing.py",
@@ -598,6 +634,10 @@
     {
       "path": "test_local_workflow.py",
       "sha256": "b1eb402427ea2ba8f1cdbb57439d6e8afcf22f2db73ffe2cb9f2c57bae952762"
+    },
+    {
+      "path": "test_low_usage.py",
+      "sha256": "745da365bda34505f3afdfb26028ee6c0ba596d0bddfb654c263014fa4e30682"
     },
     {
       "path": "test_music_brand.py",
@@ -676,12 +716,40 @@
       "sha256": "bcf02f04a24fea2e66d31746cd7d1b798da4a5fce8ef08543b18d079fd4874f2"
     },
     {
+      "path": "test_task_wait.py",
+      "sha256": "46333710a3019ca9e11e20165b0223ffb991d4f8d9823d46c749ec1ec2ddc402"
+    },
+    {
       "path": "toolkit.py",
-      "sha256": "039a30cb63a066b41af646d9b92535b38c158c894874bb38aaadad61d5e28753"
+      "sha256": "945280b570cbaedca7d90f1d09a9d2a408df4000ecf7f200aebe8203b1f88586"
     },
     {
       "path": "update.py",
       "sha256": "165e717dac9fb02d82b69f774b288cc19d26542ee824b8ed6895c73feb5fda2d"
+    },
+    {
+      "path": "workflow/legacy.md",
+      "sha256": "770953e1f8a5f2a3fd00606f2b625ee094691a9f51caaf591d0aafe83abca287"
+    },
+    {
+      "path": "workflow/production.md",
+      "sha256": "cb6c86b57e56df40c90be241ea912a62bd3c3e863ab207c9fde35e674eec78ba"
+    },
+    {
+      "path": "workflow/publication.md",
+      "sha256": "e4dea29b409f240fff0d66b5665c5a4e5c8fe11a2c9f375e7fb4ecc07dd5ccd6"
+    },
+    {
+      "path": "workflow/review.md",
+      "sha256": "0a9862798879906cf0967e8ae223e53763ef48d7fa759a280bc28f1f8b5863d9"
+    },
+    {
+      "path": "workflow/setup.md",
+      "sha256": "b8cf5e4b4798fa4082dd01d12f8cb0fb0dc8814618273f934e28afd9d86182f1"
+    },
+    {
+      "path": "workflow/writing.md",
+      "sha256": "1eb755959e1a767769f6e48a8bd8f0772936a7b11199318a408fa0900d57f7ad"
     },
     {
       "path": "workspace_launcher.py",

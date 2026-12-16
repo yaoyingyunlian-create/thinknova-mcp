@@ -16,6 +16,7 @@ import sys
 import time
 from local_state import state_lock, LocalStateBusy
 from automation_client import Client, keep_run_alive
+from day_preparation import TaskWaiter, submit_once
 from media_download import download, validate_media
 import secure_state
 from generation_quality import prepare_prompt
@@ -496,6 +497,7 @@ def execute(client: Client, claim: dict, day_plan=None, budget=None):
                 ensure_runtime()
             except Exception:
                 raise RuntimeError('SPEECH_REVIEW_UNAVAILABLE') from None
+        waiter = TaskWaiter(client, directory, atomic)
         for index,shot in enumerate(plan['shots']):
             key=f'task_{index}'
             if key not in steps:
@@ -508,15 +510,15 @@ def execute(client: Client, claim: dict, day_plan=None, budget=None):
                 else:
                     arguments=quoted_generation_args(client,tool,arguments,balance)
                     steps[quote_key]=str(arguments['max_credits']);checkpoint()
-                created=client.tool(tool,arguments)
+                created=submit_once(client, directory, tool, arguments, atomic)
                 steps[key]=created['task_id'];checkpoint()
-            deadline=time.monotonic()+900
-            while True:
-                task=client.tool('get_task',{'task_id':steps[key]})
-                if task['status']=='succeeded':break
-                if task['status'] in ('failed','canceled','cancelled'):raise RuntimeError('GENERATION_TERMINAL_FAILURE')
-                if time.monotonic()>deadline:raise RuntimeError('GENERATION_STILL_RUNNING')
-                checkpoint();time.sleep(20)
+            peers = [steps.get(f'task_{i}') for i in range(index + 1, len(plan['shots']))]
+            status = waiter.wait(steps[key], peers)
+            if status is None:
+                checkpoint('pending', 'GENERATION_STILL_RUNNING')
+                return {'status': 'running', 'stage': 'generation', 'run_no': run_no}
+            if status != 'succeeded':
+                raise RuntimeError('GENERATION_TERMINAL_FAILURE')
             path=directory/f'shot{index}.mp4'
             cached = path.is_file()
             if cached:
@@ -632,11 +634,16 @@ def reviewed_store_segment(client, args, segment, index, prior, plan, budget, di
     attempt = 1
     defect = None
     if last_task:
-        task = client.tool('get_task', {'task_id': last_task})
+        waiter = TaskWaiter(client, directory, atomic)
+        if waiter.delay(last_task):
+            return None, 'pending'
+        task = waiter.measured_query('get_task', {'task_id': last_task})
         if task['status'] in ('failed', 'canceled', 'cancelled'):
             raise RuntimeError('GENERATION_TERMINAL_FAILURE')
         review = task.get('segment_review') or {}
         if task['status'] != 'succeeded' or review.get('status') == 'pending':
+            waiter.record(last_task, task if task['status'] != 'succeeded' else {**task, 'status': 'processing'})
+            atomic(waiter.path, waiter.schedule)
             return None, 'pending'
         if review.get('status') == 'pass':
             return review, 'pass'
@@ -689,7 +696,7 @@ def reviewed_store_segment(client, args, segment, index, prior, plan, budget, di
         steps[f'story_first_defect_{index}'] = defect
     checkpoint()
     try:
-        created = client.tool('animate_image', request)
+        created = submit_once(client, directory, 'animate_image', request, atomic)
     except RuntimeError as error:
         if str(error).split(':', 1)[0] not in ('MCP_STORE_RETAKE_NOT_AUTHORIZED', 'MCP_STORE_RETAKE_INVALID',
                                             'MCP_STORE_RETAKE_VISUAL_CHANGE_REQUIRED'):
@@ -846,6 +853,7 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
     steps['stage'] = 'generation'
     checkpoint()
     clips, native_issues = [], []
+    waiter = TaskWaiter(client, directory, atomic)
     prior = None
     for index, (segment, args) in enumerate(zip(plan['segments'], requests)):
         key = f'task_{index}'
@@ -871,25 +879,22 @@ def execute_store_day(client, claim, plan, budget, rules, balance, directory, st
             require_film_preflight(steps)
             steps[f'quote_credits_{index}'] = str(args['max_credits'])
             checkpoint()
-            created = client.tool('animate_image', args)
+            created = submit_once(client, directory, 'animate_image', args, atomic)
             steps[key] = created['task_id']
             applied = created.get('applied_reference_asset_ids')
             if isinstance(applied, list) and applied and all(
                     isinstance(ref, str) and re.fullmatch(r'asset_[A-Za-z0-9_-]{1,32}', ref) for ref in applied):
                 steps[f'applied_refs_{index}'] = ':'.join(applied[:3])
             checkpoint()
-        deadline = time.monotonic() + 900
-        while True:
-            task = client.tool('get_task', {'task_id': steps[key]})
-            if task['status'] == 'succeeded':
-                break
-            if task['status'] in ('failed', 'canceled', 'cancelled'):
-                raise RuntimeError('GENERATION_TERMINAL_FAILURE')
-            if time.monotonic() >= deadline:
+        if not story:  # A passing segment review already required a succeeded task.
+            peers = [steps.get(f'task_{i}') for i in range(index + 1, len(requests))]
+            status = waiter.wait(steps[key], peers, detail=True)
+            if status is None:
                 checkpoint()
                 return {'status': 'running', 'stage': 'generation', 'run_no': run_no}
-            checkpoint()
-            time.sleep(20)
+            if status != 'succeeded':
+                raise RuntimeError('GENERATION_TERMINAL_FAILURE')
+            task = waiter.details[steps[key]]
         path = directory / (f'shot{index}-{steps[key]}.mp4' if story else f'shot{index}.mp4')
         if path.is_file():
             validate_media(path)

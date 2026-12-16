@@ -1,0 +1,138 @@
+"""Offline restart tests; each command runs in a new interpreter."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+CLI = Path(__file__).with_name('film_handoff.py').resolve()
+TASK = 'task_123456789abc'
+
+
+def write(path, data):
+    path.write_text(json.dumps(data), encoding='utf-8')
+
+
+class HandoffTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.job = root / 'job.json'
+        self.journal = root / '.job.json.film-state.json'
+        self.rules = root / '.job.json.rule-check.json'
+        self.checkpoint = root / '.job.json.film-handoff.json'
+        self.script = root / '确认稿.txt'
+        self.script.write_text('private draft', encoding='utf-8')
+        self.asset = root / 'clip.mp4'
+        self.run_id = 'a' * 32
+        self.data = dict(project_key='store', film_run_id=self.run_id, rules_version=7)
+        write(self.job, self.data)
+        write(self.journal, dict(run_id=self.run_id, events=[]))
+
+    def invoke(self, command, *args, error=None):
+        proc = subprocess.run([sys.executable, '-X', 'utf8', '-B', str(CLI), command,
+                               str(self.job), *args], capture_output=True, encoding='utf-8', timeout=10)
+        self.assertEqual(proc.returncode, 2 if error else 0, proc.stderr + proc.stdout)
+        self.assertNotIn('private draft', proc.stdout)
+        result = json.loads(proc.stdout)
+        self.assertFalse(result['allow_create'])
+        if error:
+            self.assertEqual(result['error'], error)
+        return result
+
+    def save(self, stage='writing', spent=0, *extra, error=None):
+        return self.invoke('film-handoff', '--stage', stage, '--spent-credits', str(spent),
+                           '--script', self.script.name, *extra, error=error)
+
+    def resume(self, *args, error=None):
+        return self.invoke('film-resume', *args, error=error)
+
+    def test_three_restarts(self):
+        self.save()
+        first = self.resume()
+        self.assertEqual(first['next_action'], 'film-preflight')
+        self.assertEqual(first['confirmed_script'], str(self.script))
+        self.save('generation', 60, '--task-no', TASK)
+        second = self.resume()
+        self.assertEqual(second['task_nos'], [TASK])
+        self.assertEqual(second['next_action'], 'get_task')
+        self.assertEqual(second['spent_credits'], 60)
+        self.asset.write_bytes(b'original')
+        self.data['clips'] = [dict(task_id=TASK, file=self.asset.name)]
+        write(self.job, self.data)
+        self.save('assembly', 60)
+        third = self.resume()
+        self.assertEqual(third['assets'], [str(self.asset)])
+        self.assertEqual(third['stage'], 'assembly')
+        self.assertEqual(third['task_nos'], [TASK])
+        self.assertEqual(third['next_action'], 'get_task')
+        self.assertEqual(self.resume(), third)
+        self.save('writing', 0, error='STALE_HANDOFF')
+        saved = self.checkpoint.read_bytes()
+        self.asset.write_bytes(b'modified')
+        self.resume(error='ASSET_CHANGED')
+        self.save('assembly', 60, error='ASSET_CHANGED')
+        self.assertEqual(saved, self.checkpoint.read_bytes())
+        self.asset.unlink()
+        self.resume(error='ASSET_MISSING')
+
+    def test_identity_and_script(self):
+        self.save()
+        self.resume('--project-key', 'another', error='PROJECT_MISMATCH')
+        self.resume('--run-id', 'b' * 32, error='RUN_MISMATCH')
+        self.resume('--rules-version', '8', error='RULES_VERSION_MISMATCH')
+        for key, value in [('project_key', 'another'), ('rules_version', 8)]:
+            write(self.job, {**self.data, key: value})
+            self.resume(error='HANDOFF_MISMATCH')
+        write(self.job, dict(self.data, clips=[dict(text='new')]))
+        self.resume(error='JOB_CHANGED')
+        write(self.job, self.data)
+        self.script.write_text('private other', encoding='utf-8')
+        self.resume(error='SCRIPT_CHANGED')
+        self.script.unlink()
+        self.resume(error='SCRIPT_MISSING')
+
+    def test_unknown_submission_and_late_receipt(self):
+        self.resume(error='HANDOFF_MISSING')
+        self.save('generation')
+        self.assertEqual(self.resume()['next_action'], 'verify_submission')
+        event = dict(task_no=TASK, run_id=self.run_id)
+        write(self.journal, dict(run_id=self.run_id, events=[event]))
+        self.assertEqual(self.resume()['task_nos'], [TASK])
+        write(self.journal, dict(run_id='b' * 32))
+        self.resume(error='RUN_MISMATCH')
+        self.journal.unlink()
+        self.resume(error='RUN_MISSING')
+        self.assertFalse(self.journal.exists())
+
+    def test_corrupt_checkpoint_cannot_drop_tasks(self):
+        self.save('generation', 60, '--task-no', TASK)
+        saved = json.loads(self.checkpoint.read_text(encoding='utf-8'))
+        saved['task_nos'] = []
+        write(self.checkpoint, saved)
+        self.resume(error='INVALID_HANDOFF')
+        self.save('generation', 60, error='INVALID_HANDOFF')
+
+    def test_rules_and_extra_asset(self):
+        del self.data['rules_version']
+        write(self.job, self.data)
+        self.save(error='RULES_VERSION_MISMATCH')
+        snap = dict(project_key='store', version=7, defaults_revision=91)
+        rules = dict(project_key='store', run_id=self.run_id, snapshot=snap)
+        write(self.rules, rules)
+        self.asset.write_bytes(b'original')
+        self.save('writing', 0, '--asset', self.asset.name)
+        self.assertEqual(self.resume()['rules_version'], 7)
+        snap['defaults_revision'] = 92
+        write(self.rules, rules)
+        self.resume(error='HANDOFF_MISMATCH')
+        snap['defaults_revision'] = 91
+        write(self.rules, rules)
+        self.asset.write_bytes(b'changed')
+        self.resume(error='ASSET_CHANGED')
+
+
+if __name__ == '__main__':
+    unittest.main()

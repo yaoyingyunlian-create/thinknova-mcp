@@ -357,6 +357,12 @@ def prepare_video_tail(source: Path, output: Path, min_edge: int = 256, max_edge
             'timestamp_ms': round(float(timestamps[-1]) * 1000), 'sha256': hashlib.sha256(data).hexdigest()}
 
 
+local_tools = {
+    'film-index': 'film_index', 'film-handoff': 'film_handoff',
+    'film-resume': 'film_handoff', 'film-cost-report': 'film_cost',
+}
+
+
 def main(oauth_get_result=None) -> int:
     if os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
         git_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/mingit/cmd'
@@ -365,6 +371,15 @@ def main(oauth_get_result=None) -> int:
         media_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/ffmpeg-bin'
         if (media_bin / 'ffmpeg.exe').is_file() and (media_bin / 'ffprobe.exe').is_file():
             os.environ['PATH'] = str(media_bin) + os.pathsep + os.environ.get('PATH', '')
+    if sys.argv[1:2] and sys.argv[1] in local_tools:
+        from importlib import import_module
+        command = sys.argv[1]
+        arguments = sys.argv[1:] if command in ('film-handoff', 'film-resume') else sys.argv[2:]
+        try:
+            return import_module(local_tools[command]).main(arguments)
+        except (ValueError, OSError, RuntimeError) as error:
+            print(json.dumps({'status': 'blocked', 'error': str(error)}, ensure_ascii=False))
+            return 2
     if sys.argv[1:2] == ['film-writing']:
         from film_writing import run
         try:
@@ -392,6 +407,9 @@ def main(oauth_get_result=None) -> int:
         return 2
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
+    parser.epilog = 'Append --metrics-file FILE.jsonl or --compact (see LOW_USAGE.md).'
+    for name in local_tools:
+        sub.add_parser(name, help='Local workflow: ' + name + ' --help')
     sub.add_parser("init"); sub.add_parser("verify"); doctor_parser = sub.add_parser("doctor"); doctor_parser.add_argument('--json', action='store_true'); doctor_parser.add_argument('--online', action='store_true'); sub.add_parser("migrate-memory"); sub.add_parser("maintenance"); sub.add_parser("uninstall-schedule")
     archive_parser = sub.add_parser("archive"); archive_parser.add_argument("--max-lines", type=int, default=300); archive_parser.add_argument("--max-chars", type=int, default=15000)
     topic_parser = sub.add_parser('film-topics', help='Select from three new local shop-film topics and discard expired cards')
@@ -929,6 +947,7 @@ if __name__ == "__main__":
         'film', 'film-writing', 'film-preflight', 'film-review-template', 'film-review-context', 'publication-preflight', 'film-events', 'film-replacement', 'editorial-confirmation',
         'prepare-reference', 'social-profile', 'publication-handoff', 'publication-receipt', 'validate-week',
     }
+    workspace_commands.update(local_tools)
     dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)
     if (len(sys.argv) > 1 and sys.argv[1] in workspace_commands
             and not {'-h', '--help'}.intersection(sys.argv[2:])
@@ -939,4 +958,7 @@ if __name__ == "__main__":
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
             print(str(error), file=sys.stderr)
             sys.exit(2)
-    sys.exit(main())
+    if not {'--compact', '--metrics-file'}.intersection(sys.argv[2:]):
+        sys.exit(main())
+    from film_output import run_cli
+    sys.exit(run_cli(main))
