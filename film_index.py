@@ -7,6 +7,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from film_materials import MaterialError, check_job_materials, inspect_media
+
 
 LABELS = {
     '禁令': ('禁令', '禁止', '禁忌', '禁用', '不得', '严禁', '不要', '不允许', 'prohibition', 'forbidden', 'do not'),
@@ -113,7 +115,8 @@ def select(db, required, query='', categories=(), limit=-1):
             for name, mtime, size, pos, tags, content, missing in rows]
 
 
-def run(root, query='', categories=(), limit=5):
+def run(root, query='', categories=(), limit=5, *, preview=False, project_key=None,
+        source=None, at=None, save_card=None):
     root = Path(root).resolve(strict=True)
     cache = root / CACHE
     if cache.is_symlink() or (cache.exists() and cache.stat().st_nlink != 1):
@@ -129,8 +132,12 @@ def run(root, query='', categories=(), limit=5):
         items = select(db, False, query, categories, limit) if query or categories else []
         missing = [tag for tag in REQUIRED if not any(tag in r['categories'] and r['content'] for r in required)]
         unread = [row[0] for row in db.execute('SELECT DISTINCT source FROM entries WHERE missing=1 ORDER BY source')]
-        return dict(stats=stats, required=required, items=items, missing_required=missing,
-                    unreadable=unread, needs_review=bool(missing or unread))
+        result = dict(stats=stats, required=required, items=items, missing_required=missing,
+                      unreadable=unread, needs_review=bool(missing or unread))
+        if preview or save_card:
+            result['materials'] = inspect_media(db, root, project_key, query, limit, source, at, save_card)
+            result['needs_review'] |= result['materials']['needs_review']
+        return result
 
 
 def main(argv=None):
@@ -139,11 +146,24 @@ def main(argv=None):
     parser.add_argument('--query', default='')
     parser.add_argument('--category', action='append', choices=LABELS, default=[])
     parser.add_argument('--limit', type=int, default=5)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--preview', action='store_true', help='Local thumbnails and evidence / 本地预览与底卡')
+    mode.add_argument('--save-card', type=Path, help='Import reviewed card JSON / 保存复核底卡')
+    parser.add_argument('--project-key')
+    parser.add_argument('--source', help='Exact relative media path / 指定素材')
+    parser.add_argument('--at', type=float, action='append', help='Video position in seconds / 补抽秒数')
     args = parser.parse_args(argv)
     if args.limit < 0:
         parser.error('--limit must be nonnegative')
     try:
-        print(json.dumps(run(args.root, args.query, args.category, args.limit), ensure_ascii=True))
+        if (args.source or args.at) and not args.preview:
+            parser.error('--source/--at require --preview')
+        print(json.dumps(run(args.root, args.query, args.category, args.limit, preview=args.preview,
+                             project_key=args.project_key, source=args.source, at=args.at,
+                             save_card=args.save_card), ensure_ascii=True))
+    except MaterialError as exc:
+        print(json.dumps(dict(error=str(exc), needs_review=True)))
+        return 2
     except (OSError, ValueError, sqlite3.Error):
         print('{"error":"LOCAL_FILM_INDEX_UNAVAILABLE","needs_review":true}')
         return 2

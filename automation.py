@@ -405,7 +405,21 @@ def verify_generation_quote(tool, args, quote, require_duration=False, dialogue_
     credits=quote.get('estimated_credits')
     if quote.get('quote_only') is not True or quote.get('creates_task') is not False or quote.get('reserves_credits') is not False or type(credits) is not int or credits<0:
         raise RuntimeError('MCP_QUOTE_INVALID_RESPONSE')
-    if tool in ('animate_image', 'generate_video') and 'writing_draft_sha256' in args:
+    if tool in ('animate_image', 'generate_video') and ('writing_draft_sha256' in args
+            or 'writing_policy_revision' in args or 'writing_policy_digest' in args):
+        if 'writing_policy_revision' in args or 'writing_policy_digest' in args:
+            if (args.get('writing_policy_revision') != '92'
+                    or not re.fullmatch('[a-f0-9]{64}', str(args.get('writing_policy_digest', '')))
+                    or not re.fullmatch('[a-f0-9]{64}', str(args.get('writing_draft_sha256', '')))
+                    or args.get('script_rules_revision') != '81' or args.get('quality_policy_revision') != '91'
+                    or args.get('film_form') not in ('shop','genre')
+                    or quote.get('writing_policy_revision') != '92'
+                    or quote.get('writing_policy_digest') != args['writing_policy_digest']):
+                raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: writing_policy_revision/digest')
+            spec = quote.get('configured_video_specification') or quote.get('specification') or {}
+            if (not isinstance(spec, dict) or type(spec.get('duration_seconds')) is not int
+                    or not 10 <= spec['duration_seconds'] <= 15 or spec['duration_seconds'] != args.get('duration_seconds')):
+                raise RuntimeError('MCP_VIDEO_QUOTE_DURATION_MISMATCH')
         for key in ('writing_draft_sha256', 'script_rules_revision', 'quality_policy_revision'):
             if not args.get(key) or quote.get(key) != args[key]:
                 raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: ' + key)

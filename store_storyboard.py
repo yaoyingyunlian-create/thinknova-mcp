@@ -24,6 +24,10 @@ def use_quoted_revision(job):
     if any(not isinstance(record, dict) for record in records):
         _error('quote_revision')
     for record in records:
+        if record and ('writing_policy_revision' in job or 'writing_policy_revision' in record):
+            if (record.get('writing_policy_revision') != '92' or job.get('writing_policy_revision') != '92'
+                    or not job.get('writing_policy_digest') or record.get('writing_policy_digest') != job['writing_policy_digest']):
+                _error('writing_policy')
         if record and experimental_store(record) != experimental:
             _error('quote_revision')
         if record and (job.get('film_form') == 'music_brand' or record.get('film_form') == 'music_brand'):
@@ -118,12 +122,18 @@ def validate_film(clips, language, reversals, *, experimental=False):
     if not isinstance(clips, list) or len(clips) not in (range(5, 8) if experimental else (3, 4)):
         _error('segments')
     total = 0
+    current = any(isinstance(c, dict) and c.get('writing_policy_revision') == '92' for c in clips)
     cast = set()
     last_dialogue_shot = 0
     for index, clip in enumerate(clips, 1):
         if not isinstance(clip, dict):
             _error('storyboard', index)
-        if experimental:
+        if current:
+            seconds = clip.get('duration_seconds', clip.get('planned_seconds'))
+            if experimental or clip.get('writing_policy_revision') != '92' or type(seconds) is not int or not 10 <= seconds <= 15:
+                _error('duration', index)
+            validate_segment(clip, index, language, duration=seconds)
+        elif experimental:
             validate_experimental_segment(clip, index, language)
         else:
             validate_segment(clip, index, language)
@@ -137,7 +147,7 @@ def validate_film(clips, language, reversals, *, experimental=False):
     if experimental:
         validate_overlays(clips, duration=10)
     # Exp1 uses the existing ordered slots for three escalations and the product solution.
-    if (not isinstance(reversals, list) or (len(reversals) != 4 if experimental else len(reversals) < 2) or any(
+    if (not isinstance(reversals, list) or (len(reversals) != 4 if experimental or current else len(reversals) < 2) or any(
             not isinstance(item, dict) or type(item.get('shot')) is not int
             or not 1 <= item['shot'] < last_dialogue_shot
             or not isinstance(item.get('result'), str) or not item['result'].strip() for item in reversals)
@@ -189,7 +199,7 @@ def validate_overlays(clips, *, duration=15):
             if (kind not in ('detail', 'closing')
                     or (kind == 'closing' and index != len(clips))
                     or any(type(x) not in (int, float) or not math.isfinite(x) for x in (start, end))
-                    or not 0 <= start < end <= duration
+                    or not 0 <= start < end <= (clip['planned_seconds'] if clip.get('writing_policy_revision') == '92' else duration)
                     or item.get('corner') not in ('top_left', 'top_right', 'bottom_left', 'bottom_right')
                     or type(item.get('width')) is not int or not 160 <= item['width'] <= 400
                     or item.get('shape') not in ('circle', 'rounded', 'original')

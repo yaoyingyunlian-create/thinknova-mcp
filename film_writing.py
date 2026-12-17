@@ -15,6 +15,8 @@ RULES = Path(__file__).parent / 'rules'
 
 
 def writing_rules(job):
+    if job.get('writing_policy_revision') == '92':
+        return read(RULES/'writing-v03.json')
     rules = read(RULES/'writing-v02.json')
     if experimental_store(job):
         rules[0][2] += (' 先核对本项目 get_content_rules 的 store_film_experiment.eligible=true；'
@@ -72,10 +74,14 @@ def material(job, step):
         if step == 5:
             data.update({key: job.get(key) for key in ('music', 'music_license', 'music_db', 'event_promo')})
     if step == 1:
+        if job.get('writing_policy_revision') == '92':
+            data.update({k: job.get(k) for k in ('writing_policy_revision','writing_policy_digest','film_run_id')})
         if experimental_store(job):
             data.update(script_rules_revision=job['script_rules_revision'], quality_policy_revision=job['quality_policy_revision'])
         shop = job.get('shop_profile') or {}
         data['shop_profile'] = {k: shop.get(k) for k in ('name','featured_service','category')}
+    if step == 4 and job.get('writing_policy_revision') == '92':
+        data['writing_summary'] = job.get('writing_summary')
     return data
 
 
@@ -92,7 +98,7 @@ def completed(job):
 def check_ready(job):
     n = completed(job)
     if n < 6:
-        raise ValueError(f'WRITING_STEP_REQUIRED: {n+1} ' + read(RULES/'writing-v02.json')[n][0])
+        raise ValueError(f'WRITING_STEP_REQUIRED: {n+1} ' + writing_rules(job)[n][0])
 
 
 def history(path, project):
@@ -161,16 +167,80 @@ def prepare(path):
     return None
 
 
+def initialize_policy(job):
+    if 'writing_policy_revision' in job or route(job) != 'guided':
+        return
+    if (experimental_store(job) or form(job) not in ('genre', 'shop') or job.get('event_promo')
+            or (job.get('shop_profile') or {}).get('category') == 'event_promo'
+            or job.get('writing_version') or job.get('writing_steps')
+            or any(job.get(k) for k in ('segments', 'clips', 'writing_story', 'quality91_review'))):
+        return
+    job.update(writing_policy_revision='92', quality_policy_revision='91', script_rules_revision='81')
+
+
+def bind_snapshot(path, job):
+    from film_recovery import film_run_id
+    from quality91 import bind_policy
+    run_id = film_run_id(path)
+    key = job.get('project_key') or 'default'
+    if job.get('film_run_id', run_id) != run_id:
+        raise ValueError('WRITING_POLICY_RUN_CHANGED')
+    sidecar = path.with_name('.' + path.name + '.rule-check.json')
+    if sidecar.exists():
+        saved = read(sidecar)
+        snap = saved.get('snapshot') or {}
+        if (saved.get('run_id') != run_id or saved.get('project_key', key) != key
+                or snap.get('project_key') != key or snap.get('source') != 'get_content_rules'):
+            raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
+        bind_policy(job, rules=snap)
+    elif 'content_rules' in job:
+        rules = job['content_rules']
+        if not isinstance(rules, dict) or rules.get('film_run_id') != run_id or (rules.get('project_key') or 'default') != key:
+            raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
+        bind_policy(job, rules=rules)
+    elif not job.get('writing_policy_digest') or job.get('film_run_id', run_id) != run_id:
+        raise ValueError('WRITING_POLICY_UNAVAILABLE: snapshot get_content_rules for this run')
+    bind_policy(job)
+
+
+def story_summary(story, past, job):
+    mode = story.setdefault('mode', 'absurd')
+    if mode not in ('absurd', 'misunderstanding'):
+        raise ValueError('WRITING_MODE_INVALID')
+    premise = story.get('absurd_element' if mode == 'absurd' else 'misunderstanding')
+    warnings = []
+    if not isinstance(premise, str) or normalize(premise) in ('', 'none', '无'):
+        warnings.append('WRITING_PREMISE_MISSING')
+    elif any(normalize(premise) == normalize(row.get('premise', '')) for row in past[-3:]):
+        raise ValueError('WRITING_RECENT_PREMISE_REPEATED')
+    if mode == 'misunderstanding' and (not isinstance(story.get('alternative_reason'), str)
+                                     or not story['alternative_reason'].strip()):
+        warnings.append('WRITING_ALTERNATIVE_REASON_MISSING')
+    changes = items(story.get('escalations'), 'writing_story.escalations')
+    if len({normalize(required(x, 'escalations[]')) for x in changes} - {''}) < 3:
+        raise ValueError('WRITING_THREE_DISTINCT_ESCALATIONS_REQUIRED')
+    return dict(mode=mode, premise=premise if isinstance(premise, str) else '',
+                escalations=changes, product_resolution=required(story.get('product_resolution'), 'product_resolution'),
+                final_twist=required(story.get('final_twist'), 'final_twist'), warnings=warnings,
+                rewrite_count=int(bool(job.get('writing_revision_requested'))))
+
+
 def advance(path, requested):
     with state_lock(path):
         job = read(path)
-        rules = writing_rules(job)
         if route(job, path.parent) in ('resume', 'numbered_story'):
             return {'status':'resume_original', 'next_action':'use_original_snapshot'}
         if job.get('quality_policy_revision', '91') not in ('91', '90', 90, 91, EXP_QUALITY):
             raise ValueError('Existing versioned jobs keep their original workflow.')
         if route(job) == 'customer_directed':
             return {'status':'customer_directed', 'request':job['customer_intro_request']}
+        if 'writing_policy_digest' in job and job.get('writing_policy_revision') != '92':
+            raise ValueError('WRITING_POLICY_REVISION_REQUIRED')
+        initialize_policy(job)
+        current = job.get('writing_policy_revision') == '92'
+        if current and (requested or job.get('writing_version')):
+            bind_snapshot(path, job)
+        rules = writing_rules(job)
         n = completed(job)
         if requested is None or (requested <= n):
             return guidance(job, n, rules)
@@ -254,18 +324,30 @@ def advance(path, requested):
                     required(story.get(key), 'writing_story.' + key)
             elif event and required(story.get('absurd_element'), 'writing_story.absurd_element').casefold() not in ('none','无'):
                 raise ValueError('writing_story.absurd_element: events use none')
+            elif current:
+                summary = story_summary(story, past, job)
+                if summary['warnings'] and not job.get('writing_revision_requested'):
+                    job['writing_revision_requested'] = sha256(story)
+                    atomic(path, job)
+                    raise ValueError('WRITING_REVISE_ONCE: ' + ','.join(summary['warnings']))
+                if summary['warnings'] and job.get('writing_revision_requested') == sha256(story):
+                    raise ValueError('WRITING_REVISE_ONCE: pending revised story')
+                job['writing_summary'] = summary
             elif not event:
                 story.setdefault('absurd_element', 'none')
                 required(story['absurd_element'], 'writing_story.absurd_element')
         elif requested == 5:
             check_structure(job)
             clips = job.get('segments', job.get('clips', []))
+            if current:
+                for clip in clips:
+                    clip.update(writing_policy_revision='92', planned_seconds=clip['duration_seconds'])
             if music:
                 from music_brand import validate
                 validate(job, path.parent)
             for clip in ([] if music else clips):
                 lines, shots = clip['dialogue'], clip['storyboard']
-                if not experimental_store(job) and (len(lines) != len(shots) or len(lines) not in (4,5)):
+                if not current and not experimental_store(job) and (len(lines) != len(shots) or len(lines) not in (4,5)):
                     raise ValueError('segments: need 4 or 5 paired lines and shots')
                 for shot in shots:
                     required(shot.get('sound'), 'storyboard.sound')
@@ -306,6 +388,10 @@ def guidance(job, count, rules):
         from music_brand import steps
         rules = rules[:3] + steps(job)
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
+    if job.get('writing_policy_revision') == '92':
+        result.update(writing_policy_revision='92', writing_policy_digest=job.get('writing_policy_digest'))
+        if count >= 4:
+            result['writing_summary'] = job['writing_summary']
     if count >= 2:
         result['selected_card_id'] = job['selected_card_id']
     if count >= 3:

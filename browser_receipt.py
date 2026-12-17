@@ -56,6 +56,11 @@ def initialize(path, film, plan):
         raise ValueError('BROWSER_PUBLICATION_PROJECT_INVALID')
     value = {'project_key': project, 'local_date': local_date, 'film_sha256': digest, 'revision': 1,
              'platforms': {name: {'target_account': account, 'status': 'pending'} for name, account in targets.items()}}
+    run = plan.get('run_id')
+    if run is not None:
+        if not isinstance(run, str) or not re.fullmatch('[a-f0-9]{32}', run):
+            raise ValueError('BROWSER_PUBLICATION_RUN_INVALID')
+        value['run_id'] = run
     if proof.get('quality_policy_version') in ('58', 'native_dialogue_v1'):
         codes = [item['code'] for item in proof.get('warnings', [])
                  if isinstance(item, dict) and re.fullmatch(r'[A-Za-z0-9_]{1,64}', item.get('code', ''))]
@@ -65,9 +70,14 @@ def initialize(path, film, plan):
     with state_lock(path):
         if path.exists():
             existing = read(path)
+            if run and existing.get('run_id') not in (None, run):
+                raise ValueError('BROWSER_PUBLICATION_RECEIPT_CONFLICT')
             prior_targets = {name: row['target_account'] for name, row in existing['platforms'].items()}
             if any(existing[key] != value[key] for key in ('project_key', 'local_date', 'film_sha256')) or prior_targets != targets:
                 raise ValueError('BROWSER_PUBLICATION_RECEIPT_CONFLICT')
+            if run and not existing.get('run_id'):
+                existing.update(run_id=run, revision=existing['revision'] + 1)
+                atomic(path, existing)
             return existing
         atomic(path, value)
     return value
@@ -121,6 +131,8 @@ def acknowledged_revision(path):
 def report(path, value):
     synced = acknowledged_revision(path) >= value['revision']
     data = {key: value[key] for key in ('project_key', 'local_date', 'film_sha256', 'revision')}
+    if value.get('run_id'):
+        data['run_id'] = value['run_id']
     data['platforms'] = {}
     for name, row in value['platforms'].items():
         result = {key: row[key] for key in row.keys() & (FIELDS | {'target_account', 'quality'})}

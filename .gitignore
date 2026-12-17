@@ -43,6 +43,7 @@ publication_attempts/
 
 # Local project index, receipts, waiting state and measurements
 .film-index.sqlite3*
+.film-previews/
 .*.film-handoff.json*
 .*.film-state.json*
 .*.rule-check.json*

@@ -1,5 +1,8 @@
 ## 新稿逐条核验 / Script evidence and progress
 
+普通新稿：get_content_rules 传项目 project_key 和 film_run_id（下方 run_id）；仅客户明确指定本次拍法时传 request_direction，不传隐私。核对 writing_policy_revision=92、writing_policy_digest 和 writing_policy 原文。无项目的单账号省略 project_key。先按第 1 步存快照，再进入 film-writing；缺摘要先核实服务版本，不自造摘要。见 workflow/materials.md。
+New standard drafts: send the current project and film_run_id to get_content_rules, save its business result locally and run the snapshot command below before film-writing. Only send explicit one-off direction. Do not override privacy or reuse another run's digest.
+
 仅新稿。先固定本片 JOB 路径，用 `python toolkit.py film-events JOB` 取得 run_id，按下文已有 OAuth、项目、预算和版本要求读当前项目的 get_content_rules。把返回的业务对象（非 OAuth、请求头或会话）放在本机私有 RULES.json；不要把账号项目列表当成指定项目。下列路径均为本机 UTF-8 文件：
 
 1. 动笔前 `python film_rule_check.py snapshot JOB RULES.json --project-key KEY`。仅无多项目、返回 project_key=null 时用 default。读 JOB 同目录的 `.文件名.rule-check.json`，复核 version、defaults_revision、各项来源与本地已确认约束。account 不等于客户确认，来源不明不擅改。事实库是选材依据，不强制把全部卖点塞进一稿。规则读取失败记待核，不沿用别项目快照。

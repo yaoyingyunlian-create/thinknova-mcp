@@ -20,7 +20,13 @@ Use materials placed in the current project's knowledge and asset libraries dire
 
 ## 新稿按步骤写 / Guided writing
 
-内部和客户新稿共用 `rules/writing-v02.json`。从项目启动器运行 `python .thinknova-run.py film-writing JOB.json`，仅读取返回的当前步骤。在 JOB 填好返回的字段，再执行同一命令加 `--complete N`。缺项按返回字段修正；重新运行从最早变动的步骤继续。第 3 步的时事检查用 `topic_hook_check={source,used:false,reason}`，实际借卡时填 `used:true,card_id,valid_until`。第 6 步用 film-review-context、film-review-template 做独立对账，再运行 film-preflight。客户主动要求平实介绍时记录原话 customer_intro_request，明确使用 shop。赛事使用 shop_profile.category=event_promo。开场池与示例维护在 `rules/writing-openings.json`，示例字段为 type、concern、setup、payoff。
+普通门店新稿使用 `rules/writing-v03.json`（编剧 92、质量 91、分镜 81）。先建只有资料与项目标识的 JOB，不套用旧稿的 segments、writing_version 或回执。用本次运行号调用 get_content_rules(project_key,film_run_id)，执行 python film_rule_check.py snapshot JOB.json RULES.json --project-key KEY；核对返回的 writing_policy_revision="92" 和 writing_policy_digest。缺失或变更时停在规则复核，不自行补摘要或退回旧报价。已开写旧稿、活动、实验和音乐沿用原规则。
+
+从项目启动器运行 `python .thinknova-run.py film-writing JOB.json`，仅读取返回的当前步骤。在 JOB 填好返回的字段，再执行同一命令加 `--complete N`。缺项按返回字段修正；重新运行从最早变动的步骤继续。第 3 步的时事检查用 `topic_hook_check={source,used:false,reason}`，实际借卡时填 `used:true,card_id,valid_until`。第 6 步用 film-review-context、film-review-template 做独立对账，再运行 film-preflight。客户主动要求平实介绍时记录原话 customer_intro_request，明确使用 shop。赛事使用 shop_profile.category=event_promo。开场池与示例维护在 `rules/writing-openings.json`，示例字段为 type、concern、setup、payoff。
+
+首秒拍麻烦，默认荒诞怪规矩，不适合则用生活误会并说明理由。至少三次可见升级，产品实际作用破局，结尾再反转。两人以上，卖点配动作自然回应两三次；健康类不夸张效果。遇 WRITING_REVISE_ONCE 由编剧助手按照缺口改一次再交第 4 步；仍缺则保留警告、独立审稿，不无限改。避开最近三条已交付的同一由头。以实际支持的 10–15 秒逐段规划，10–12 秒 3–4 句，13–15 秒 4–5 句，每句一镜。三至四段，1.25 倍后目标 30–40 秒。后文旧稿固定 15 秒和旧卖点次数不适用于 92。
+
+For ordinary new work start a fresh JOB with project facts, fetch get_content_rules for this project and run, and save the rule snapshot. Require writing revision 92 and its returned digest. Never downgrade or fabricate it. Show trouble immediately, escalate an absurd premise three times (or justify a believable misunderstanding), demonstrate the product with two speakers and 2–3 benefit replies, then twist again. Revise a missing premise once and retain warnings. Use supported 10–15s clips, 3–4 paired lines/shots up to 12s and 4–5 otherwise. Older fixed-length guidance applies only to legacy drafts.
 
 For new drafts run film-writing one stage at a time, saving the requested fields in JOB before --complete N. Use the returned selection. For confirmed straightforward introductions follow the customer's instructions. Event promos use the event pool and no absurd element.
 
@@ -103,7 +109,7 @@ Before creating the first frame, describe the setting, staff role, clothing and 
 
 Customer branding is optional. Use the verified project brand name with its approved spelling in dialogue or closing text. If appropriate, briefly overlay the approved original logo from the project library during editing, preserving its proportions, colors and transparency and keeping faces, key product details and captions clear. Skip redundant branding if the packaging or sign already identifies the brand. A verified name alone is sufficient; proceed without branding if neither asset is available. Honor project preferences and do not ask the generator to redraw logos. For revision 81 use product_overlays with shape set to original, within the existing placement, timing and count limits.
 
-## 修订 81 / Revision 81
+## 旧分镜 81（无编剧 92） / Legacy revision 81 without writing 92
 
 新门店片在服务端返回 defaults_revision=81 时读取 [81 号规则](../../rules/门店成片_81.md) 和项目本地资料。先给三个九宫格选题，默认第一项，并查上一条的格子、场景、开场。每周用客户 AI 助理补本地题材卡，沿用已登录平台；批次先查最多四个词，遇验证立即停止此平台并转用其他平台或已有有效卡。保持窗口可见。首次空库先采集；上次成功补库满 7 天在本次制作中补库，记录 last_successful_refresh。平台不可用时记缺口，用有出处的本地资料补卡（category=local）。题材卡可保存在客户目录的 topic-library.json；卡片字段为 id、category（peer / meme / public_news / local）、summary、source、source_date、expires_on、selling_point、editorial_check（通过红线自查才填 pass）。执行 film-topics input.json 时提供当地 date、cards、上一步的 previous 及三个 candidates。候选填 grid_cell（1–9）、audience、scene、concern、selling_point、opening、story 和有效 card_id。用 selected 开工，过期卡从 active_cards 排除。
 

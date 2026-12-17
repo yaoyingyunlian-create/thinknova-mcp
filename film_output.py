@@ -49,6 +49,9 @@ def summary(raw, code):
             info[key + '_count'] = len(item)
     if isinstance(result.get('stats'), dict):
         info['stats'] = {k: v for k, v in result['stats'].items() if type(v) is int}
+    if isinstance(result.get('materials'), dict):
+        info['materials'] = {key: result['materials'].get(key) for key in
+                             ('status', 'blocks_quote', 'missing_reason', 'next_action')}
     if 'status' not in info:
         info['status'] = 'inspect_result'
     try:

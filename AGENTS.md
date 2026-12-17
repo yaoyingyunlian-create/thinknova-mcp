@@ -1,5 +1,8 @@
 # ThinkNova 视频制作工具包 / Film toolkit
 
+普通门店新稿先固定 JOB，运行 `python .thinknova-run.py film-events JOB`，用 run_id 作为 film_run_id 读本项目 get_content_rules。按 workflow/writing.md 存快照、按 workflow/materials.md 核素材，再写稿。客户明确拍法才传 request_direction；不覆盖隐私禁令，不重开已有报价和任务。
+New standard drafts: bind project and film_run_id before writing, snapshot the response and check local usage evidence. Never replace confirmed restrictions or restart paid work.
+
 只读当前阶段对应文件，不要每轮重读整个项目。Only load the active stage below.
 使用客户工作区 python .thinknova-run.py；首次安装或修复读 workflow/setup.md。
 Local measurements, staged prompts & examples: LOW_USAGE.md.

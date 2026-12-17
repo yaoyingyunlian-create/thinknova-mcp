@@ -43,6 +43,18 @@ class RuleCheckTest(unittest.TestCase):
         self.call('worksheet', self.job, self.draft, self.sheet)
         return cli.read(self.sheet)
 
+    def test_writing_evidence_bound_to_current_run(self):
+        from film_recovery import film_run_id
+        self.data.update(writing_policy_digest='f'*64, writing_policy_revision='92', film_run_id='c'*32)
+        self.rules.write_text(json.dumps(self.data), encoding='utf-8')
+        self.call(*self.start, expected=2)
+        self.assertEqual(pending_events(self.job), [])
+        self.data['film_run_id'] = film_run_id(self.job)
+        self.prepare()
+        event, = pending_events(self.job)
+        self.assertIn('FILM_RULES_LOADED', event.values())
+        self.assertNotIn('春茶', json.dumps(event, ensure_ascii=False))
+
     def test_reuse_script_evidence_only_when_unchanged(self):
         self.prepare()
         status = ('status', self.job, self.draft)

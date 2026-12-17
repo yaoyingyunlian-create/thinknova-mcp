@@ -240,6 +240,11 @@ def validate_day_plan(plan):
     if any(type(seconds) is not int or not 6 <= seconds <= 15 for seconds in durations):
         raise ValueError('FILM_DURATION_REQUIRED: specify an integer from 6 to 15')
     total = sum(durations)
+    if plan.get('writing_policy_revision') == '92':
+        from quality91 import bind_policy, check_structure
+        bind_policy(plan)
+        check_structure(plan)
+        return plan
     if plan['schema_version'] == 3:
         if plan.get('film_type') == 'explainer':
             if plan.get('dialogue_rules_revision') != '2.4':

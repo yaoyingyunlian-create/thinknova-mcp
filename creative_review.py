@@ -129,6 +129,8 @@ def review(job_path, job, version, report=None, delivered=False):
         if delivered and record and record['work_id'] not in state.get('delivered_ids', []):
             state.setdefault('delivered_ids', []).append(record['work_id'])
             saved = dict(record, status='delivered')
+            if job.get('writing_policy_revision') == '92':
+                saved['premise'] = (job.get('writing_summary') or {}).get('premise', '')
             if job.get('writing_version') == '0.2':
                 choice = job['writing_choice']
                 saved.update(card_id=job['selected_card_id'], opening_type=job['opening_type'],

@@ -31,6 +31,21 @@ class PublicationHandoffTests(unittest.TestCase):
                         'approval': {'scope': 'standing', 'first_film_reviewed': True,
                                      'requires_per_version_review': False, 'content_review_pending': False}}}}
 
+    def test_run_binding_survives_receipt_replay(self):
+        from browser_receipt import report, initialize, read
+        run = 'c' * 32
+        atomic(self.package, {**read(self.package), 'run_id': run})
+        with patch('browser_receipt.check_media'):
+            result = reserve(self.root, self.package, self.plan, 'youtube', '@right', now=self.now)
+            receipt = Path(result['receipt'])
+            self.assertEqual(result['upload_report']['data']['run_id'], run)
+            current = record(receipt, 'youtube', {'status': 'published', 'post_url': 'https://youtu.be/ex',
+                                                 'published_at': '2026-11-22T18:00:00Z'})
+            payload = report(receipt, current)['upload_report']['data']
+            self.assertEqual((payload['run_id'], payload['film_sha256']), (run, self.digest))
+            with self.assertRaisesRegex(ValueError, 'RECEIPT_CONFLICT'):
+                initialize(receipt, self.video, {**self.plan, 'targets': {'youtube': '@right'}, 'run_id': 'a' * 32})
+
     def test_cli_reports_missing_plan_and_missing_account_without_reserving(self):
         import json
         from contextlib import redirect_stdout

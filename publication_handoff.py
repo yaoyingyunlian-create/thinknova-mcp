@@ -151,6 +151,7 @@ def reserve(workspace, package_path, plan, platform, observed_account, verified_
             return {'status': 'outside_window'}
         receipt = directory / (digest + '.json')
         value = initialize(receipt, video, {'project_key': plan['project_key'], 'local_date': plan['local_date'],
+                                           'run_id': package.get('run_id'),
                                            'targets': {platform: observed_account}})
         atomic(claim_path, {'film_sha256': digest, 'retried': bool(grant), 'claimed_at': now.isoformat()})
         return {'status': 'ready_to_publish', 'receipt': str(receipt), 'video': str(video),

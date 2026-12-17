@@ -1,4 +1,6 @@
-# 低消耗制作 / Low-usage workflow · 3.1.84
+# 低消耗制作 / Low-usage workflow · 3.1.85
+
+普通新稿使用同一个 film_run_id 读取项目规则并留存快照；素材只复核新增及变更文件。见 workflow/writing.md、workflow/materials.md。Reuse one run ID and review only new or changed local materials.
 
 只建议分阶段使用推理强度；不修改全局设置、不自动开新会话。启动器完整校验与更新不跳过。下列命令从客户工作区执行，文件名和项目值替换为实际值。首次安装见 workflow/setup.md，计量与日常分开。
 Reasoning levels are suggestions, not configuration. Keep the verified workspace launcher. Use actual local paths and project values. Track installation separately from daily films.

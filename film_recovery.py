@@ -92,7 +92,8 @@ def film_run_id(job_path):
 
 
 def record_external_event(root, job_path, stage, outcome, code, task_no=None, *, segment=None, fingerprint=None,
-                          project_key=None, met_count=None, unmet_count=None, unknown_count=None):
+                          project_key=None, met_count=None, unmet_count=None, unknown_count=None,
+                          writing_evidence=None):
     from automation import atomic
     if stage not in STAGES or outcome not in ('started', 'passed', 'failed'):
         raise ValueError('FILM_EVENT_INVALID')
@@ -142,6 +143,13 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
         item = {'event_id': event_id, 'run_id': state['run_id'], 'stage': stage,
                 'outcome': outcome, 'code': code, 'toolkit_version': version, 'rule_version': revision, 'occurred_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
         item.update(counts)
+        if writing_evidence is not None:
+            if (stage, outcome, code) != ('writing', 'passed', 'FILM_WRITING_SUMMARY'):
+                raise ValueError('FILM_EVENT_INVALID')
+            item['writing_evidence'] = writing_evidence
+        if (stage, outcome, code) == ('delivery', 'passed', 'FILM_DELIVERED') and re.fullmatch(
+                '[a-f0-9]{64}', fingerprint or ''):
+            item['film_sha256'] = fingerprint
         if project_key:
             item['project_key'] = project_key
         if task_no:
@@ -179,7 +187,7 @@ def pending_events(job_path, acknowledged=(), *, legacy=False):
             state['events'] = [event for event in state['events'] if event['event_id'] not in acknowledged]
             atomic(state_path, state)
         if legacy:
-            return [{k: v for k, v in e.items() if k not in (*COUNTS, 'project_key')}
+            return [{k: v for k, v in e.items() if k not in (*COUNTS, 'project_key', 'film_sha256', 'writing_evidence')}
                     for e in state['events'] if e['stage'] not in EXTRA_STAGES][:50]
         return state['events'][:50]
 

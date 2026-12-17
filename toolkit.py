@@ -707,11 +707,22 @@ def main(oauth_get_result=None) -> int:
                 result.update(status='blocked', error=code, detail=str(exc))
         if story_timing is not None:
             result['story_timing'] = story_timing
+        materials = None
+        if (guided and result.get('status') == 'ready' and draft.get('writing_policy_revision') == '92'):
+            from film_index import check_job_materials
+            materials = check_job_materials(draft, job_path)
+            result['materials'] = materials
+            if materials['blocks_quote']:
+                result.update(status='blocked', error='FILM_MATERIAL_UNVERIFIED',
+                              next_action=materials['next_action'])
         if job_path:
             try:
                 if not run_id:
                     raise ValueError('FILM_EVENTS_UNAVAILABLE')
                 result['run_id'] = run_id
+                if materials is not None:
+                    from writing_evidence import record_summary
+                    record_summary(ROOT, job_path, draft, quality90_report['draft_sha256'], materials)
                 if result['status'] != 'ready':
                     if args.script_only:
                         from hashlib import sha256
@@ -725,9 +736,15 @@ def main(oauth_get_result=None) -> int:
                 result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'
         if job_path and result.get('status') == 'ready' and guided:
             from quality91 import quote_fields
-            result['writing'] = dict(completed=6, version='0.2', draft_sha256=quality90_report['draft_sha256'])
+            result['writing'] = dict(completed=6, version=draft.get('writing_version', '0.2'),
+                                     draft_sha256=quality90_report['draft_sha256'])
+            if materials is not None:
+                result['writing']['writing_policy_revision'] = draft['writing_policy_revision']
             if args.quote_segment is None:
-                result['video_quote_fields'] = quote_fields(draft, run_id)
+                try:
+                    result['video_quote_fields'] = quote_fields(draft, run_id)
+                except ValueError as exc:
+                    result.update(status='blocked', error=str(exc))
         if result.get('status') == 'ready' and (args.quote_segment is not None or args.quote_input or args.quote_response):
             try:
                 from quality91 import video_request
@@ -739,6 +756,11 @@ def main(oauth_get_result=None) -> int:
                     raise ValueError('FILM_QUOTE_SEGMENT_INVALID')
                 inputs = json.loads(args.quote_input.read_text(encoding='utf-8-sig')) if args.quote_input else {}
                 request = video_request(draft, fields[args.quote_segment-1], inputs)
+                if materials is not None:
+                    segment_materials = check_job_materials(draft, job_path, inputs)
+                    result['segment_materials'] = segment_materials
+                    if segment_materials['blocks_quote']:
+                        raise ValueError('FILM_MATERIAL_UNVERIFIED')
                 if args.quote_response:
                     response = json.loads(args.quote_response.read_text(encoding='utf-8-sig'))
                     if isinstance(response, dict):

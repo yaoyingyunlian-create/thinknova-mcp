@@ -132,12 +132,26 @@ def run(args):
             require(state.get('project_key', project) == project)
             state['project_key'] = project
         if args.command == 'snapshot':
-            snap = snapshot(read(args.rules), project)
+            response = read(args.rules)
+            snap = snapshot(response, project)
+            if 'writing_policy_digest' in response:
+                require(response.get('film_run_id') == run_id)
+                require(re.fullmatch('[a-f0-9]{64}', response['writing_policy_digest']))
+                snap['writing_policy_digest'] = response['writing_policy_digest']
+                snap['writing_policy_revision'] = response.get('writing_policy_revision')
             if state.get('snapshot') != snap:
                 state['snapshot'] = snap
                 state.pop('report', None)
             state['read_at'] = now()
             result = {'version': snap['version'], 'items': len(snap['items'])}
+            if 'writing_policy_digest' in snap:
+                result.update(writing_policy_digest=snap['writing_policy_digest'],
+                              writing_policy_revision=snap['writing_policy_revision'])
+                try:
+                    record_external_event(ROOT, job, 'writing', 'started', 'FILM_RULES_LOADED',
+                                          project_key=project, fingerprint=snap['writing_policy_digest'])
+                except (OSError, ValueError, LocalStateBusy):
+                    result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'
         elif args.command in ('worksheet', 'check', 'status'):
             snap = state['snapshot']
             require(not saved or saved == snap['project_key'])
