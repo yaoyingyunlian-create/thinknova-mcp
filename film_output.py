@@ -13,7 +13,7 @@ SUMMARY_COMMANDS = {'film', 'film-writing', 'film-preflight', 'film-index',
                     'film-events', 'prepare-reference', 'doctor', 'verify'}
 FIELDS = ('status', 'stage', 'step', 'run_id', 'task_no', 'delivery_status',
           'ready', 'blocked', 'passed', 'ok', 'count', 'total', 'changed',
-          'next', 'next_action', 'warning', 'error', 'code', 'reason_code',
+          'next', 'next_action', 'warning', 'missing_path', 'error', 'code', 'reason_code',
           'requires_review', 'manual_review_required', 'needs_review', 'quality_status',
           'skip_authorization_request', 'diagnostic_status')
 

@@ -84,6 +84,8 @@ def material(job, step):
             data['material_analysis'] = job.get('material_analysis')
         if 'writing_checks_revision' in job:
             data['writing_checks_revision'] = job['writing_checks_revision']
+        if 'writing_review_revision' in job:
+            data['writing_review_revision'] = job['writing_review_revision']
         if job.get('writing_policy_revision') == '92':
             data.update({k: job.get(k) for k in ('writing_policy_revision','writing_policy_digest','film_run_id')})
         if experimental_store(job):
@@ -153,12 +155,22 @@ def route(job, base=None):
     return 'other'
 
 
+class DraftStopped(ValueError):
+    def result(self):
+        return dict(status='blocked', stage='film-writing', draft_status='stopped',
+                    error='WRITING_REVIEW_FAILED', detail=str(self),
+                    warning='这条稿已停，可以另写一条。This draft stopped; use a new JOB for a new story.',
+                    next_action='stop_this_draft', creates_task=False, reserves_credits=False)
+
+
 def prepare(path):
     """Resume at the first incomplete step. Never synthesize a fact or review."""
     with state_lock(path):
         job = read(path)
         if route(job, path.parent) != 'guided':
             return None
+        if len(job.get('writing_rejected_drafts', [])) >= 2:
+            return DraftStopped('WRITING_REVIEW_FAILED: stop this draft after one rewrite').result()
         if job.get('quality_policy_revision', '91') not in ('90','91',90,91,EXP_QUALITY):
             raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
         if not experimental_store(job) and (job.get('quality_policy_revision') != '91' or job.get('script_rules_revision') != '81'):
@@ -167,7 +179,10 @@ def prepare(path):
                 atomic(backup, job)
             job.update(quality_policy_revision='91', script_rules_revision='81')
             atomic(path, job)
-    state = advance(path, None)
+    try:
+        state = advance(path, None)
+    except DraftStopped as exc:
+        return exc.result()
     if 'completed' not in state:
         return None
     while state['completed'] < 6:
@@ -176,11 +191,12 @@ def prepare(path):
             state = advance(path, step)
             if 'completed' not in state:
                 raise ValueError('FILM_RUN_CHANGED: reload original task')
+        except DraftStopped as exc:
+            return exc.result()
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            stop = 'stop this draft' in str(exc)
-            return dict(state, status='blocked' if stop else 'writing', stage='film-writing', step=step,
+            return dict(state, status='writing', stage='film-writing', step=step,
                         error='WRITING_STEP_REQUIRED', detail=str(exc),
-                        next_action='stop_this_draft' if stop else 'complete_current_step_from_local_sources_then_repeat_preflight',
+                        next_action='complete_current_step_from_local_sources_then_repeat_preflight',
                         resume=['python', '.thinknova-run.py', 'film-preflight', str(path), '--script-only'],
                         creates_task=False, reserves_credits=False)
     return None
@@ -203,6 +219,7 @@ def initialize_policy(job):
                            and r.get('result') for r in reversals))
     if form(job) == 'genre' and not legacy_plan:
         job['writing_checks_revision'] = '93'
+        job['writing_review_revision'] = '94'
 
 
 def bind_snapshot(path, job):
@@ -261,6 +278,8 @@ def advance(path, requested):
             raise ValueError('Existing versioned jobs keep their original workflow.')
         if route(job) == 'customer_directed':
             return {'status':'customer_directed', 'request':job['customer_intro_request']}
+        if len(job.get('writing_rejected_drafts', [])) >= 2:
+            raise DraftStopped('WRITING_REVIEW_FAILED: stop this draft after one rewrite')
         if 'writing_policy_digest' in job and job.get('writing_policy_revision') != '92':
             raise ValueError('WRITING_POLICY_REVISION_REQUIRED')
         initialize_policy(job)
@@ -392,15 +411,15 @@ def advance(path, requested):
         else:
             report = preflight(job, completing_review=True)
             rejected = job.get('writing_rejected_drafts', [])
-            if len(rejected) >= 2:
-                raise ValueError('WRITING_REVIEW_FAILED: stop this draft after one rewrite')
             if report.get('error') == 'FILM_QUALITY_REVIEW_FAILED':
                 digest = report['draft_sha256']
                 if digest not in rejected:
                     job['writing_rejected_drafts'] = rejected + [digest]
                     atomic(path, job)
-                action = 'revise once' if len(job['writing_rejected_drafts']) == 1 else 'stop this draft'
-                raise ValueError('WRITING_REVIEW_FAILED: ' + action + ''.join(' ' + s for s in report.get('writing_fixes', [])))
+                fixes = ''.join(' ' + s for s in report.get('writing_fixes', []))
+                if len(job['writing_rejected_drafts']) >= 2:
+                    raise DraftStopped('WRITING_REVIEW_FAILED: stop this draft after one rewrite' + fixes)
+                raise ValueError('WRITING_REVIEW_FAILED: revise once' + fixes)
             if report['draft_sha256'] in rejected:
                 raise ValueError('WRITING_REVIEW_FAILED: revise the rejected draft before review')
             if report['status'] != 'ready':
@@ -426,6 +445,8 @@ def guidance(job, count, rules, path=None):
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
     if writing93(job):
         result['writing_checks_revision'] = '93'
+        if job.get('writing_review_revision') == '94':
+            result['writing_review_revision'] = '94'
         if count >= 5 and path is not None:
             result['story_history'] = story_gate(path, job, verify=count == 6)
     if job.get('writing_policy_revision') == '92':
@@ -468,5 +489,9 @@ def run(argv):
         print(json.dumps(dict(status='imported', project_key=project, added=added, creates_task=False,
                               reserves_credits=False), ensure_ascii=False))
         return 0
-    print(json.dumps(advance(args.job, args.complete), ensure_ascii=False))
+    try:
+        print(json.dumps(advance(args.job, args.complete), ensure_ascii=False))
+    except DraftStopped as exc:
+        print(json.dumps(exc.result(), ensure_ascii=False))
+        return 2
     return 0

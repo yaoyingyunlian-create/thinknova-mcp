@@ -50,12 +50,17 @@ def writing93(job):
             and not job.get('story_narrative'))
 
 
+def writing94(job):
+    return writing93(job) and job.get('writing_review_revision') == '94'
+
+
 def draft_sha256(job):
     return sha256({key: job[key] for key in (*DIGEST_FIELDS, *EXTRA_FIELDS, 'writing_version', 'writing_sources',
                   *(('project_key',) if experimental_store(job) else ()),
                   *(('project_key', 'writing_policy_revision', 'writing_policy_digest', 'writing_summary')
                     if job.get('writing_policy_revision') == '92' else ()),
                   *(('writing_checks_revision', 'film_run_id', 'material_analysis') if writing93(job) else ()),
+                  *(('writing_review_revision',) if writing94(job) else ()),
                   'writing_choice', 'opening_type', 'story_structure', 'writing_story',
                   *(('music', 'music_license', 'music_db', 'event_promo') if music(job) else ())) if key in job})
 
@@ -350,31 +355,117 @@ def review_context(job):
             context['draft']['music_license'] = job.get('music_license')
         context['draft'].update(story_structure=job.get('story_structure'), opening_type=job.get('opening_type'),
                                 story=job.get('writing_story'))
+    if writing94(job):
+        context.update(writing_review_revision='94', draft_sha256=draft_sha256(job),
+                       speech_language=job.get('speech_language'))
     return context
 
 
 def writing_evidence_template(job):
+    if writing94(job):
+        return dict(draft_sha256=draft_sha256(job), customer_speaker='', customer_segment=0,
+                    customer_line=0, customer_request='', customer_is_buyer=None, customer_location='',
+                    customer_interaction='', customer_reason='',
+                    usage_segment=0, usage_shot=0, usage_action='', usage_object='', usage_result='',
+                    usage_reason='', closing_destination='', closing_action='', closing_reason='',
+                    lines=[[dict(text=line['text'], complete=None, reason='', short_reason='')
+                            for line in clip['dialogue']] for clip in job.get('segments', job.get('clips'))])
     return dict(customer_speaker='', usage_segment=0, usage_shot=0, usage_action='', closing_action='',
                 lines=[[dict(complete=None, short_reason='') for line in clip['dialogue']]
                        for clip in job.get('segments', job.get('clips'))])
 
 
-def check_writing_evidence(job, report, missing):
+def _reason(value, quote):
+    return (filled(value) and len(effective_line(value)) >= 4
+            and effective_line(value) not in (effective_line(quote), 'pass', 'complete', '语义完整', '句子完整'))
+
+
+def _index(number, items):
+    return number - 1 if type(number) is int and 1 <= number <= len(items) else None
+
+
+def _check94(job, report, proof, clips, card, missing, failures):
+    shop = job.get('shop_profile') or {}
+    name = shop.get('name')
+    i = _index(proof.get('customer_segment'), clips)
+    j = _index(proof.get('customer_line'), clips[i]['dialogue']) if i is not None else None
+    speaker = proof.get('customer_speaker')
+    request = proof.get('customer_request')
+    if j is None:
+        missing.append('segments[*].dialogue: customer_segment/customer_line 定位到店顾客的消费请求')
+    else:
+        prefix = f'segments[{i}].dialogue[{j}]'
+        line = clips[i]['dialogue'][j]
+        location = clips[i].get('location')
+        shots = [(k, shot.get('action')) for k, shot in enumerate(clips[i]['storyboard'])
+                 if isinstance(shot, dict) and shot.get('dialogue_indexes') == [j + 1]]
+        k, interaction = shots[0] if len(shots) == 1 else ('*', None)
+        if not filled(interaction) or proof.get('customer_interaction') != interaction:
+            missing.append(f'segments[{i}].storyboard[{k}]: customer_interaction 引用该句对应镜头原文')
+        if not filled(location) or proof.get('customer_location') != location:
+            missing.append(f'segments[{i}].location: customer_location 引用消费场景原文')
+        reason = proof.get('customer_reason')
+        if (line['speaker'].strip() != speaker or not filled(request) or request != line['text']
+                or not _reason(reason, line['text'])):
+            missing.append(prefix + ': customer_request 引用顾客整句，customer_reason 解释到店消费意图')
+        buyer = proof.get('customer_is_buyer')
+        if type(buyer) is not bool:
+            missing.append(prefix + ': customer_is_buyer 明确判断是否来店消费')
+        elif buyer is False and _reason(reason, line['text']) and request == line['text']:
+            failures.append(prefix + ': 不是来店消费角色，' + reason)
+        # Narrow contradiction guard, not a whitelist of store names or languages.
+        if (filled(location) and re.search(r'^(?:家|家中|家里|家裡|自宅|home)$|家里|家裡|家中|自家|自宅|'
+                                           r'家门口|家門口|家玄关|家客厅|집에서|'
+                                           r'\b(?:at home|home entrance|chez moi|en casa|di rumah|ở nhà)\b', location, re.I)
+                and filled(interaction) and not re.search(
+                    r'店员|店員|店主|店家|师傅|師傅|柜台|櫃檯|门店|門店|\b(?:clerk|shopkeeper|counter|store|shop)\b',
+                    location + ' ' + interaction, re.I)):
+            failures.append(f'segments[{i}].location / {prefix}: 居家自用不是到店消费，顾客标签不能代替店方互动')
+    obj, result = proof.get('usage_object'), proof.get('usage_result')
+    u = _index(proof.get('usage_segment'), clips)
+    s = _index(proof.get('usage_shot'), clips[u]['storyboard']) if u is not None else None
+    path = f'segments[{u if u is not None else "*"}].storyboard[{s if s is not None else "*"}]'
+    action = clips[u]['storyboard'][s]['action'] if s is not None else ''
+    if not (filled(action) and filled(obj) and effective_line(obj) and obj in action and obj != action):
+        missing.append(path + ': usage_object 引用使用对象')
+    if not (filled(action) and filled(result) and effective_line(result) and result in action
+            and result == card.get('visible_result') and result != action and obj != result
+            and _reason(proof.get('usage_reason'), action)):
+        missing.append(path + ': usage_result 引用可见结果，usage_reason 解释动作怎样作用于对象并产生结果')
+    tail = report.get('action_evidence')
+    tail = tail.get('closing_lines') if isinstance(tail, dict) else None
+    closing = ' '.join(tail) if isinstance(tail, list) and all(filled(t) for t in tail) else ''
+    close = proof.get('closing_action')
+    if (not filled(close) or len(effective_line(close)) < 2
+            or not filled(name) or not any(close in t.replace(name, '') for t in (tail if closing else []))):
+        missing.append(f'segments[{len(clips)-1}].dialogue: closing_action 引用具体行动短语')
+    if (not filled(name) or proof.get('closing_destination') != name or name not in closing
+            or not _reason(proof.get('closing_reason'), closing)):
+        missing.append(f'segments[{len(clips)-1}].dialogue: closing_destination 引用店名，closing_reason 解释去哪里做什么')
+
+
+def check_writing_evidence(job, report, missing, failures=None):
     clips = job.get('segments', job.get('clips'))
     proof = report.get('writing_checks')
     proof = proof if isinstance(proof, dict) else {}
+    strict = writing94(job)
+    if failures is None:
+        failures = missing
     speaker = proof.get('customer_speaker')
     speakers = {line['speaker'].strip() for clip in clips for line in clip['dialogue']}
     if (not filled(speaker) or speaker not in speakers or len(speakers) < 2
-            or not re.search(r'顾客|顧客|客户|客戶|客人|買家|买家|お客|고객|손님|ลูกค้า|khách|pelanggan|'
+            or not strict and not re.search(r'顾客|顧客|客户|客戶|客人|買家|买家|お客|고객|손님|ลูกค้า|khách|pelanggan|'
                              r'\b(customer|client|patron|guest|shopper|cliente|pembeli)\b', speaker, re.I)):
         missing.append('segments[0].dialogue: 请让顾客开口，标明顾客角色并填写 customer_speaker')
     seg, shot = proof.get('usage_segment'), proof.get('usage_shot')
     index = seg - 1 if type(seg) is int and 1 <= seg <= len(clips) else 0
     shots = clips[index]['storyboard']
     action = proof.get('usage_action')
-    card = next((c for c in job.get('knowledge_cards', []) if isinstance(c, dict)
+    cards = job.get('knowledge_cards')
+    card = next((c for c in (cards if isinstance(cards, list) else []) if isinstance(c, dict)
                  and c.get('id') == job.get('selected_card_id')), {})
+    if strict:
+        _check94(job, report, proof, clips, card, missing, failures)
     visible = card.get('visible_action')
     if not (type(seg) is int and seg == index + 1 and type(shot) is int and 1 <= shot <= len(shots)
             and filled(action) and action == shots[shot-1]['action'] and filled(visible)
@@ -382,20 +473,38 @@ def check_writing_evidence(job, report, missing):
         missing.append(f'segments[{index}].storyboard: 补写有依据的实际使用动作，引用卖点卡 visible_action 和镜头原文')
     rows = proof.get('lines')
     if not isinstance(rows, list) or len(rows) != len(clips):
-        rows = []
+        if strict:
+            missing.append('writing_checks.lines: 逐段核实完整性')
+        if not strict or not isinstance(rows, list):
+            rows = []
+    reasons = {}
     for i, clip in enumerate(clips):
-        row = rows[i] if rows else None
+        row = rows[i] if i < len(rows) else None
         if not isinstance(row, list) or len(row) != len(clip['dialogue']):
             missing.append(f'segments[{i}].dialogue: 逐句核实完整性，短句说明原因')
-            continue
+            if not strict:
+                continue
+            row = row if isinstance(row, list) else []
         for j, line in enumerate(clip['dialogue']):
-            item = row[j] if isinstance(row[j], dict) else {}
+            item = row[j] if j < len(row) and isinstance(row[j], dict) else {}
             text = line['text'].strip()
             prefix = f'segments[{i}].dialogue[{j}]'
-            if item.get('complete') is not True or re.search(r'(?:[,，、:：;；…]|\.{2,})[”」"]?$', text):
+            dangling = re.search(r'(?:[,，、:：;；…]|\.{2,})[”」"]?$', text)
+            if strict:
+                reason = item.get('reason')
+                if item.get('text') != line['text'] or type(item.get('complete')) is not bool:
+                    missing.append(prefix + ': text/complete 逐句绑定原文和判断')
+                if (not _reason(reason, text)
+                        or reasons.setdefault(effective_line(reason), text) != text):
+                    missing.append(prefix + ': reason 逐句解释语义和上下文，不复用套话')
+                if (dangling or re.search(r'(?<!不)(?:全是|都是|滿是|满是)[。！？!?….\s”」"]*$', text)
+                        or (item.get('complete') is False and item.get('text') == line['text']
+                            and _reason(reason, text))):
+                    failures.append(prefix + ': 改成完整的一句话，不要断在半句')
+            elif item.get('complete') is not True or dangling:
                 missing.append(prefix + ': 改成完整的一句话，不要断在半句')
             size = len(re.findall(r'[\u3400-\u9fff\U00020000-\U000323af]', text))
-            if (size or str(job.get('speech_language', 'zh')).lower().startswith('zh')) and size < 8:
+            if ((size and not strict) or str(job.get('speech_language', 'zh')).lower().startswith('zh')) and size < 8:
                 if not filled(item.get('short_reason')) or not effective_line(item['short_reason']):
                     missing.append(prefix + ': 少于8个汉字，请填写 short_reason 说明短句必要性')
     close = proof.get('closing_action')
@@ -703,20 +812,43 @@ def review_status(job):
             or not isinstance(context.get('evidence'), list) or not context['evidence']
             or not all(filled(item) for item in context['evidence'])):
         missing.append('quality91_review.independent_context: isolated input/source evidence required')
+    strict = writing94(job)
+    failures = []
+    if strict:
+        result['writing_review_revision'] = '94'
+        proof = report.get('writing_checks')
+        if not isinstance(proof, dict) or proof.get('draft_sha256') != result['draft_sha256']:
+            missing.append('quality91_review.writing_checks.draft_sha256')
+    bound = not missing
     check_materials(job, report, missing)
     if writing93(job):
-        check_writing_evidence(job, report, missing)
+        check_writing_evidence(job, report, missing, failures)
         result['writing_checks_revision'] = '93'
         for key, index, hint in zip(CHECKS93, (0, 0, 0, len(job.get('segments', job.get('clips')))-1),
                                     ('安排顾客开口', '写出真实使用动作', '逐句核对完整性和短句原因', '说出去哪里做什么')):
             checks_report = report.get('checks')
             item = checks_report.get(key) if isinstance(checks_report, dict) else None
             if not isinstance(item, dict) or item.get('status') != 'pass':
-                result.setdefault('writing_fixes', []).append(f'segments[{index}]: {hint} ({key})')
+                scope = '*' if strict and key != CHECKS93[-1] else index
+                result.setdefault('writing_fixes', []).append(f'segments[{scope}]: {hint} ({key})')
     states = statuses(report.get('checks'), checks(job), missing, 'quality91_review.checks')
     if event_checks(job):
         states += statuses(report.get('event_checks'), event_checks(job), missing, 'quality91_review.event_checks')
-    if missing:
+    if strict:
+        checks_report = report.get('checks')
+        for key in checks(job):
+            item = checks_report.get(key) if isinstance(checks_report, dict) else None
+            if (isinstance(item, dict) and item.get('status') == 'fail'
+                    and isinstance(item.get('evidence'), list) and all(filled(ref) for ref in item['evidence'])):
+                failures.extend(f'{key}: {ref}' for ref in item['evidence'])
+        if failures:
+            result.setdefault('writing_fixes', []).extend(failures)
+        if bound and failures:
+            result['writing_fixes'].extend(missing)
+            result.update(error='FILM_QUALITY_REVIEW_FAILED',
+                          next_action='revise_once' if report['attempt'] == 0 else 'stop_quote')
+            return result
+    if missing or failures:
         result.update(error='FILM_QUALITY_REVIEW_REQUIRED', next_action='review_required')
     elif 'fail' in states:
         result.update(error='FILM_QUALITY_REVIEW_FAILED', next_action='revise_once' if report['attempt'] == 0 else 'stop_quote')

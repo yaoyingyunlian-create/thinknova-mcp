@@ -20,7 +20,9 @@ Use materials placed in the current project's knowledge and asset libraries dire
 
 ## 新稿按步骤写 / Guided writing
 
-3.1.86 新门店剧情片在策略 92 上应用本地检查 93。先按 workflow/materials.md 分析资料；按 workflow/writing93.md 对照最近七条定稿（含失败），三格同义必须改稿，不以字面不同放行；按 workflow/source-review93.md 复核每段原片，未过不发布。以下三条由头检查只是初筛。
+3.1.87 新会话先用 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue` 查看本项目，先回查在制单，再接定稿，同级多稿让用户选择；停稿不挡路。明确另写用 `--intent new`，换新目录。Check the project worklist first; never restart paid work.
+
+新门店剧情片在策略 92 上应用本地检查 93 和独立审稿 94。先按 workflow/materials.md 分析资料；按 workflow/writing93.md 对照最近七条定稿（含失败），三格同义必须改稿，不以字面不同放行；按 workflow/source-review93.md 复核每段原片，未过不发布。以下三条由头检查只是初筛。
 New standard stories: follow workflow/materials.md, workflow/writing93.md and workflow/source-review93.md. Compare seven finalized stories including failed ones. Exact text checks alone are insufficient.
 
 普通门店新稿使用 `rules/writing-v03.json`（编剧 92、质量 91、分镜 81）。先建只有资料与项目标识的 JOB，不套用旧稿的 segments、writing_version 或回执。用本次运行号调用 get_content_rules(project_key,film_run_id)，执行 python film_rule_check.py snapshot JOB.json RULES.json --project-key KEY；核对返回的 writing_policy_revision="92" 和 writing_policy_digest。缺失或变更时停在规则复核，不自行补摘要或退回旧报价。已开写旧稿、活动、实验和音乐沿用原规则。

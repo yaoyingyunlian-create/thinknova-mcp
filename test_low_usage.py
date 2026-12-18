@@ -26,6 +26,39 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stderr + result.stdout)
         return json.loads(result.stdout)
 
+    def test_events_missing_directory_then_new_job(self):
+        job = Path('今日脚本') / 'job.json'
+        for flags in ([], ['--compact']):
+            result = self.invoke('film-events', job, *flags, code=2)
+            self.assertEqual(result['error'], 'FILM_JOB_DIRECTORY_MISSING')
+            self.assertEqual(result['missing_path'], str(job.parent))
+        folder = self.work / job.parent
+        self.assertFalse(folder.exists())
+        folder.mkdir()
+        initial = self.invoke('film-events', job)
+        self.assertEqual(initial['warning'], 'FILM_JOB_MISSING')
+        self.assertEqual(initial['missing_path'], str(job))
+        (self.work / job).write_text('{}', encoding='utf-8')
+        current = self.invoke('film-events', job)
+        self.assertNotIn('warning', current)
+        self.assertEqual(current['run_id'], initial['run_id'])
+
+    def test_stopped_draft_is_not_a_paid_recovery(self):
+        from film_writing import prepare
+        path = self.work / 'job.json'
+        job = dict(project_key='tea', film_profile='store_v2', writing_rejected_drafts=['1'*64, '2'*64])
+        path.write_text(json.dumps(job), encoding='utf-8')
+        original = path.read_bytes()
+        for result in (prepare(path), self.invoke('film-writing', path, code=2)):
+            self.assertEqual(result['next_action'], 'stop_this_draft')
+            self.assertIn('可以另写', result['warning'])
+            self.assertNotIn('resume', result)
+            self.assertFalse(result['creates_task'] or result['reserves_credits'])
+        self.assertEqual(path.read_bytes(), original)
+        job['task_no'] = 'task_123456789abc'
+        path.write_text(json.dumps(job), encoding='utf-8')
+        self.assertEqual(self.invoke('film-writing', path)['status'], 'resume_original')
+
     def test_private_summary(self):
         folder = self.work/'资料'
         folder.mkdir()

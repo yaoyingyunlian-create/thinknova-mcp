@@ -1,6 +1,9 @@
 # ThinkNova 视频制作工具包 / Film toolkit
 
-3.1.86 普通门店剧情新稿：阅读 workflow/materials.md、workflow/writing93.md 和 workflow/source-review93.md。只用本次有效规则，不把已停用的旧模板再贴回。先核资料出处，再做七稿语义对照及四项检查；拼片前亲看并听原片。失败时保留原件，不额外收费补拍，不自动发布。
+3.1.87 新会话先按当前项目运行 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue`，列出各稿状态，再按返回结果选择，不按文件先后接稿。明确另写或写明天的用 `--intent new` 和全新目录，保留旧稿。停稿不要求原任务号。同级多选请店主选。工作清单不授权生成。
+Start each session with film-worklist for the current project. Check ongoing jobs first, then finalized drafts. Never resume stopped drafts by default. For new stories choose a fresh path; never resubmit an uncertain task.
+
+普通门店剧情新稿：阅读 workflow/materials.md、workflow/writing93.md 和 workflow/source-review93.md。只用本次有效规则，不把已停用的旧模板再贴回。先核资料出处，再做七稿语义对照及四项检查；拼片前亲看并听原片。失败时保留原件，不额外收费补拍，不自动发布。
 New standard stories: use the effective rules and the three guides above. Verify sources, compare seven finalized stories, review dialogue and inspect each original clip before assembly. Keep failed media; do not regenerate or publish automatically.
 
 普通门店新稿先固定 JOB，运行 `python .thinknova-run.py film-events JOB`，用 run_id 作为 film_run_id 读本项目 get_content_rules。按 workflow/writing.md 存快照、按 workflow/materials.md 核素材，再写稿。客户明确拍法才传 request_direction；不覆盖隐私禁令，不重开已有报价和任务。
@@ -11,7 +14,7 @@ New standard drafts: bind project and film_run_id before writing, snapshot the r
 Local measurements, staged prompts & examples: LOW_USAGE.md.
 
 1. 先确认当前项目、客户本地规则与授权，包括 AGENTS.local.md、video-content-rules.md 和指定文件。film-index 只辅助选材，不代替禁令、肖像与素材授权核验。读取本项目 get_content_rules；区分客户确认与默认值，证据不明先核实。Never copy OAuth credentials or merge different clients.
-2. 固定 JOB 路径与 film-events 运行号。中断先 film-resume，对已有任务只查不重建。未知结果先核对，未变化不重复整理、审稿、下载或转码。Query existing IDs first, never repeat a paid action on uncertain results.
+2. 固定 JOB 路径与 film-events 运行号。选定作品且有交接凭据才用 film-resume；无交接时按清单核对原任务或定稿，不能把缺交接当作已付费。已有任务只查不重建。未知结果先核对，未变化不重复整理、审稿、下载或转码。Query existing IDs first, never repeat a paid action on uncertain results.
 3. 新稿读 workflow/writing.md，执行 film-writing 与逐条规则核验。独立审稿、台词复核及明确授权的实验读 workflow/review.md；仅续接旧稿读 workflow/legacy.md。Independent review uses a clean context and actual evidence; never fabricate a pass.
 4. 报价、生成、剪辑和交付前读 workflow/production.md。先预检、核对报价和预算授权，沿用已报价参数。原声对白、必要动作、隐私和首帧检查不可省略；按现有策略处理超过 1.2 秒的无声停顿。保留人工复核、免费复检和原片恢复。A summary never replaces quality checks or approval.
 5. 巡检、排期或发布前读 workflow/publication.md。仅客户 AI 助理通过 Ego Lite 在确认范围内发布，结果未知先查，不能重传。No toolkit auto-posting. Keep customer schedules unchanged unless explicitly requested.

@@ -23,7 +23,10 @@ class Writing93Tests(unittest.TestCase):
             advance(self.path, i)
         self.save(dict(read(self.path), writing_story=case.story))
         advance(self.path, 4)
-        case.clips[0]['storyboard'][0]['action'] = '师傅按住鞋边'
+        case.clips[0]['location'] = '店内柜台'
+        case.clips[0]['storyboard'][0]['action'] = '师傅按住鞋边，开胶处对齐'
+        case.clips[0]['dialogue'][2]['text'] = '师傅，能帮我修鞋吗？'
+        case.clips[0]['storyboard'][2]['action'] = '顾客将旧鞋递给柜台后的师傅'
         self.save(dict(read(self.path), segments=case.clips, reversals=[
             dict(shot=i, result=str(i)) for i in (2, 4, 6, 8)]))
         self.state = advance(self.path, 5)
@@ -32,10 +35,20 @@ class Writing93Tests(unittest.TestCase):
         report['checks'] = {k:dict(status='pass', evidence=['synthetic']) for k in q.checks(job)}
         self.proof = proof = report['writing_checks']
         proof.update(customer_speaker='顾客', usage_segment=1, usage_shot=1,
-                     usage_action='师傅按住鞋边', closing_action='带旧鞋来')
-        for row in proof['lines']:
-            for line in row:
-                line.update(complete=True, short_reason='即时问答')
+                     usage_action='师傅按住鞋边，开胶处对齐', closing_action='带旧鞋来',
+                     customer_segment=1, customer_line=3, customer_request='师傅，能帮我修鞋吗？',
+                     customer_is_buyer=True, customer_location='店内柜台',
+                     customer_interaction='顾客将旧鞋递给柜台后的师傅',
+                     customer_reason='在店内柜台当面请师傅修鞋', usage_object='鞋边', usage_result='开胶处对齐',
+                     usage_reason='按压鞋边使开胶位置合拢', closing_destination='榆木修鞋店',
+                     closing_reason='观众带旧鞋到这家修鞋店检查')
+        reasons = ['鞋主追问鞋子反复损坏的原因', '师傅劝鞋主暂时别丢鞋',
+                   '鞋主询问能否在店里修鞋', '师傅提出检查鞋边']
+        for i, row in enumerate(proof['lines']):
+            for j, line in enumerate(row):
+                line.update(complete=True, short_reason='即时问答',
+                            reason='店名和带鞋行动明确' if (i,j) == (2,3) else
+                            '当面请求师傅修鞋' if (i,j) == (0,2) else reasons[j])
         self.save(job)
 
     def test_material_binding(self):
@@ -134,9 +147,110 @@ class Writing93Tests(unittest.TestCase):
             job['quality91_review']['writing_checks'].update(patch)
             self.assertIn(hint, str(q.review_status(job)['missing_fields']))
         self.proof['lines'][0][1].update(complete=False, short_reason='')
-        errors = str(q.review_status(self.job)['missing_fields'])
+        errors = str(q.review_status(self.job))
         self.assertIn('segments[0].dialogue[1]', errors)
         self.assertIn('short_reason', errors)
+
+    def test_review94_binding_and_legacy(self):
+        job = copy.deepcopy(self.job)
+        self.assertTrue(q.writing94(job))
+        self.assertEqual(q.review_status(job)['status'], 'ready')
+        digest = q.draft_sha256(job)
+        self.assertEqual(q.review_context(job)['draft_sha256'], digest)
+        job['quality91_review']['writing_checks']['draft_sha256'] = 'a'*64
+        self.assertEqual(q.review_status(job)['error'], 'FILM_QUALITY_REVIEW_REQUIRED')
+        job.pop('writing_review_revision')
+        self.assertNotEqual(digest, q.draft_sha256(job))
+        report = bind(job)['quality91_review']
+        report['checks'] = self.job['quality91_review']['checks']
+        old = report['writing_checks']
+        self.assertNotIn('draft_sha256', old)
+        old.update({k:self.proof[k] for k in old if k != 'lines'})
+        for row in old['lines']:
+            for item in row:
+                item.update(complete=True, short_reason='即时问答')
+        self.assertEqual(q.review_status(job)['status'], 'ready')
+
+    def rebind(self):
+        report = self.job['quality91_review']
+        self.proof['draft_sha256'] = report['draft_sha256'] = q.draft_sha256(self.job)
+        report['independent_context']['sha256'] = q.sha256(q.review_context(self.job))
+
+    def test_review94_all_findings(self):
+        clip = self.job['segments'][0]
+        clip['location'] = '家里玄关'
+        clip['dialogue'][0]['text'] = self.proof['lines'][0][0]['text'] = '它一进门，地上又全是。'
+        clip['dialogue'][2]['text'] = self.proof['customer_request'] = '我在家给狗擦脚。'
+        self.proof.update(usage_object='狗爪', usage_result='干净', closing_destination='别家店')
+        self.proof['lines'][1][1]['reason'] = ''
+        self.rebind()
+        result = q.preflight(self.job, completing_review=True)
+        self.assertEqual(result['error'], 'FILM_QUALITY_REVIEW_FAILED')
+        for hint in ('segments[0].dialogue[0]', 'segments[0].location', 'segments[1].dialogue[1]',
+                     'usage_object', 'usage_result', 'closing_destination'):
+            self.assertIn(hint, str(result['writing_fixes']))
+
+    def test_review94_dangling_despite_complete(self):
+        item = self.proof['lines'][0][0]
+        item.update(text='它一进门，地上又全是。', complete=True, reason='主人描述进门后的地面状况')
+        self.job['segments'][0]['dialogue'][0]['text'] = item['text']
+        self.rebind()
+        result = q.review_status(self.job)
+        self.assertEqual(result['error'], 'FILM_QUALITY_REVIEW_FAILED')
+        self.assertEqual(result['missing_fields'], [])
+        self.assertIn('segments[0].dialogue[0]', str(result['writing_fixes']))
+
+    def test_review94_home_is_not_a_visit(self):
+        clip = self.job['segments'][0]
+        clip['location'] = self.proof['customer_location'] = '家里'
+        clip['dialogue'][2]['text'] = self.proof['customer_request'] = '我在家给狗擦脚。'
+        clip['storyboard'][2]['action'] = self.proof['customer_interaction'] = '顾客拿毛巾给狗擦脚'
+        self.proof['lines'][0][2].update(text=self.proof['customer_request'], reason='主人解释自己在擦狗爪')
+        self.rebind()
+        result = q.review_status(self.job)
+        self.assertEqual(result['error'], 'FILM_QUALITY_REVIEW_FAILED')
+        self.assertIn('segments[0].location', str(result['writing_fixes']))
+
+    def test_review94_buyer_status_and_missing_shot(self):
+        self.proof['customer_is_buyer'] = None
+        self.assertEqual(q.review_status(self.job)['error'], 'FILM_QUALITY_REVIEW_REQUIRED')
+        self.proof.update(customer_is_buyer=False, customer_reason='说话人其实是来送货的供应商')
+        self.assertEqual(q.review_status(self.job)['error'], 'FILM_QUALITY_REVIEW_FAILED')
+        self.job['segments'][0]['storyboard'].pop(2)
+        missing = []
+        q.check_writing_evidence(self.job, self.job['quality91_review'], missing)
+        self.assertIn('customer_interaction', str(missing))
+
+    def test_review94_english_and_named_speaker(self):
+        self.job['speech_language'] = 'en'
+        clip = self.job['segments'][0]
+        clip['location'] = self.proof['customer_location'] = 'Service counter'
+        clip['dialogue'][2].update(speaker='Jo', text='Can you fix my shoes?')
+        clip['storyboard'][2]['action'] = 'Jo hands her shoes to the cobbler.'
+        self.proof.update(customer_speaker='Jo', customer_request='Can you fix my shoes?',
+                          customer_interaction=clip['storyboard'][2]['action'],
+                          customer_reason='Jo asks the cobbler for a repair at the counter.')
+        item = self.proof['lines'][0][2]
+        item.update(text='Can you fix my shoes?', reason='Jo requests shoe repair.', short_reason='')
+        self.rebind()
+        self.assertEqual(q.review_status(self.job)['status'], 'ready')
+        item.update(complete=False, reason='The intended request is unclear in this context.')
+        self.assertEqual(q.review_status(self.job)['error'], 'FILM_QUALITY_REVIEW_FAILED')
+
+    def test_review94_missing_vs_rejected(self):
+        self.proof['lines'][0][0]['reason'] = ''
+        self.assertEqual(q.review_status(self.job)['error'], 'FILM_QUALITY_REVIEW_REQUIRED')
+        report = self.job['quality91_review']
+        report['checks']['customer_speaks'] = dict(status='fail', evidence=['segments[0].dialogue[2]: 无消费行为'])
+        self.save(self.job)
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, 'WRITING_REVIEW_FAILED: revise once'):
+                advance(self.path, 6)
+        self.assertEqual(read(self.path)['writing_rejected_drafts'], [q.draft_sha256(self.job)])
+        report['attempt'] = 1
+        self.assertEqual(q.review_status(self.job)['next_action'], 'stop_quote')
+        self.job['segments'][0]['location'] += '旁'
+        self.assertEqual(q.review_status(self.job)['error'], 'FILM_QUALITY_REVIEW_REQUIRED')
 
     def history(self):
         rows = [dict(project_key='fixture', work_id=str(i), source='archive', cells={

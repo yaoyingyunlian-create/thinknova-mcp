@@ -366,7 +366,7 @@ def prepare_video_tail(source: Path, output: Path, min_edge: int = 256, max_edge
 
 local_tools = {
     'film-source-review': 'source_review93',
-    'film-index': 'film_index', 'film-handoff': 'film_handoff',
+    'film-index': 'film_index', 'film-handoff': 'film_handoff', 'film-worklist': 'film_worklist',
     'film-resume': 'film_handoff', 'film-cost-report': 'film_cost',
 }
 
@@ -857,6 +857,14 @@ def main(oauth_get_result=None) -> int:
     if args.command == "film-events":
         from film_recovery import film_run_id, pending_events, record_external_event
         try:
+            if not args.job.parent.is_dir():
+                print(json.dumps(dict(error='FILM_JOB_DIRECTORY_MISSING', missing_path=str(args.job.parent),
+                                      next_action='create_directory_then_retry'), ensure_ascii=False))
+                return 2
+            if args.job.exists() and not args.job.is_file():
+                print(json.dumps(dict(error='FILM_JOB_NOT_FILE', missing_path=str(args.job),
+                                      next_action='choose_job_file'), ensure_ascii=False))
+                return 2
             digest = None
             if args.request_context:
                 from hashlib import sha256
@@ -872,6 +880,10 @@ def main(oauth_get_result=None) -> int:
             from social_profile import patrol_events, patrol_instructions
             events.extend(patrol_events(args.ack, 50 - len(events)))
             result = {'run_id': film_run_id(args.job.resolve()), 'events': events}
+            # A new project can request its run ID before the first JOB is written.
+            if not args.job.exists():
+                result.update(warning='FILM_JOB_MISSING', missing_path=str(args.job),
+                              next_action='verify_job_path_before_writing')
             result['social_profile_patrol'] = patrol_instructions()
             if digest:
                 from film_recovery import denied_request

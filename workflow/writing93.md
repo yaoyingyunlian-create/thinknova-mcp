@@ -2,6 +2,8 @@
 
 仅对新建普通剧情稿生效：本机 JOB 同时有字符串 `writing_policy_revision="92"`、`writing_checks_revision="93"`，且为 genre。93 是本地检查版本，不替换服务端 92 或报价契约。已有稿、报价和任务按原快照续做；写实、活动、音乐、编号剧情和实验路线不用本流程。不得手改版本、步骤摘要、运行号或定稿凭据。
 
+新普通剧情稿还会自动带 `writing_review_revision="94"`。仅这些稿件按下文 94 补充证据；没有该标记的旧稿继续用原模板，旧定稿不补审。独立审稿在本地进行，不增加付费调用。
+
 ## 1. 固定工作区、项目和规则
 
 在已安装工具包的客户工作区操作。下文以 `job.json` 和项目 `shoe_shop` 为例，文件均为 UTF-8。一个作品固定一个 JOB 路径，保留同目录隐藏状态文件；不要把别人的 JOB 或隐藏文件复制成新作品。各作品放在同一带 `.thinknova-toolkit.json` 的工作区下，否则只能共享同目录历史。
@@ -65,16 +67,36 @@ python .thinknova-run.py film-review-template job.json
 
 ```json
 {
+  "draft_sha256": "保留94模板中的实际草稿摘要",
   "customer_speaker": "顾客",
+  "customer_segment": 1,
+  "customer_line": 1,
+  "customer_is_buyer": true,
+  "customer_location": "店内柜台",
+  "customer_request": "师傅，能帮我修鞋吗？",
+  "customer_interaction": "顾客将旧鞋递给柜台后的师傅",
+  "customer_reason": "鞋主在柜台递鞋给师傅并请求修鞋，是来消费而不是在家自用。",
   "usage_segment": 1,
   "usage_shot": 2,
-  "usage_action": "师傅按住鞋边，重新对齐鞋底",
+  "usage_action": "师傅按住鞋边，开胶处对齐",
+  "usage_object": "鞋边",
+  "usage_result": "开胶处对齐",
+  "usage_reason": "按压鞋边使开胶的两侧重新合拢。",
+  "closing_destination": "榆木修鞋店",
   "closing_action": "带旧鞋来",
-  "lines": [[{"complete": true, "short_reason": "顾客看到鞋底脱落时的即时反问"}]]
+  "closing_reason": "观众知道要带旧鞋到榆木修鞋店。",
+  "lines": [[{"text":"师傅，能帮我修鞋吗？", "complete":true, "reason":"鞋主向师傅提出具体修鞋请求，问句完整。", "short_reason":"当面递鞋时直接发问"}]]
 }
 ```
 
 usage_segment、usage_shot 从 1 起，usage_action 与镜头动作完全相同；closing_action 引用店名以外的真实行动原文。检查 customer_speaks、actual_usage_on_screen、complete_sentences、closing_destination_action。报错中的 segments[0].dialogue[1] 表示第 1 段第 2 句。修稿后重新生成模板；质量失败按原规则最多改一次，再失败停稿。
+
+94 审稿人按原语言一次审完全稿，逐项写出全部问题、段句或镜号和理由，不在首错停下：
+
+- 核对独立上下文、报告和 writing_checks 的 draft_sha256。改稿后重新审，不复制旧结论。每句保留 text 原文，reason 解释人物意图、指代或承接关系，不能只填“完整”。“它一进门，地上又全是。”没说全是什么，complete 应为 false。中文短句另填 short_reason。
+- customer_segment、customer_line 从 1 起。引用该段地点、本人整句和对应镜头动作；店内柜台即可，不必把店名写进地点。按消费请求和店方互动判断 customer_is_buyer；实名也可。仅在家给狗擦脚即使写着“顾客”也填 false，不能杜撰交易。
+- 使用镜头含卖点卡 visible_action 和 visible_result，引用其中对象和结果并解释因果。收尾从 closing_lines 引用真实店名和具体行动，说明去哪里做什么。
+- 明确不合格写 checks 对应项 fail 和定位证据，查看 writing_fixes 及 missing_fields。已绑定的明确拒稿返回 FILM_QUALITY_REVIEW_FAILED，计入一次改稿；仅缺证或摘要失配返回 FILM_QUALITY_REVIEW_REQUIRED，不消耗改稿次数。
 
 **故事去重**：单独使用第 5 步 story_history.context 与 report_template，不与上面的质量审稿混用。无模板时不填 story_review；unverified 表示没有可比历史或存在缺五格的旧档，不等于确认原创。对最近最多七条同项目历史逐篇逐格判断语义，不按字面替换词判不同。保留 context_sha256，填写独立 reviewer 和真实 isolated 状态，每个 work_id 的五个字段均填布尔 same 及具体 reason，例如：
 

@@ -1,4 +1,6 @@
-# 低消耗制作 / Low-usage workflow · 3.1.86
+# 低消耗制作 / Low-usage workflow · 3.1.87
+
+先执行 `python .thinknova-run.py film-worklist . --project-key tea --intent continue`（替换项目键）。另写一条用 `--intent new`，另建目录，不复用旧 JOB。只在已保存交接时运行 film-resume。缺目录先创建，首次申请运行号时 JOB 可以尚未写入，旧稿缺文件则先查原路径。
 
 普通新稿使用同一个 film_run_id 读取项目规则并留存快照；素材只复核新增及变更文件。见 workflow/writing.md、workflow/materials.md。Reuse one run ID and review only new or changed local materials.
 

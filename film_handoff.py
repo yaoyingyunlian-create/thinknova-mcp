@@ -172,6 +172,9 @@ def main(argv=None):
     except (Blocked, LocalStateBusy, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         result = dict(status='blocked', error=str(exc) if isinstance(exc, Blocked) else 'HANDOFF_UNAVAILABLE',
                       next_action='verify_original_run', allow_create=False)
+        if result['error'] in ('RUN_MISSING', 'HANDOFF_MISSING'):
+            result.update(next_action='inspect_project_worklist',
+                          warning='No checkpoint: use film-worklist before requesting task IDs. Do not resubmit.')
     print(json.dumps(result, separators=(',', ':')))
     return 2 if result['status'] == 'blocked' else 0
 
