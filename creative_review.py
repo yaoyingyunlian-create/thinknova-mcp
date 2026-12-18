@@ -14,6 +14,186 @@ def normalize(value):
     return ''.join(c for c in unicodedata.normalize('NFKC', value).casefold() if c.isalnum())
 
 
+STORY_FIELDS = ('role', 'trouble', 'place', 'resolution', 'ending')
+
+
+def _story_file(job_path, project):
+    if not isinstance(project, str) or not project.strip() or project != project.strip():
+        raise ValueError('STORY_PROJECT_REQUIRED')
+    root = next((p for p in job_path.resolve().parents if (p/'.thinknova-toolkit.json').is_file()),
+                job_path.resolve().parent)
+    directory = root/'.thinknova'/'creative-review'
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory/(hashlib.sha256(project.encode()).hexdigest()+'.json')
+
+
+def _story_state(path, project):
+    from quality91 import sha256
+    state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    if state.setdefault('story_project', project) != project:
+        raise ValueError('STORY_PROJECT_MISMATCH')
+    state.setdefault('stories', [])
+    for record in state['stories']:
+        if record.get('project_key') != project:
+            raise ValueError('STORY_PROJECT_MISMATCH')
+        if record.get('record_sha256') != sha256({k:v for k,v in record.items() if k != 'record_sha256'}):
+            raise ValueError('STORY_HISTORY_CHANGED')
+    return state
+
+
+def _meaning(value):
+    return isinstance(value, str) and normalize(value) not in ('', 'none', 'unknown', '无', '未知')
+
+
+def _cells(values):
+    if not isinstance(values, dict) or not all(_meaning(values.get(k)) for k in STORY_FIELDS):
+        raise ValueError('STORY_FIVE_FIELDS_REQUIRED: ' + ','.join(STORY_FIELDS))
+    return {k: values[k] for k in STORY_FIELDS}
+
+
+def import_story_history(job_path, project, rows, *, authorization):
+    """Explicit local import only. Caller verifies permission and supplies oldest first."""
+    from quality91 import sha256
+    if not _meaning(authorization) or not isinstance(rows, list) or not rows:
+        raise ValueError('STORY_IMPORT_AUTHORIZATION_REQUIRED')
+    path = _story_file(job_path, project)
+    with state_lock(path):
+        state = _story_state(path, project)
+        known = {r['work_id']: r for r in state['stories']}
+        added = []
+        for row in rows:
+            if (not isinstance(row, dict) or row.get('project_key') != project
+                    or not _meaning(row.get('work_id')) or not _meaning(row.get('source'))):
+                raise ValueError('STORY_IMPORT_SOURCE_OR_PROJECT_INVALID')
+            entry = dict(work_id=row['work_id'], cells=_cells(row.get('cells')), source=row['source'],
+                         authorization=authorization, status='imported', project_key=project)
+            entry['record_sha256'] = sha256(entry)
+            if entry['work_id'] in known:
+                if known[entry['work_id']] != entry:
+                    raise ValueError('STORY_IMPORT_CONFLICT')
+                continue
+            added.append(entry)
+            known[entry['work_id']] = entry
+        state['stories'] = added + state['stories']
+        atomic(path, state)
+        return len(added)
+
+
+def story_gate(job_path, job, *, finalize=False, verify=False):
+    """Separate semantic comparison from the blind draft review. Never infer synonyms locally."""
+    from quality91 import draft_sha256, sha256
+    project = job.get('project_key') or '__workspace_default__'
+    work = job['film_run_id']
+    choice, story = job['writing_choice'], job['writing_story']
+    cells = _cells(dict(role=choice['audience'], trouble=choice['pain'], place=choice['scene'],
+                        resolution=story['product_resolution'], ending=story['final_twist']))
+    path = _story_file(job_path, project)
+    digest = draft_sha256(job)
+    with state_lock(path):
+        state = _story_state(path, project)
+        records = state['stories']
+        existing = next((r for r in records if r['work_id'] == work), None)
+        if existing and existing['status'] == 'imported':
+            raise ValueError('STORY_IMPORT_CONFLICT')
+        if existing and existing['draft_sha256'] == digest:
+            if (existing['cells'] != cells or existing['report'] != job.get('story_review')
+                    or existing['quality_sha256'] != sha256(job.get('quality91_review'))
+                    or sha256(existing['context']) != existing['context_sha256']):
+                raise ValueError('STORY_REPORT_CHANGED')
+            return dict(status=existing['status'], history_status=existing['history_status'])
+        if verify:
+            raise ValueError('STORY_FINALIZATION_REQUIRED')
+        past = [dict(work_id=r['work_id'], cells=r['cells']) for r in records if r['work_id'] != work][-7:]
+        unknown = [r['work_id'] for r in state.get('history', []) if r['work_id'] != work
+                   and not any(s['work_id'] == r['work_id'] for s in records)]
+        status = 'unverified' if unknown or not past else 'recorded'
+        context = dict(project_key=project, work_id=work, draft_sha256=digest, cells=cells, recent=past)
+        binding = sha256(context)
+        template = dict(context_sha256=binding, provenance='independent', reviewer='', isolated=False,
+                        comparisons={r['work_id']:{k:dict(same=None, reason='') for k in STORY_FIELDS} for r in past})
+        if not finalize:
+            return dict(history_status=status, unverified_work_ids=unknown, context=context,
+                        report_template=template if past else None)
+        report = job.get('story_review')
+        if past:
+            if (not isinstance(report, dict) or report.get('context_sha256') != binding
+                    or report.get('provenance') != 'independent' or report.get('isolated') is not True
+                    or not _meaning(report.get('reviewer')) or not isinstance(report.get('comparisons'), dict)
+                    or report['comparisons'].keys() != template['comparisons'].keys()):
+                raise ValueError('STORY_INDEPENDENT_REVIEW_REQUIRED: 用最新 story_history.context 独立逐格比对')
+            for old in past:
+                verdict = report['comparisons'][old['work_id']]
+                if not isinstance(verdict, dict) or set(verdict) != set(STORY_FIELDS):
+                    raise ValueError('STORY_FIVE_VERDICTS_REQUIRED')
+                matches = []
+                for key, item in verdict.items():
+                    if (not isinstance(item, dict) or type(item.get('same')) is not bool
+                            or not _meaning(item.get('reason'))):
+                        raise ValueError('STORY_VERDICT_EVIDENCE_REQUIRED: ' + key)
+                    if item['same'] or normalize(cells[key]) == normalize(old['cells'][key]):
+                        matches.append(key)
+                if len(matches) >= 3:
+                    rejected = state.setdefault('story_rejections', {})
+                    rejected.setdefault(digest, dict(context=context, report=report, matches=matches))
+                    atomic(path, state)
+                    raise ValueError('STORY_REWRITE_REQUIRED: ' + old['work_id'] + ' ' + ','.join(matches))
+        elif report is not None:
+            raise ValueError('STORY_REVIEW_STALE')
+        if any(r['context']['work_id'] == work and r['context']['cells'] == cells
+               for r in state.get('story_rejections', {}).values()):
+            raise ValueError('STORY_REWRITE_REQUIRED: 已拒稿，不得仅修改审查报告')
+        if existing:
+            records.remove(existing)
+            state.setdefault('story_archive', []).append(existing)
+        records.append(dict(work_id=work, status='finalized', cells=cells, draft_sha256=digest, project_key=project,
+                            context=context, context_sha256=binding, history_status=status, report=report,
+                            quality_sha256=sha256(job['quality91_review'])))
+        records[-1]['story_receipt'] = sha256([digest, report, job['quality91_review']])
+        records[-1]['record_sha256'] = sha256(records[-1])
+        atomic(path, state)
+        return dict(status='finalized', history_status=status)
+
+
+def update_story_status(job_path, job, event):
+    """Project a recorded local event onto its original finalized draft, not a later rewrite."""
+    from quality91 import sha256
+    if (not isinstance(job, dict) or job.get('writing_checks_revision') != '93'
+            or job.get('writing_policy_revision') != '92' or not job.get('story_receipt')
+            or event['run_id'] != job.get('film_run_id')
+            or event.get('project_key', job.get('project_key')) != job.get('project_key')):
+        return False
+    stage, outcome = event['stage'], event['outcome']
+    if stage == 'generation' and outcome in ('started', 'passed') and event.get('task_no'):
+        target = 'generating'
+    elif (stage, outcome) == ('assembly', 'failed'):
+        target = 'assembly_failed'
+    elif (stage, outcome, event['code']) == ('delivery', 'passed', 'FILM_DELIVERED') and event.get('film_sha256'):
+        target = 'delivered'
+    elif (stage, outcome, event['code']) == ('publication', 'passed', 'FILM_PUBLISHED'):
+        target = 'published'
+    else:
+        return False
+    project = job.get('project_key') or '__workspace_default__'
+    path = _story_file(job_path, project)
+    if not path.is_file():
+        return False
+    with state_lock(path):
+        state = _story_state(path, project)
+        record = next((r for r in state['stories'] if r['work_id'] == event['run_id']), None)
+        if not record or record.get('story_receipt') != job['story_receipt']:
+            return False
+        order = ('finalized', 'generating', 'assembly_failed', 'delivered', 'published')
+        if (record['status'] not in order or order.index(record['status']) >= order.index(target)
+                or target == 'published' and record['status'] != 'delivered'):
+            return False
+        record['status'] = target
+        record.setdefault('status_events', []).append(dict(status=target, **{
+            key:event[key] for key in ('event_id', 'occurred_at', 'code', 'task_no', 'film_sha256') if key in event}))
+        record['record_sha256'] = sha256({k:v for k,v in record.items() if k != 'record_sha256'})
+        atomic(path, state)
+        return True
+
+
 def review(job_path, job, version, report=None, delivered=False):
     project = job.get('project_key')
     if not project and job.get('writing_version') == '0.2':

@@ -1,5 +1,8 @@
 # ThinkNova 视频制作工具包 / Film toolkit
 
+3.1.86 普通门店剧情新稿：阅读 workflow/materials.md、workflow/writing93.md 和 workflow/source-review93.md。只用本次有效规则，不把已停用的旧模板再贴回。先核资料出处，再做七稿语义对照及四项检查；拼片前亲看并听原片。失败时保留原件，不额外收费补拍，不自动发布。
+New standard stories: use the effective rules and the three guides above. Verify sources, compare seven finalized stories, review dialogue and inspect each original clip before assembly. Keep failed media; do not regenerate or publish automatically.
+
 普通门店新稿先固定 JOB，运行 `python .thinknova-run.py film-events JOB`，用 run_id 作为 film_run_id 读本项目 get_content_rules。按 workflow/writing.md 存快照、按 workflow/materials.md 核素材，再写稿。客户明确拍法才传 request_direction；不覆盖隐私禁令，不重开已有报价和任务。
 New standard drafts: bind project and film_run_id before writing, snapshot the response and check local usage evidence. Never replace confirmed restrictions or restart paid work.
 

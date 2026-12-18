@@ -91,6 +91,18 @@ def film_run_id(job_path):
             return run_id
 
 
+def _sync_story(job_path, job, event):
+    if event['stage'] not in ('generation', 'assembly', 'delivery', 'publication'):
+        return
+    try:
+        from creative_review import update_story_status
+        update_story_status(job_path, job, event)
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        # The event is durable. A secondary local index must not invalidate delivery.
+        import warnings
+        warnings.warn('STORY_STATUS_SYNC_FAILED: ' + type(exc).__name__)
+
+
 def record_external_event(root, job_path, stage, outcome, code, task_no=None, *, segment=None, fingerprint=None,
                           project_key=None, met_count=None, unmet_count=None, unknown_count=None,
                           writing_evidence=None):
@@ -127,6 +139,7 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
             denied.append(fingerprint)
         if event_id in (previous_failure, state.get('last_delivery_event_id')) or any(event['event_id'] == event_id for event in state['events']):
             return
+        versioned_job = None
         try:
             versioned_job = json.loads(job_path.read_text(encoding='utf-8-sig'))
             revision = rule_version(versioned_job) if isinstance(versioned_job, dict) else 'default'
@@ -164,6 +177,7 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
         if outcome == 'failed':
             state['last_failure_event_id'] = event_id
         atomic(state_path, state)
+        _sync_story(job_path, versioned_job, item)
 
 
 def denied_request(job_path, fingerprint):
@@ -295,6 +309,7 @@ def _render(root, job_path, job, recheck, state_path, atomic):
                                 'rule_version': revision, 'occurred_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                                 **(details or {})})
         atomic(state_path, state)
+        _sync_story(job_path, job, state['events'][-1])
 
     def execute(operation):
         checkpoint = job_path.parent / ('.film-render-' + operation['id'] + '.json')

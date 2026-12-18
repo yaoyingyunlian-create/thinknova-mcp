@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import urlsplit
 
 VIDEO = {'.mp4', '.mov', '.webm'}
 IMAGE = {'.jpg', '.jpeg', '.png', '.gif', '.webp'}
@@ -16,7 +17,7 @@ FIELDS = {'product': ('user', 'scene', 'steps', 'working_state', 'visible_change
           'service': ('venue', 'method', 'steps', 'visible_result')}
 ACTIONS = {
     'ready': 'continue / 继续',
-    'degraded': 'Check library, request usage evidence; use confirmed facts only, omit unsupported steps / 回查资料库并请店主补充过程素材，仅用已确认事实，不虚构步骤',
+    'degraded': 'Check library; use confirmed facts only, omit unsupported steps / 回查资料库，仅用已确认事实，不虚构步骤',
     'blocked': 'Remove the affected reference or verify rights and evidence before quoting / 移除问题素材或复核授权及证据后再报价',
 }
 
@@ -131,6 +132,80 @@ def complete(card):
     return all(text(facts.get(key)) for key in FIELDS[card['kind']])
 
 
+def requires_material_analysis(job):
+    if job.get('writing_policy_revision') != '92' or job.get('writing_checks_revision') != '93':
+        return False
+    from quality91 import writing93
+    return writing93(job)
+
+
+def analysis_gaps(analysis):
+    """Only local provenance, never a semantic judgement about the supplied text."""
+    if not isinstance(analysis, dict) or analysis.get('kind') not in ('product', 'service'):
+        return ['kind']
+    fields = FIELDS[analysis['kind']]
+    facts, sources = analysis.get('facts'), analysis.get('fact_sources')
+    if not isinstance(facts, dict) or not isinstance(sources, dict):
+        return ['facts', 'fact_sources']
+    gaps = []
+    if (facts.keys() | sources.keys()) - set(fields):
+        gaps.append('unsupported_fields')
+    for key in fields:
+        if not text(facts.get(key)):
+            gaps.append('facts.' + key)
+        ref = sources.get(key)
+        if not isinstance(ref, dict) or not text(ref.get('source')):
+            gaps.append('fact_sources.' + key)
+            continue
+        if ref.get('type') == 'own':
+            continue
+        if key == 'steps' and ref.get('type') == 'public_peer' and text(ref.get('own_gap')):
+            try:
+                url = urlsplit(ref['source'])
+                if url.scheme in ('https', 'http') and url.hostname and not url.username:
+                    continue
+            except ValueError:
+                pass
+        gaps.append('fact_sources.' + key)
+    return gaps
+
+
+def check_material_analysis(job):
+    if requires_material_analysis(job):
+        gaps = analysis_gaps(job.get('material_analysis'))
+        if gaps:
+            raise MaterialError('material_analysis: ' + ', '.join(gaps))
+
+
+def reviewed_usage(card, ref, inputs):
+    from store_film import ASSET
+    asset = card.get('asset_id')
+    if not (text(asset) and ASSET.fullmatch(asset) and ref.get('asset_id') == asset
+            and card.get('in_use') is True and text(card.get('visual_observation'))):
+        return False
+    generated = card.get('image_origin') == 'ai_generated'
+    if generated:
+        if not (text(card.get('generation_task_no')) and text(card.get('budget_source'))):
+            return False
+    elif card.get('image_origin') != 'own':
+        return False
+    if inputs is None:
+        return True
+    refs = inputs.get('reference_asset_ids', [])
+    require(isinstance(refs, list))
+    first = inputs.get('first_frame_asset_id') or (refs[0] if refs else None)
+    return asset == first or (not generated and asset in refs)
+
+
+def needs_review(card):
+    if permission(card):
+        return True
+    if 'image_origin' in card:
+        return (Path(card['source']).suffix.lower() not in IMAGE
+                or not reviewed_usage(card, card, None))
+    return not complete(card)
+
+
 def inspect_media(db, root, project, query, limit, source, at, save_card):
     require(text(project) and (not at or source), 'project_or_source_required')
     db.execute('CREATE TABLE IF NOT EXISTS material_project(id INTEGER PRIMARY KEY, name TEXT)')
@@ -153,7 +228,7 @@ def inspect_media(db, root, project, query, limit, source, at, save_card):
                 and isinstance(card.get('authorization_source'), str)
                 and all(k in FIELDS[card['kind']] and isinstance(v, str) for k,v in card['facts'].items()))
         db.execute('INSERT OR REPLACE INTO cards VALUES (?,?,?,?)', (*key, json.dumps(card)))
-        return dict(saved=True, needs_review=bool(permission(card) or not complete(card)))
+        return dict(saved=True, needs_review=needs_review(card))
     names = [source] if source else [name for name, in db.execute(
         'SELECT source FROM files ORDER BY mtime_ns DESC,source')
         if Path(name).suffix.lower() in VIDEO | IMAGE and query.lower() in name.lower()][:limit]
@@ -179,15 +254,16 @@ def inspect_media(db, root, project, query, limit, source, at, save_card):
                                 privacy_checked=False, in_use=False, kind='product',
                                 facts=dict.fromkeys(FIELDS['product'], ''))
                 results.append(dict(preview=dest.relative_to(root).as_posix(), card=card,
-                                    needs_review=bool(permission(card) or not complete(card))))
+                                    needs_review=needs_review(card)))
         except (OSError, subprocess.SubprocessError, ValueError, TypeError):
             errors.append(dict(source=name, error='preview_unavailable'))
     return dict(frames=results, errors=errors, fact_fields=FIELDS,
+                fact_source_types=['own', 'public_peer'], public_peer_fields=['steps'],
                 needs_review=bool(errors or not results or any(r['needs_review'] for r in results)))
 
 
 def check_job_materials(draft, job_path, inputs=None):
-    """Read only. material_refs bind local evidence, not generated first frames or continuity IDs.
+    """Read only. Pass effective video arguments for a quote; None for script review.
 
     Each ref copies source, sha256 and at_ms from a saved card. Optional asset_id
     must also be recorded on its saved card after upload. This is a local receipt,
@@ -199,9 +275,22 @@ def check_job_materials(draft, job_path, inputs=None):
                     material_types=sorted({e['type'] for e in evidence}),
                     in_use_image=any(e['in_use'] for e in evidence), evidence=list(evidence))
 
+    strict = requires_material_analysis(draft)
+
+    def missing_image():
+        response = result('blocked' if inputs is not None else 'degraded', 'no_in_use_image')
+        response['next_action'] = ('Review authorized usage image or budget-approved generated first frame; '
+                                   'bind managed asset before video quote / 复核自有使用图或已有授权预算内生成的使用中首帧，视频报价前绑定受管图')
+        return response
+
+    if strict:
+        gaps = analysis_gaps(draft.get('material_analysis'))
+        if gaps:
+            return dict(result('blocked', 'incomplete_facts'), missing_fields=gaps,
+                        next_action='Return to material analysis / 退回资料分析，逐项补齐事实和出处')
     refs = draft.get('material_refs', [])
     if refs == []:
-        return result('degraded', 'no_materials')
+        return missing_image() if strict else result('degraded', 'no_materials')
     try:
         require(isinstance(refs, list) and text(draft.get('material_root')))
         root = (Path(job_path).parent / draft['material_root']).resolve(strict=True)
@@ -211,7 +300,7 @@ def check_job_materials(draft, job_path, inputs=None):
         hashes = {}
         with closing(sqlite3.connect(db_path.as_uri() + '?mode=ro', uri=True)) as db:
             db.execute('BEGIN')
-            project = draft.get('project_key')
+            project = draft.get('project_key') or 'default'
             require(text(project) and db.execute('SELECT name FROM material_project WHERE id=1').fetchone()
                     == (project,), 'project_mismatch')
             linked = {}
@@ -225,7 +314,7 @@ def check_job_materials(draft, job_path, inputs=None):
                     asset = card.get('asset_id')
                     require(text(asset) and ref.get('asset_id', asset) == asset)
                     require(linked.setdefault(asset, key) == key)
-                    if inputs is not None and 'reference_asset_ids' in inputs:
+                    if not strict and inputs is not None and 'reference_asset_ids' in inputs:
                         require(isinstance(inputs['reference_asset_ids'], list))
                         if asset not in inputs['reference_asset_ids'] and asset != inputs.get('first_frame_asset_id'):
                             continue
@@ -233,11 +322,15 @@ def check_job_materials(draft, job_path, inputs=None):
                 reason = permission(card)
                 if reason:
                     return result('blocked', reason)
+                if strict:
+                    if (kind != 'image' or card.get('kind') != draft['material_analysis']['kind']
+                            or not reviewed_usage(card, ref, inputs)):
+                        continue
                 evidence.append(dict(type=kind, sha256=key[1], at_ms=key[2],
                                      preview_sha256=card['preview_sha256'],
-                                     in_use=card['in_use'] is True, complete=complete(card)))
+                                     in_use=card['in_use'] is True, complete=strict or complete(card)))
         if not evidence:
-            return result('degraded', 'no_materials')
+            return missing_image() if strict else result('degraded', 'no_materials')
         if not any(e['in_use'] for e in evidence):
             return result('degraded', 'no_in_use_image', evidence)
         if not any(e['complete'] and e['in_use'] for e in evidence):

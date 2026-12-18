@@ -7,7 +7,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from film_materials import MaterialError, check_job_materials, inspect_media
+from film_materials import MaterialError, check_job_materials, check_material_analysis, inspect_media
 
 
 LABELS = {
@@ -109,7 +109,7 @@ def select(db, required, query='', categories=(), limit=-1):
         params.extend(categories)
     sql += ' ORDER BY mtime_ns DESC,source,pos LIMIT ?'
     rows = db.execute(sql, [*params, limit])
-    return [dict(source=name, mtime_ns=mtime, size=size, section=pos,
+    return [dict(source=name, mtime_ns=mtime, size=size, section=pos, locator=f'{name}#section={pos}',
                  categories=tags.split(','), summary=' '.join(content.split())[:160] or name,
                  content=content, needs_review=bool(missing))
             for name, mtime, size, pos, tags, content, missing in rows]

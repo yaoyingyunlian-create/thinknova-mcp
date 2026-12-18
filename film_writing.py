@@ -6,9 +6,9 @@ from datetime import date
 from pathlib import Path
 
 from automation import atomic
-from creative_review import normalize
+from creative_review import normalize, story_gate
 from local_state import state_lock
-from quality91 import check_structure, form, preflight, sha256
+from quality91 import check_structure, form, preflight, sha256, writing93
 from quality_policy import EXP_QUALITY, experimental_store, require_experiment_rules
 
 RULES = Path(__file__).parent / 'rules'
@@ -16,7 +16,13 @@ RULES = Path(__file__).parent / 'rules'
 
 def writing_rules(job):
     if job.get('writing_policy_revision') == '92':
-        return read(RULES/'writing-v03.json')
+        rules = read(RULES/'writing-v03.json')
+        for row in rules:
+            if len(row) == 4:
+                extra = row.pop()
+                if writing93(job):
+                    row[2] += ' ' + extra
+        return rules
     rules = read(RULES/'writing-v02.json')
     if experimental_store(job):
         rules[0][2] += (' 先核对本项目 get_content_rules 的 store_film_experiment.eligible=true；'
@@ -74,6 +80,10 @@ def material(job, step):
         if step == 5:
             data.update({key: job.get(key) for key in ('music', 'music_license', 'music_db', 'event_promo')})
     if step == 1:
+        if writing93(job):
+            data['material_analysis'] = job.get('material_analysis')
+        if 'writing_checks_revision' in job:
+            data['writing_checks_revision'] = job['writing_checks_revision']
         if job.get('writing_policy_revision') == '92':
             data.update({k: job.get(k) for k in ('writing_policy_revision','writing_policy_digest','film_run_id')})
         if experimental_store(job):
@@ -82,6 +92,8 @@ def material(job, step):
         data['shop_profile'] = {k: shop.get(k) for k in ('name','featured_service','category')}
     if step == 4 and job.get('writing_policy_revision') == '92':
         data['writing_summary'] = job.get('writing_summary')
+    if step == 6 and writing93(job):
+        data.update(story_review=job.get('story_review'), story_receipt=job.get('story_receipt'))
     return data
 
 
@@ -99,6 +111,13 @@ def check_ready(job):
     n = completed(job)
     if n < 6:
         raise ValueError(f'WRITING_STEP_REQUIRED: {n+1} ' + writing_rules(job)[n][0])
+    if writing93(job) and job.get('story_receipt') != story_receipt(job):
+        raise ValueError('STORY_FINALIZATION_REQUIRED')
+
+
+def story_receipt(job):
+    from quality91 import draft_sha256
+    return sha256([draft_sha256(job), job.get('story_review'), job.get('quality91_review')])
 
 
 def history(path, project):
@@ -176,6 +195,14 @@ def initialize_policy(job):
             or any(job.get(k) for k in ('segments', 'clips', 'writing_story', 'quality91_review'))):
         return
     job.update(writing_policy_revision='92', quality_policy_revision='91', script_rules_revision='81')
+    # A preselected card and the old two-reversal shot plan survive removal of clips for a rewrite.
+    reversals = job.get('reversals')
+    legacy_plan = (job.get('selected_card_id') and job.get('selection_reason')
+                   and isinstance(reversals, list) and len(reversals) == 2
+                   and all(isinstance(r, dict) and type(r.get('shot')) is int and r['shot'] > 0
+                           and r.get('result') for r in reversals))
+    if form(job) == 'genre' and not legacy_plan:
+        job['writing_checks_revision'] = '93'
 
 
 def bind_snapshot(path, job):
@@ -243,17 +270,22 @@ def advance(path, requested):
         rules = writing_rules(job)
         n = completed(job)
         if requested is None or (requested <= n):
-            return guidance(job, n, rules)
+            return guidance(job, n, rules, path)
         if requested != n+1:
             raise ValueError(f'WRITING_STEP_REQUIRED: {n+1} {rules[n][0]}')
         project = job.get('project_key') or '__workspace_default__'
         past = history(path, project)
+        if writing93(job):
+            past = [r for r in past if r.get('work_id') != job.get('film_run_id')]
         previous = past[-1] if past else {}
         catalog = read(RULES/'writing-openings.json')
         music = form(job) == 'music_brand'
         event = form(job) == 'event_promo' or (job.get('shop_profile') or {}).get('category') == 'event_promo'
         if requested == 1:
             require_experiment_rules(job)
+            if writing93(job):
+                from film_index import check_material_analysis
+                check_material_analysis(job)
             for source in items(job.get('writing_sources'), 'writing_sources'):
                 required(source, 'writing_sources[]')
             shop = job.get('shop_profile') or {}
@@ -367,14 +399,18 @@ def advance(path, requested):
                 if digest not in rejected:
                     job['writing_rejected_drafts'] = rejected + [digest]
                     atomic(path, job)
-                raise ValueError('WRITING_REVIEW_FAILED: ' + ('revise once' if len(job['writing_rejected_drafts']) == 1 else 'stop this draft'))
+                action = 'revise once' if len(job['writing_rejected_drafts']) == 1 else 'stop this draft'
+                raise ValueError('WRITING_REVIEW_FAILED: ' + action + ''.join(' ' + s for s in report.get('writing_fixes', [])))
             if report['draft_sha256'] in rejected:
                 raise ValueError('WRITING_REVIEW_FAILED: revise the rejected draft before review')
             if report['status'] != 'ready':
-                raise ValueError(str(report.get('missing_fields') or report['next_action']))
+                raise ValueError(str(report.get('missing_fields', []) + report.get('writing_fixes', []) or report['next_action']))
+            if writing93(job):
+                story_gate(path, job, finalize=True)
+                job['story_receipt'] = story_receipt(job)
         job['writing_steps'] = job.get('writing_steps', [])[:n] + [sha256(material(job, requested))]
         atomic(path, job)
-        return guidance(job, requested, rules)
+        return guidance(job, requested, rules, path)
 
 
 def repeated_setup(candidate, past):
@@ -383,11 +419,15 @@ def repeated_setup(candidate, past):
                    for field in fields) >= 2 for old in past[-7:])
 
 
-def guidance(job, count, rules):
+def guidance(job, count, rules, path=None):
     if form(job) == 'music_brand':
         from music_brand import steps
         rules = rules[:3] + steps(job)
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
+    if writing93(job):
+        result['writing_checks_revision'] = '93'
+        if count >= 5 and path is not None:
+            result['story_history'] = story_gate(path, job, verify=count == 6)
     if job.get('writing_policy_revision') == '92':
         result.update(writing_policy_revision='92', writing_policy_digest=job.get('writing_policy_digest'))
         if count >= 4:
@@ -406,7 +446,27 @@ def guidance(job, count, rules):
 def run(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument('job', type=Path)
-    parser.add_argument('--complete', type=int, choices=range(1,7))
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--complete', type=int, choices=range(1,7))
+    action.add_argument('--import-history', type=Path, help='Import authorized local story history for this project')
     args = parser.parse_args(argv)
+    if args.import_history:
+        from creative_review import import_story_history
+        payload = read(args.import_history)
+        with state_lock(args.job):
+            job = read(args.job)
+            project = job.get('project_key') or '__workspace_default__'
+            if not isinstance(payload, dict) or payload.get('project_key') != project:
+                raise ValueError('STORY_PROJECT_MISMATCH')
+            rows = payload.get('rows')
+            state = args.job.with_name('.' + args.job.name + '.film-state.json')
+            current_run = read(state).get('run_id') if state.is_file() else None
+            if (not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows)
+                    or any(row.get('work_id') in (current_run, job.get('film_run_id')) for row in rows)):
+                raise ValueError('STORY_IMPORT_INVALID_OR_SELF')
+            added = import_story_history(args.job, project, rows, authorization=payload.get('authorization'))
+        print(json.dumps(dict(status='imported', project_key=project, added=added, creates_task=False,
+                              reserves_credits=False), ensure_ascii=False))
+        return 0
     print(json.dumps(advance(args.job, args.complete), ensure_ascii=False))
     return 0

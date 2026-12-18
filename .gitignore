@@ -9,6 +9,8 @@ publish/youtube/captions/
 *.env
 .env
 # Render outputs
+.thinknova/
+review93-*/
 renders/
 _frames/
 memory.md

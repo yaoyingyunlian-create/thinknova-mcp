@@ -155,6 +155,8 @@ def film_review(job_path, recheck=False, existing=False):
     resolve_film_profile(job)
     from quality_policy import check_film_audio_inputs, thermal_review_decision, thermal_review_failure
     check_film_audio_inputs({**job, 'film': True})
+    from source_review93 import verify
+    review93 = verify(job, job_path.parent)
     if recheck or existing:
         for index, clip in enumerate(job.get('clips', []), 1):
             if not isinstance(clip, dict) or not isinstance(clip.get('shot_review'), dict) or clip['shot_review'].get('scope') != 'thermal':
@@ -209,6 +211,8 @@ def film_review(job_path, recheck=False, existing=False):
     digest = sha256(video)
     if receipt.get('machine_check') != 'pass' or receipt.get('sha256') != digest:
         raise ValueError('FILM_REVIEW_RECEIPT_INVALID')
+    if receipt.get('source_review93_sha256') != review93:
+        raise ValueError('FILM_SOURCE_REVIEW_93_REQUIRED: render with current source review')
     from quality_policy import check_playback_receipt
     check_playback_receipt(job.get('script_rules_revision'), receipt)
     if existing:
@@ -245,6 +249,9 @@ def film_review(job_path, recheck=False, existing=False):
         from quality91 import source_clips
         package['source_clips'] = source_clips(job, job_path.parent)
         package['privacy_publication_check'] = 'authenticated_get_result_required_before_publication'
+    if review93:
+        package.update(writing_policy_revision='92', writing_checks_revision='93',
+                       source_job93=str(job_path), source_review93_sha256=review93)
     if receipt.get('script_rules_revision'):
         package['script_rules_revision'] = receipt['script_rules_revision']
     output = video.with_name(video.stem + '.review-package.json')
@@ -358,6 +365,7 @@ def prepare_video_tail(source: Path, output: Path, min_edge: int = 256, max_edge
 
 
 local_tools = {
+    'film-source-review': 'source_review93',
     'film-index': 'film_index', 'film-handoff': 'film_handoff',
     'film-resume': 'film_handoff', 'film-cost-report': 'film_cost',
 }
@@ -757,7 +765,7 @@ def main(oauth_get_result=None) -> int:
                 inputs = json.loads(args.quote_input.read_text(encoding='utf-8-sig')) if args.quote_input else {}
                 request = video_request(draft, fields[args.quote_segment-1], inputs)
                 if materials is not None:
-                    segment_materials = check_job_materials(draft, job_path, inputs)
+                    segment_materials = check_job_materials(draft, job_path, request['quote_request']['arguments'])
                     result['segment_materials'] = segment_materials
                     if segment_materials['blocks_quote']:
                         raise ValueError('FILM_MATERIAL_UNVERIFIED')

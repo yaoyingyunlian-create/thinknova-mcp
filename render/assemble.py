@@ -1107,7 +1107,7 @@ def deliver(video, srt, sheet, output, options, result, warnings, overwrite, rep
         with open(receipt, 'w', encoding='utf-8') as stream:
             json.dump({'sha256': file_digest(video), 'state': 'awaiting_review',
                        'machine_check': 'pass', 'outro_start': options['outro_start'],
-                       **{key: result[key] for key in ('script_rules_revision', 'story_narrative', 'toolkit_version',
+                       **{key: result[key] for key in ('source_review93_sha256', 'script_rules_revision', 'story_narrative', 'toolkit_version',
                                                           'final_playback_rate', 'source_edit_seconds', 'duration_seconds', 'story_cadence', 'story_timing') if key in result},
                        **({key: result[key] for key in ('quality_policy_revision', 'silence_edit', 'final_quiet_intervals', 'privacy_source_binding', 'confirmed_dialogue')
                            if key in result} if quality_policy.silence91(options) else {}),
@@ -1283,6 +1283,11 @@ def main():
             raise Stop('Usage: assemble.py --recheck <preview.mp4.film.json> [--json] [--overwrite]')
         return recheck(argv[1], overwrite)
     job, base = load_job(argv)
+    from source_review93 import verify
+    try:
+        review93 = verify(job, base)
+    except (ValueError, OSError, TypeError) as exc:
+        raise Stop('FILM_SOURCE_REVIEW_93_REQUIRED: retain originals; run film-source-review', 2) from exc
     privacy91_state = None
     if quality_policy.silence91(job):
         import privacy91
@@ -1890,6 +1895,8 @@ def main():
                 'actual_final_seconds': probe(fp, out)[0], 'clips': gap_report})
             if privacy91_state is not None:
                 result['privacy_source_binding'] = privacy91_state
+        if review93:
+            result['source_review93_sha256'] = review93
         if storyboard81:
             result.update(product_overlays=overlay_report, source_storyboard_revision=job['script_rules_revision'])
         if store_film:

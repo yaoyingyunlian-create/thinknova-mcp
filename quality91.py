@@ -44,11 +44,18 @@ def bind_policy(job, *, rules=None):
         raise ValueError('WRITING_POLICY_CHANGED: review current project rules')
 
 
+def writing93(job):
+    return (job.get('writing_policy_revision') == '92' and job.get('writing_checks_revision') == '93'
+            and form(job) == 'genre' and not experimental_store(job) and not job.get('event_promo')
+            and not job.get('story_narrative'))
+
+
 def draft_sha256(job):
     return sha256({key: job[key] for key in (*DIGEST_FIELDS, *EXTRA_FIELDS, 'writing_version', 'writing_sources',
                   *(('project_key',) if experimental_store(job) else ()),
                   *(('project_key', 'writing_policy_revision', 'writing_policy_digest', 'writing_summary')
                     if job.get('writing_policy_revision') == '92' else ()),
+                  *(('writing_checks_revision', 'film_run_id', 'material_analysis') if writing93(job) else ()),
                   'writing_choice', 'opening_type', 'story_structure', 'writing_story',
                   *(('music', 'music_license', 'music_db', 'event_promo') if music(job) else ())) if key in job})
 
@@ -265,12 +272,15 @@ def music(job):
     return job.get('film_form') == 'music_brand'
 
 
+CHECKS93 = ('customer_speaks', 'actual_usage_on_screen', 'complete_sentences', 'closing_destination_action')
+
+
 def checks(job):
     if job.get('writing_policy_revision') == '92':
         return tuple(k for k in CHECKS if k not in ('selling_point_once_in_reply', 'opponent_and_two_reversals')) + (
             'first_second_visible_trouble', 'three_escalations_product_solution_final_twist',
             'two_or_three_benefit_replies_with_visible_actions', 'actual_usage_result_or_sourced_fallback',
-            'natural_two_person_dialogue_no_exaggerated_health_claims')
+            'natural_two_person_dialogue_no_exaggerated_health_claims') + (CHECKS93 if writing93(job) else ())
     if experimental_store(job):
         return tuple(key for key in CHECKS if key not in (
             'specific_opening_trouble', 'selling_point_once_in_reply', 'opponent_and_two_reversals')) + (
@@ -343,9 +353,66 @@ def review_context(job):
     return context
 
 
+def writing_evidence_template(job):
+    return dict(customer_speaker='', usage_segment=0, usage_shot=0, usage_action='', closing_action='',
+                lines=[[dict(complete=None, short_reason='') for line in clip['dialogue']]
+                       for clip in job.get('segments', job.get('clips'))])
+
+
+def check_writing_evidence(job, report, missing):
+    clips = job.get('segments', job.get('clips'))
+    proof = report.get('writing_checks')
+    proof = proof if isinstance(proof, dict) else {}
+    speaker = proof.get('customer_speaker')
+    speakers = {line['speaker'].strip() for clip in clips for line in clip['dialogue']}
+    if (not filled(speaker) or speaker not in speakers or len(speakers) < 2
+            or not re.search(r'顾客|顧客|客户|客戶|客人|買家|买家|お客|고객|손님|ลูกค้า|khách|pelanggan|'
+                             r'\b(customer|client|patron|guest|shopper|cliente|pembeli)\b', speaker, re.I)):
+        missing.append('segments[0].dialogue: 请让顾客开口，标明顾客角色并填写 customer_speaker')
+    seg, shot = proof.get('usage_segment'), proof.get('usage_shot')
+    index = seg - 1 if type(seg) is int and 1 <= seg <= len(clips) else 0
+    shots = clips[index]['storyboard']
+    action = proof.get('usage_action')
+    card = next((c for c in job.get('knowledge_cards', []) if isinstance(c, dict)
+                 and c.get('id') == job.get('selected_card_id')), {})
+    visible = card.get('visible_action')
+    if not (type(seg) is int and seg == index + 1 and type(shot) is int and 1 <= shot <= len(shots)
+            and filled(action) and action == shots[shot-1]['action'] and filled(visible)
+            and effective_line(visible) and effective_line(visible) in effective_line(action)):
+        missing.append(f'segments[{index}].storyboard: 补写有依据的实际使用动作，引用卖点卡 visible_action 和镜头原文')
+    rows = proof.get('lines')
+    if not isinstance(rows, list) or len(rows) != len(clips):
+        rows = []
+    for i, clip in enumerate(clips):
+        row = rows[i] if rows else None
+        if not isinstance(row, list) or len(row) != len(clip['dialogue']):
+            missing.append(f'segments[{i}].dialogue: 逐句核实完整性，短句说明原因')
+            continue
+        for j, line in enumerate(clip['dialogue']):
+            item = row[j] if isinstance(row[j], dict) else {}
+            text = line['text'].strip()
+            prefix = f'segments[{i}].dialogue[{j}]'
+            if item.get('complete') is not True or re.search(r'(?:[,，、:：;；…]|\.{2,})[”」"]?$', text):
+                missing.append(prefix + ': 改成完整的一句话，不要断在半句')
+            size = len(re.findall(r'[\u3400-\u9fff\U00020000-\U000323af]', text))
+            if (size or str(job.get('speech_language', 'zh')).lower().startswith('zh')) and size < 8:
+                if not filled(item.get('short_reason')) or not effective_line(item['short_reason']):
+                    missing.append(prefix + ': 少于8个汉字，请填写 short_reason 说明短句必要性')
+    close = proof.get('closing_action')
+    last = ''.join(line['text'] for line in clips[-1]['dialogue'])
+    name = (job.get('shop_profile') or {}).get('name')
+    closing = report.get('action_evidence')
+    tail = closing.get('closing_lines') if isinstance(closing, dict) else None
+    if not (filled(name) and name in last and filled(close) and effective_line(close)
+            and close in last.replace(name, '') and isinstance(tail, list) and all(filled(t) for t in tail)
+            and close in ''.join(tail).replace(name, '')):
+        missing.append(f'segments[{len(clips)-1}].dialogue: 末段说出真实店名和具体行动，closing_action 引用行动原文')
+
+
 def review_template(job):
     return dict(version=1, quality_policy_revision=job.get('quality_policy_revision', '91'), draft_sha256=draft_sha256(job), attempt=0,
                 reviewer='', provenance='independent', fact_evidence=[],
+                **(dict(writing_checks=writing_evidence_template(job)) if writing93(job) else {}),
                 action_evidence=dict(text='', source='', confirmed=False, closing_lines=[],
                                      **(dict(location='', location_source='') if experimental_store(job) else {})),
                 independent_context=dict(sha256=sha256(review_context(job)),
@@ -637,6 +704,15 @@ def review_status(job):
             or not all(filled(item) for item in context['evidence'])):
         missing.append('quality91_review.independent_context: isolated input/source evidence required')
     check_materials(job, report, missing)
+    if writing93(job):
+        check_writing_evidence(job, report, missing)
+        result['writing_checks_revision'] = '93'
+        for key, index, hint in zip(CHECKS93, (0, 0, 0, len(job.get('segments', job.get('clips')))-1),
+                                    ('安排顾客开口', '写出真实使用动作', '逐句核对完整性和短句原因', '说出去哪里做什么')):
+            checks_report = report.get('checks')
+            item = checks_report.get(key) if isinstance(checks_report, dict) else None
+            if not isinstance(item, dict) or item.get('status') != 'pass':
+                result.setdefault('writing_fixes', []).append(f'segments[{index}]: {hint} ({key})')
     states = statuses(report.get('checks'), checks(job), missing, 'quality91_review.checks')
     if event_checks(job):
         states += statuses(report.get('event_checks'), event_checks(job), missing, 'quality91_review.event_checks')
@@ -673,6 +749,13 @@ def publication_preflight(package, platform):
                   privacy_receipt_authenticity='recheck_via_authenticated_get_result_before_publication')
     if not silence91(package):
         raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
+    from source_review93 import publication
+    try:
+        publication(package)
+    except (OSError, ValueError, TypeError):
+        missing.append('source_review93')
+        result.update(error='FILM_SOURCE_REVIEW_93_REQUIRED', next_action='retain_sources_and_recheck')
+        return result
     platforms = package.get('platforms')
     copy = platforms.get(platform) if isinstance(platforms, dict) else None
     if platform not in ('youtube', 'tiktok', 'instagram', 'rednote', 'xiaohongshu', 'facebook') or not isinstance(copy, dict):
