@@ -400,6 +400,10 @@ def _render(root, job_path, job, recheck, state_path, atomic):
             record(code, result, operation['stage'])
         else:
             code, result = resume_stage()
+    elif (recheck and not requested_receipt and store_film and silence91(job)
+          and job.get('source_review93') and state['code'] is None):
+        # The source gate may have stopped before a first render. This is not a repair.
+        code, result = run_stage('quality', [str(job_path)])
     elif recheck and not requested_receipt and store_film and silence91(job):
         if state.get('code') == 0:
             return 0, {**state['result'], 'run_id': state['run_id'], 'diagnostic_events': state['events'][:50]}

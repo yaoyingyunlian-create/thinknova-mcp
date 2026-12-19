@@ -14,9 +14,16 @@ from quality_policy import EXP_QUALITY, experimental_store, require_experiment_r
 RULES = Path(__file__).parent / 'rules'
 
 
-def writing_rules(job):
+def writing_rules(job, *, review_context=False):
     if job.get('writing_policy_revision') == '92':
         rules = read(RULES/'writing-v03.json')
+        # Retain the exact original review context for saved drafts.
+        if not review_context or job.get('writing_review_revision') == '95':
+            rules[4][2] = rules[4][3]
+        if job.get('writing_review_revision') == '95':
+            rules[5][3] += ' ' + rules[5][4]
+        rules[4] = rules[4][:3]
+        rules[5] = rules[5][:4]
         for row in rules:
             if len(row) == 4:
                 extra = row.pop()
@@ -219,7 +226,7 @@ def initialize_policy(job):
                            and r.get('result') for r in reversals))
     if form(job) == 'genre' and not legacy_plan:
         job['writing_checks_revision'] = '93'
-        job['writing_review_revision'] = '94'
+        job['writing_review_revision'] = '95'
 
 
 def bind_snapshot(path, job):
@@ -402,7 +409,7 @@ def advance(path, requested):
                     raise ValueError('segments: need 4 or 5 paired lines and shots')
                 for shot in shots:
                     required(shot.get('sound'), 'storyboard.sound')
-                if str(job.get('speech_language','zh')).lower().startswith('zh') and any(len(normalize(line['text'])) > 16 for line in lines):
+                if not current and str(job.get('speech_language','zh')).lower().startswith('zh') and any(len(normalize(line['text'])) > 16 for line in lines):
                     raise ValueError('dialogue.text: maximum 16 Chinese characters')
             from film_recovery import film_run_id
             job['creative_record'] = dict(work_id=film_run_id(path), date=date.today().isoformat(),
@@ -445,12 +452,15 @@ def guidance(job, count, rules, path=None):
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
     if writing93(job):
         result['writing_checks_revision'] = '93'
-        if job.get('writing_review_revision') == '94':
-            result['writing_review_revision'] = '94'
+        if job.get('writing_review_revision') in ('94', '95'):
+            result['writing_review_revision'] = job['writing_review_revision']
         if count >= 5 and path is not None:
             result['story_history'] = story_gate(path, job, verify=count == 6)
     if job.get('writing_policy_revision') == '92':
         result.update(writing_policy_revision='92', writing_policy_digest=job.get('writing_policy_digest'))
+        from store_storyboard import writing_seconds
+        result['duration_choices'] = list(writing_seconds(job))
+        result['model_quote_required'] = True
         if count >= 4:
             result['writing_summary'] = job['writing_summary']
     if count >= 2:

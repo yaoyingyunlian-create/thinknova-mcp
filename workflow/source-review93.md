@@ -1,12 +1,43 @@
-# 普通门店剧情片：本地原片审查
+# 普通门店剧情片：本地原片复核
 
-仅 quality91.writing93(job) 命中时执行（字符串 92 + 93）。不改变报价、创作要求或其他路线。
+仅 quality91.writing93(job) 命中时执行。取证不等于放行，不改变报价、生成或其他路线。
 
-1. 生成后保留原片。job 填 project_key，每段填 task_id 或 task_no、file、实际截取的 start 和 dur（秒，默认整段）。用同项目最近一条成片的本地路径填 previous_video93；只有查明是首条才填 first_film93: true。历史不明不要按首条处理。
-2. 在工具包根目录运行纯本地入口（跳过工作区更新器）：
-   `python -X utf8 -c "import toolkit; raise SystemExit(toolkit.main())" film-source-review job.json`
-   输出 samples 目录及待填 source_review93。每段 10%、50%、90% 采样，截图仅供定位，不代替观看和听音。
-3. 客户 AI 逐段看原片、听原声并跨段对照。逐项填写 checks 的 status 和 evidence（非空文本，写时点和观察依据）。product_use 核对产品真实使用动作及结果，非展示段注明用途，并确保全片有对应使用或有依据的替代；face_continuity 核对人物与参考图、跨段是否换脸；audio_video_sync 核对说话人、嘴形与声音；previous_similarity 对照上条开场、镜头和动作是否过度相似。通过填 pass，首条仅相似项填 first_film 并注明核对依据。失败填 fail，证据不足填 unknown。不得批量默认通过。
-4. 将完整 source_review93 放回同一 job，保留原有字段。未通过时保留原片，停止拼片及发布，不自动补拍。通过后按原流程拼片、复核发布包。保留原 job、原片、上条、成片与回执路径。任务、项目、时段、帧或文件变化须重审；旧成片回执不能套用。
+## 取证
 
-本地校验绑定与审查记录，不鉴定客户 AI 的判断真实性，不替代隐私核验、平台标记和发布授权。
+保留原片，job 填 project_key、film_run_id，每段填 task_id 或 task_no、file、实际截取 start 和 dur（秒，默认整段）。在工具包根目录运行本地入口：
+
+`python -X utf8 -c "import toolkit; raise SystemExit(toolkit.main())" film-source-review job.json`
+
+成功只表示取证完成：preview_only=true，allow_delivery=false，allow_publish=false，next_action=review_contact_sheets。历史不明也可取证。samples 目录内 contact-*.jpg 联系表按段顺序从左到右、从上到下排列，每页 5×4，对照 source_review93.clips[].frames 的文件名和原片秒数。每 0.5 秒取时间点起第一张有效帧，另保留截取范围内最后有效帧，不重复同一帧。联系表用于跨段对照人物，不替代看原片。
+
+## 上条对照
+
+job.film_history 原样使用服务端结果，project_key 和 film_run_id 必须匹配当前项目与本轮。不得拿 first_film93 自报。
+
+- has_history：previous.run_id 必须是另一轮，previous.film_sha256 必须匹配本地 previous_video93 指向的上一条成片。实际对照两片开场、镜头、动作。
+- first_film：不得同时提供上条。
+- unknown 或无结果：提供本地 previous_video93，或者取得店主明确确认后填 owner_first_film93，包含 confirmed: true、project_key 和非空 evidence（核实依据摘要）。不得同时提供两种结论。
+- history.decision 为 unknown 或 conflict 时不得放行。补齐或纠正历史后重新取证，不能手改 decision。
+
+## 逐段复核
+
+只填写 source_review93.clips[].checks。每项写 status 和 evidence（原片时点与观察依据）。通过填 pass，仅确认首条时 previous_similarity 填 first_film。失败填 fail，证据不足填 unknown 并转人工。禁止批量默认通过。
+
+- product_use：核对产品使用动作、结果；非展示段注明用途，全片须有真实使用或有依据的替代。
+- face_continuity：比对参考图与各段联系表，回看原片确认人物一致。
+- previous_similarity：记录上条对照结论或首条依据。
+- audio_video_sync：实际听音并对照说话人、对白、嘴形和时间，method 填 listened；转人工实际复核后填 human_review。音轨存在不算听过。
+
+无听音能力时可用已有本机工具对原声实际转写，本命令不调用转写服务。method 填 local_transcript，附 transcript_file（相对 job 的本地 JSON 路径）、transcript_sha256（文件 SHA-256）和逐句 mouth_checks。转写文件字段：
+
+```json
+{"engine":"本机实际引擎名","source_sha256":"原片摘要","segment":1,"lines":[{"speaker":"A","text":"实际转写内容","start":0.1,"end":1.4}]}
+```
+
+按原片秒数记录非重叠说话区间，逐句 speaker/text 须与所选段 dialogue 一致。mouth_checks 与 lines 一一对应，每项填 status: pass、evidence（谁在说、嘴形变化与声音时段的对应依据）、frames（该时段内至少两个不同抽帧文件名）。禁止照抄脚本充当转写。短句缺帧、遮挡、疑似错人或无法判断时转人工。校验只检查证据绑定，不鉴定观察真实性。
+
+## 放行边界
+
+把完整 source_review93 放回原 job，保留原片、上条、本地证据和回执。verify 重算任务、段序、时段、原片、抽帧、联系表与历史绑定；换片须重审。缺证按 segment 和 check 定位。旧版回执仅对原成片、匹配摘要和原审查记录走 verify_delivery，不得用于新拼片。未通过不交付、不发布、不自动补拍。所有画面、声音、转写和核实依据仅留本机，记录脱敏摘要，不上传、不写入公开文案。通过仍须另做隐私核验、平台标记和发布授权。
+
+Preview only: review contact sheets across clips and check the original audio and video. Unknown history permits sampling, not delivery. Use a verified previous film or explicit owner confirmation with evidence when history is unknown. Local transcription alone is insufficient: compare dialogue, speaking intervals and mouth frames, or request human review. Keep evidence private. Existing receipts apply only to their original deliveries.

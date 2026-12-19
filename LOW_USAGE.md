@@ -1,4 +1,8 @@
-# 低消耗制作 / Low-usage workflow · 3.1.87
+# 低消耗制作 / Low-usage workflow · 3.1.88
+
+**3.1.88 普通剧情新稿先读 workflow/writing93.md 和 workflow/source-review93.md。** 写稿、生成、交付三阶段各用 film-handoff 留任务号、已用积分与下一步（writing/generation/assembly），可在同一会话继续；新会话只读交接、必要资料和 film-resume 回执。先 film-worklist，优先回查在制单，只接匹配的定稿，不续 stopped。第 1 段先看片再报后续段；缺证只能预览，不能代签。发布另行确认，仅用客户机 Ego Lite。
+
+New ordinary drama: read workflow/writing93.md and workflow/source-review93.md first. Save three stage handoffs; switching chats is optional. Resume the correct active run, never a stopped draft. Review clip one before requesting more. No delivery on missing evidence or automatic posting.
 
 先执行 `python .thinknova-run.py film-worklist . --project-key tea --intent continue`（替换项目键）。另写一条用 `--intent new`，另建目录，不复用旧 JOB。只在已保存交接时运行 film-resume。缺目录先创建，首次申请运行号时 JOB 可以尚未写入，旧稿缺文件则先查原路径。
 

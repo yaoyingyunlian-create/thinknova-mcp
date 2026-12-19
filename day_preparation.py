@@ -46,6 +46,16 @@ class TaskWaiter:
         self.metrics = Path(directory) / 'film-wait.jsonl'
         self.path = Path(directory) / ('.recovery-wait.json' if recovery else '.task-wait.json')
         self.schedule = json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else {}
+        # Older clients cached worker recovery timestamps without a reason.
+        # Persist a bounded advisory deadline once, never a sliding wait.
+        migrated = False
+        for entry in self.schedule.values():
+            if (set(entry) == {'next', 'errors'} and entry['errors'] == 0
+                    and entry['next'] > time.time() + 90):
+                entry.update(next=time.time() + 60, hard=False)
+                migrated = True
+        if migrated:
+            self.atomic(self.path, self.schedule)
         self.done = {}
         self.details = {}
         self.batch = isinstance(client, Client) and bool(client.lease)
@@ -73,17 +83,30 @@ class TaskWaiter:
             return
         queued = status in ('queued', 'pending', 'waiting', 'queueing')
         retry = row.get('retry_after_seconds')
-        if type(retry) in (int, float) and retry > 0 and math.isfinite(retry):
+        # Old get_tasks_status duplicated long worker backoff into both fields.
+        legacy = (status == 'processing' and row.get('next_action') == 'poll'
+                  and retry == row.get('poll_after_seconds') and not row.get('reason_code')
+                  and not row.get('rate_limited') and not row.get('_server_limit'))
+        hard = type(retry) in (int, float) and retry > 0 and math.isfinite(retry) and not legacy
+        if hard:
             seconds, errors = retry, 0
         elif queued or status in ('processing', 'running', 'generating', 'rendering'):
-            low, high, default = (30, 60, 45) if queued else (45, 90, 60)
+            low, high, default = (30, 60, 45) if queued else (30, 90, 60)
             hint = row.get('poll_after_seconds')
-            seconds = max(low, min(high, hint)) if type(hint) is int else default
+            seconds = max(low, min(high, hint)) if type(hint) is int and not legacy else default
             errors = 0
         else:
             errors = min(3, self.schedule.get(number, {}).get('errors', 0) + 1)
             seconds = 30 * 2 ** (errors - 1)
-        self.schedule[number] = {'next': time.time() + seconds, 'errors': errors}
+        self.schedule[number] = {'next': time.time() + seconds, 'errors': errors, 'hard': hard}
+
+    def check_now(self, number):
+        """One owner-requested read, not a new polling loop or a paid submission."""
+        if self.schedule.get(number, {}).get('hard') and self.delay(number):
+            return {'status': 'rate_limited', 'retry_after_seconds': math.ceil(self.delay(number))}
+        self.query([number])
+        self.atomic(self.path, self.schedule)
+        return {'status': self.done.get(number, 'pending_check'), 'poll_after_seconds': math.ceil(self.delay(number))}
 
     def query(self, numbers, detail=False):
         if self.batch and not detail:
@@ -105,8 +128,10 @@ class TaskWaiter:
                         key = row['task_no']
                         matched[key] = row if key not in matched else {}
                 for number in numbers:
-                    self.record(number, {'retry_after_seconds': reply.get('retry_after_seconds'),
-                                         **matched.get(number, {})})
+                    row = matched.get(number, {})
+                    if reply.get('retry_after_seconds'):
+                        row = dict(row, retry_after_seconds=reply['retry_after_seconds'], _server_limit=True)
+                    self.record(number, row)
                 return
             self.batch = False
         number = numbers[0]

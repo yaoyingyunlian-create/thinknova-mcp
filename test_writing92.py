@@ -96,7 +96,7 @@ class Writing92Tests(unittest.TestCase):
             advance(self.path,i)
         self.save(dict(read(self.path), writing_story=self.story))
         advance(self.path,4)
-        for clip, seconds in zip(self.clips, (10,12,15)):
+        for clip, seconds in zip(self.clips, (10,9,15)):
             clip.update(duration_seconds=seconds, planned_seconds=seconds)
             count = 3 if seconds < 13 else 4
             for k in ('dialogue','storyboard'):
@@ -127,7 +127,7 @@ class Writing92Tests(unittest.TestCase):
         self.assertEqual(len(reports), 1)
         self.assertEqual(reports[0]['escalations'], 3)
         self.assertNotIn(self.story['final_twist'], json.dumps(reports, ensure_ascii=False))
-        self.assertEqual([r['duration_seconds'] for r in fields], [10,12,15])
+        self.assertEqual([r['duration_seconds'] for r in fields], [10,9,15])
         self.assertEqual(len({r['writing_draft_sha256'] for r in fields}), 1)
         for r in fields:
             self.assertEqual(r['writing_policy_digest'],'b'*64)
@@ -138,6 +138,45 @@ class Writing92Tests(unittest.TestCase):
         job['segments'][0]['duration_seconds'] = 9
         with self.assertRaisesRegex(ValueError, 'DURATION'):
             q.check_structure(job)
+
+    def test_saved_duration_only_with_matching_quote(self):
+        job = dict(read(self.path), segments=self.clips, writing_policy_revision='92',
+                   writing_policy_digest='b'*64, script_rules_revision='81', quality_policy_revision='91',
+                   reversals=[dict(shot=i,result=str(i)) for i in (2,4,6,8)])
+        clip = self.clips[0]
+        clip.update(duration_seconds=12, planned_seconds=12)
+        for i, shot in enumerate(clip['storyboard']):
+            shot.update(start_seconds=i*3, end_seconds=(i+1)*3)
+        with self.assertRaisesRegex(ValueError, 'DURATION'):
+            q.check_structure(job)
+        clip['generation_quote'] = dict(writing_policy_revision='92', writing_policy_digest='b'*64,
+                                        configured_video_specification=dict(duration_seconds=12))
+        q.check_structure(job)
+        clip['generation_quote']['configured_video_specification']['duration_seconds'] = 15
+        with self.assertRaisesRegex(ValueError, 'DURATION'):
+            q.check_structure(job)
+
+    def test_ordinary_capacity_and_options(self):
+        from store_film import dialogue_seconds92, check_dialogue_capacity
+        from store_storyboard import writing_seconds, validate_segment
+        self.assertEqual(writing_seconds({}), (6,7,8,9,10,15))
+        self.assertEqual(writing_seconds(dict(supported_options=dict(duration_seconds=[5,7,11,15]))), (7,15))
+        self.assertEqual(writing_seconds(dict(supported_options=dict(duration_seconds=[12]))), ())
+        lines = [dict(speaker='A', text='鞋'*18+'，Ａ１２！'), dict(speaker='A', text='还差五个字')]
+        self.assertAlmostEqual(dialogue_seconds92(lines, 'zh-CN'), 26/4.5 + .25)
+        self.assertAlmostEqual(dialogue_seconds92([dict(text='Ａﬂ７...')], 'zh'), 4/4.5)
+        self.assertLess(dialogue_seconds92([dict(text='Please bring these shoes tomorrow.')], 'en-US'), 3)
+        self.assertIsNone(dialogue_seconds92([dict(text='ขอบคุณ')], 'th'))
+        clip = dict(duration_seconds=6, writing_policy_revision='92', dialogue=lines)
+        with self.assertRaisesRegex(ValueError, 'segment 2, line 2.*over'):
+            check_dialogue_capacity(clip, 2, 'zh')
+        for seconds in writing_seconds({}):
+            clip.update(dialogue=lines[:1], duration_seconds=seconds, planned_seconds=seconds,
+                        storyboard=[dict(self.clips[0]['storyboard'][0], end_seconds=seconds)])
+            validate_segment(clip, 1, 'zh', seconds)
+        clip['storyboard'][0]['end_seconds'] = 4
+        with self.assertRaisesRegex(ValueError, 'segment 1, line 1'):
+            check_dialogue_capacity(clip, 1, 'zh')
 
     def test_old_server_cannot_create(self):
         args = dict(writing_policy_revision='92', writing_policy_digest='b'*64, duration_seconds=12,

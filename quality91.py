@@ -6,7 +6,7 @@ import re
 from quality90 import DIGEST_FIELDS, FACT_GROUPS, filled
 from quality_policy import experimental_store, require_experiment_rules, silence91
 from story_plan import effective_line, validate_story_plan, check_story_segments
-from store_storyboard import validate_film, validate_overlays
+from store_storyboard import quoted92, validate_film, validate_overlays, writing_seconds
 
 
 CHECKS = ('single_selling_card', 'specific_opening_trouble', 'segment_density',
@@ -51,7 +51,11 @@ def writing93(job):
 
 
 def writing94(job):
-    return writing93(job) and job.get('writing_review_revision') == '94'
+    return writing93(job) and job.get('writing_review_revision') in ('94', '95')
+
+
+def writing95(job):
+    return writing93(job) and job.get('writing_review_revision') == '95'
 
 
 def draft_sha256(job):
@@ -278,6 +282,9 @@ def music(job):
 
 
 CHECKS93 = ('customer_speaks', 'actual_usage_on_screen', 'complete_sentences', 'closing_destination_action')
+CHECKS95 = ('causal_chain', 'opening_two_lines', 'three_new_consequences', 'reveal_closeup',
+            'service_steps', 'local_language', 'resolved_without_repeating_trouble',
+            'closing_service_place_time', 'silent_epilogue', 'blind_retelling')
 
 
 def checks(job):
@@ -285,7 +292,8 @@ def checks(job):
         return tuple(k for k in CHECKS if k not in ('selling_point_once_in_reply', 'opponent_and_two_reversals')) + (
             'first_second_visible_trouble', 'three_escalations_product_solution_final_twist',
             'two_or_three_benefit_replies_with_visible_actions', 'actual_usage_result_or_sourced_fallback',
-            'natural_two_person_dialogue_no_exaggerated_health_claims') + (CHECKS93 if writing93(job) else ())
+            'natural_two_person_dialogue_no_exaggerated_health_claims') + (CHECKS93 if writing93(job) else ()) + (
+            CHECKS95 if writing95(job) else ())
     if experimental_store(job):
         return tuple(key for key in CHECKS if key not in (
             'specific_opening_trouble', 'selling_point_once_in_reply', 'opponent_and_two_reversals')) + (
@@ -346,7 +354,7 @@ def review_context(job):
         context['shop_facts']['location'] = shop['location']
     if job.get('writing_version') == '0.2':
         from film_writing import writing_rules
-        context['writing_rules'] = writing_rules(job)
+        context['writing_rules'] = writing_rules(job, review_context=True)
         if job.get('writing_policy_revision') == '92':
             context['draft'].update(writing_policy_revision='92', writing_policy_digest=job.get('writing_policy_digest'))
         if music(job):
@@ -356,7 +364,7 @@ def review_context(job):
         context['draft'].update(story_structure=job.get('story_structure'), opening_type=job.get('opening_type'),
                                 story=job.get('writing_story'))
     if writing94(job):
-        context.update(writing_review_revision='94', draft_sha256=draft_sha256(job),
+        context.update(writing_review_revision=job['writing_review_revision'], draft_sha256=draft_sha256(job),
                        speech_language=job.get('speech_language'))
     return context
 
@@ -364,6 +372,7 @@ def review_context(job):
 def writing_evidence_template(job):
     if writing94(job):
         return dict(draft_sha256=draft_sha256(job), customer_speaker='', customer_segment=0,
+                    **({'standards': _standards95()} if writing95(job) else {}),
                     customer_line=0, customer_request='', customer_is_buyer=None, customer_location='',
                     customer_interaction='', customer_reason='',
                     usage_segment=0, usage_shot=0, usage_action='', usage_object='', usage_result='',
@@ -444,6 +453,114 @@ def _check94(job, report, proof, clips, card, missing, failures):
         missing.append(f'segments[{len(clips)-1}].dialogue: closing_destination 引用店名，closing_reason 解释去哪里做什么')
 
 
+def _standards95():
+    return dict(
+        causal_chain=dict(cause='', solution='', reason=''),
+        opening_two_lines=dict(lines=['', ''], reason=''),
+        three_new_consequences=dict(results=['', '', ''], actions=['', '', ''], reason=''),
+        reveal_closeup=dict(shot=0, framing='', action='', clue='', reason=''),
+        service_steps=dict(shots=[0], actions=[''], reason=''),
+        local_language=dict(expression='', locale='', reason=''),
+        resolved_without_repeating_trouble=dict(after_lines=[], reason=''),
+        closing_service_place_time=dict(line='', service='', place='', time='', reason=''),
+        silent_epilogue=dict(action='', reason=''),
+        blind_retelling=dict(trouble='', discovery='', ending='', reason=''))
+
+
+def _check95(job, proof, clips, missing, failures):
+    raw = proof.get('standards')
+    raw = raw if isinstance(raw, dict) else {}
+    shots, starts, ends, dialogue = [], [], [], []
+    offset = 0
+    for clip in clips:
+        for shot in clip['storyboard']:
+            shots.append(shot)
+            starts.append(offset + shot['start_seconds'])
+            ends.append(offset + shot['end_seconds'])
+            for number in shot['dialogue_indexes']:
+                dialogue.append((len(shots), clip['dialogue'][number-1]['text']))
+        offset += clip['duration_seconds']
+    lines = [text for _, text in dialogue]
+    turns = job['reversals']
+    solution = turns[3]['shot']
+    after = [text for number, text in dialogue if number > solution]
+    reasons = set()
+
+    def require(key, ok):
+        if not ok:
+            missing.append('writing_checks.standards.' + key + ': 核对原稿定位、引用和独立理由')
+
+    def evidence(key, quote):
+        item = raw.get(key)
+        item = item if isinstance(item, dict) else {}
+        why = item.get('reason')
+        require(key + '.reason', _reason(why, quote) and effective_line(why) not in reasons)
+        if filled(why):
+            reasons.add(effective_line(why))
+        return item
+
+    item = evidence('causal_chain', lines[0])
+    require('causal_chain', item.get('cause') == lines[0] and item.get('solution') == turns[3]['result'])
+    item = evidence('opening_two_lines', ''.join(lines[:2]))
+    require('opening_two_lines', item.get('lines') == lines[:2])
+    results = [turn['result'] for turn in turns[:3]]
+    actions = [shots[turn['shot']-1]['action'] for turn in turns[:3]]
+    item = evidence('three_new_consequences', ''.join(results))
+    require('three_new_consequences', item.get('results') == results and item.get('actions') == actions)
+    if len({effective_line(result) for result in results} - {''}) != 3:
+        failures.append('reversals[0:3]: 三轮升级必须产生不同的新后果')
+
+    item = evidence('reveal_closeup', turns[3]['result'])
+    k = _index(item.get('shot'), shots)
+    require('reveal_closeup', k is not None and k+1 <= solution
+            and item.get('framing') == shots[k]['framing'] and item.get('action') == shots[k]['action']
+            and item.get('clue') in lines[:2] + results
+            and re.search(r'特写|特寫|近景|大近|close[ -]?up|\b[em]?cu\b|アップ|클로즈업|'
+                          r'gros plan|primer plano|cận cảnh|ระยะใกล้|jarak dekat|nahaufnahme',
+                          shots[k]['framing'], re.I))
+    item = evidence('service_steps', turns[3]['result'])
+    steps = item.get('shots')
+    usage_clip = _index(proof.get('usage_segment'), clips)
+    usage = (_index(proof.get('usage_shot'), clips[usage_clip]['storyboard'])
+             if usage_clip is not None else None)
+    if usage is not None:
+        usage += 1 + sum(len(c['storyboard']) for c in clips[:usage_clip])
+    if (not isinstance(steps, list) or len(steps) not in (1, 2)
+            or any(_index(n, shots) is None for n in steps) or steps != sorted(set(steps))
+            or usage not in steps or item.get('actions') != [shots[n-1]['action'] for n in steps]):
+        require('service_steps', False)
+    elif ends[steps[-1]-1] - starts[steps[0]-1] > 8 + 1e-9:
+        failures.append(f'storyboard shots {steps}: 服务一至两步总跨度不能超过8秒')
+    item = evidence('local_language', ' '.join(lines))
+    phrase = item.get('expression')
+    require('local_language', filled(item.get('locale')) and filled(phrase) and effective_line(phrase)
+            and any(phrase in line for line in lines))
+    item = evidence('resolved_without_repeating_trouble', ''.join(after))
+    require('resolved_without_repeating_trouble', item.get('after_lines') == after)
+    if any(effective_line(line) == effective_line(lines[0]) for line in after):
+        failures.append('dialogue: 破局后重复开场麻烦')
+
+    last = lines[-1]
+    item = evidence('closing_service_place_time', last)
+    parts = [item.get(key) for key in ('service', 'place', 'time')]
+    require('closing_service_place_time', item.get('line') == last
+            and all(filled(p) and effective_line(p) and p in last for p in parts)
+            and len(set(parts)) == 3 and filled(proof.get('closing_destination'))
+            and proof['closing_destination'] in last and filled(proof.get('closing_action'))
+            and proof['closing_action'] in last)
+    if re.search(r'[。！？!?]+[”」"]?\s*[^。！？!?\s”」"]|(?<!\d)\.\s+\w', last):
+        failures.append(f'segments[{len(clips)-1}].dialogue[-1]: 服务、地点、时间须在完整的一句话内')
+    tail = offset - ends[dialogue[-1][0]-1]
+    item = evidence('silent_epilogue', shots[-1]['action'])
+    require('silent_epilogue', item.get('action') == shots[-1]['action'])
+    if not 3 <= tail <= 4:
+        failures.append(f'segments[{len(clips)-1}].storyboard: 无对白尾声 {tail:.2f}s，须3–4秒')
+    item = evidence('blind_retelling', last)
+    answers = [item.get(key) for key in ('trouble', 'discovery', 'ending')]
+    require('blind_retelling', all(_reason(a, last) and a not in lines + results for a in answers)
+            and len({effective_line(a) for a in answers}) == 3)
+
+
 def check_writing_evidence(job, report, missing, failures=None):
     clips = job.get('segments', job.get('clips'))
     proof = report.get('writing_checks')
@@ -466,6 +583,8 @@ def check_writing_evidence(job, report, missing, failures=None):
                  and c.get('id') == job.get('selected_card_id')), {})
     if strict:
         _check94(job, report, proof, clips, card, missing, failures)
+    if writing95(job):
+        _check95(job, proof, clips, missing, failures)
     visible = card.get('visible_action')
     if not (type(seg) is int and seg == index + 1 and type(shot) is int and 1 <= shot <= len(shots)
             and filled(action) and action == shots[shot-1]['action'] and filled(visible)
@@ -684,16 +803,22 @@ def check_structure(job):
     if mode not in ('shop', 'genre', 'event_promo') or (not experimental and mode == 'genre' and len(clips) != 3 and job.get('writing_version') != '0.2'):
         raise ValueError('FILM_QUALITY_FORM_INVALID')
     normalized_clips = []
-    for clip in clips:
+    for clip_index, clip in enumerate(clips, 1):
         if not isinstance(clip, dict):
             raise ValueError('FILM_QUALITY_SEGMENTS_INVALID')
         if current:
             duration = clip.get('duration_seconds')
-            if (type(duration) is not int or not 10 <= duration <= 15
+            quote = clip.get('generation_quote')
+            if quote:
+                supported = (quoted92(clip) and quote.get('writing_policy_digest') == job.get('writing_policy_digest')
+                             and duration in range(6, 16))
+            else:
+                supported = duration in writing_seconds(job) and duration in writing_seconds(clip)
+            if (type(duration) is not int or not supported
                     or type(clip.get('planned_seconds', duration)) is not int
                     or clip.get('writing_policy_revision', '92') != '92'):
-                raise ValueError('FILM_QUALITY_DURATION_INVALID')
-            minimum = 3 if duration <= 12 else 4
+                raise ValueError(f'FILM_QUALITY_DURATION_INVALID: segment {clip_index}, {duration}s')
+            minimum = 1
         elif 'writing_policy_revision' in clip:
             raise ValueError('WRITING_POLICY_REVISION_INVALID')
         if (type(clip.get('duration_seconds', clip.get('planned_seconds'))) is not int
@@ -708,9 +833,9 @@ def check_structure(job):
             raise ValueError('FILM_QUALITY_DIALOGUE_INVALID')
         shots = clip.get('storyboard')
         if current:
-            if not isinstance(shots, list) or len(lines) != len(shots) or len(lines) > minimum + 1:
-                raise ValueError('FILM_QUALITY_PAIRED_SHOTS_REQUIRED')
-            if any(not isinstance(s, dict) or s.get('dialogue_indexes') != [i] for i,s in enumerate(shots, 1)):
+            if (not isinstance(shots, list) or any(not isinstance(s, dict) for s in shots)
+                    or [s.get('dialogue_indexes') for s in shots if s.get('dialogue_indexes') != []]
+                    != [[i] for i in range(1, len(lines) + 1)]):
                 raise ValueError('FILM_QUALITY_PAIRED_SHOTS_REQUIRED')
         if not isinstance(shots, list) or len(shots) < minimum or (experimental and len(shots) > 3):
             raise ValueError('FILM_QUALITY_SHOTS_INVALID')
@@ -815,7 +940,7 @@ def review_status(job):
     strict = writing94(job)
     failures = []
     if strict:
-        result['writing_review_revision'] = '94'
+        result['writing_review_revision'] = job['writing_review_revision']
         proof = report.get('writing_checks')
         if not isinstance(proof, dict) or proof.get('draft_sha256') != result['draft_sha256']:
             missing.append('quality91_review.writing_checks.draft_sha256')

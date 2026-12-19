@@ -18,7 +18,11 @@ class Writing93Tests(unittest.TestCase):
         case.snapshot()
         self.initial = read(self.path)
         self.initial.pop('reversals')
-        self.save(dict(self.initial, material_analysis=analysis()))
+        # This suite exercises the saved 94 contract, not new draft defaults.
+        prior = dict(self.initial, material_analysis=analysis())
+        initialize_policy(prior)
+        prior['writing_review_revision'] = '94'
+        self.save(prior)
         for i in (1, 2, 3):
             advance(self.path, i)
         self.save(dict(read(self.path), writing_story=case.story))
@@ -297,3 +301,73 @@ class Writing93Tests(unittest.TestCase):
                     dict(film_form='event_promo'), dict(film_form='music_brand')]:
             initialize_policy(job)
             self.assertFalse(q.writing93(job))
+
+    def test_new95_review_and_missing_evidence(self):
+        fresh = dict(self.initial)
+        initialize_policy(fresh)
+        self.assertTrue(q.writing95(fresh))
+        job, proof = self.job, self.proof
+        job.update(writing_review_revision='95')
+        clips = job['segments']
+        clips[0]['storyboard'][0]['framing'] = '特写'
+        last = clips[-1]
+        last['dialogue'][0]['text'] = '鞋底已经合上啦！'
+        closing = '今天带旧鞋来榆木修鞋店修鞋。'
+        last['dialogue'][-1]['text'] = closing
+        for i, shot in enumerate(last['storyboard']):
+            shot.update(start_seconds=i*3, end_seconds=(i+1)*3)
+        last['storyboard'].append(dict(shot, start_seconds=12, end_seconds=15,
+                                       action='排队的人纷纷抬起脚', dialogue_indexes=[]))
+        for item, line in zip(proof['lines'][-1], last['dialogue']):
+            item['text'] = line['text']
+        proof['lines'][-1][0]['reason'] = '鞋主确认修复结果'
+        report = job['quality91_review']
+        report['action_evidence']['closing_lines'] = [closing]
+        report['checks'].update({key:dict(status='pass', evidence=['review']) for key in q.CHECKS95})
+        self.rebind()
+        lines = [l['text'] for c in clips for l in c['dialogue']]
+        shots = [s for c in clips for s in c['storyboard']]
+        standards = proof['standards'] = q.review_template(job)['writing_checks']['standards']
+        standards['causal_chain'].update(cause=lines[0], solution='8', reason='开胶引发了修补需求')
+        standards['opening_two_lines'].update(lines=lines[:2], reason='顾客求助师傅接话')
+        standards['three_new_consequences'].update(results=['2','4','6'],
+            actions=[shots[i]['action'] for i in (1,3,5)], reason='每次动作都改变处境')
+        standards['reveal_closeup'].update(shot=1, framing='特写', action=shots[0]['action'],
+                                           clue=lines[0], reason='镜头对准鞋边开胶处')
+        standards['service_steps'].update(shots=[1], actions=[shots[0]['action']], reason='只演示一次按压')
+        standards['local_language'].update(locale='普通话', expression='师傅', reason='使用当地日常称呼')
+        standards['resolved_without_repeating_trouble'].update(after_lines=lines[8:], reason='此后改谈修好后的状态')
+        standards['closing_service_place_time'].update(line=closing, service='修鞋', place='榆木修鞋店',
+                                                       time='今天', reason='明确当天到店修鞋')
+        standards['silent_epilogue'].update(action=shots[-1]['action'], reason='抬脚动作回应修鞋')
+        standards['blind_retelling'].update(trouble='旧鞋突然开胶', discovery='按住鞋边可以合拢',
+                                             ending='大家也想修鞋', reason='不懂修鞋也能看懂')
+        result = q.review_status(job)
+        self.assertEqual(result['status'], 'ready', result.get('missing_fields'))
+        self.save(dict(self.initial, material_analysis=analysis()))
+        for step in (1, 2, 3):
+            advance(self.path, step)
+        self.save(dict(read(self.path), writing_story=job['writing_story']))
+        advance(self.path, 4)
+        self.save(dict(read(self.path), segments=clips, reversals=job['reversals']))
+        self.assertEqual(advance(self.path, 5)['writing_review_revision'], '95')
+        actual = bind(read(self.path))
+        current = actual['quality91_review']
+        current['checks'] = report['checks']
+        current['writing_checks'] = dict(proof, draft_sha256=current['draft_sha256'])
+        self.save(actual)
+        advance(self.path, 6)
+        fields = q.quote_fields(read(self.path), job['film_run_id'])
+        self.assertTrue(all(f['writing_policy_revision'] == '92' and 'writing_review_revision' not in f
+                            for f in fields))
+        self.assertEqual(len(q.CHECKS95), 10)
+        for key in q.CHECKS95:
+            value = standards.pop(key)
+            self.assertNotEqual(q.review_status(job)['status'], 'ready', key)
+            standards[key] = value
+        standards['service_steps'].update(shots=[1,3], actions=[shots[i]['action'] for i in (0,2)])
+        self.assertEqual(q.review_status(job)['error'], 'FILM_QUALITY_REVIEW_FAILED')
+        standards['service_steps'].update(shots=[1], actions=[shots[0]['action']])
+        shots[-2]['end_seconds'] = shots[-1]['start_seconds'] = 13
+        self.rebind()
+        self.assertEqual(q.review_status(job)['error'], 'FILM_QUALITY_REVIEW_FAILED')

@@ -20,7 +20,8 @@ class SourceReview(unittest.TestCase):
                         'testsrc2=size=160x120:rate=25', '-f', 'lavfi', '-i',
                         'sine=frequency=440', '-t', '1', str(self.source)], check=True)
         self.job = dict(project_key='shop', writing_policy_revision='92', writing_checks_revision='93',
-                        quality_policy_revision='91', first_film93=True, script_rules_revision='81',
+                        quality_policy_revision='91', film_run_id='current', script_rules_revision='81',
+                        film_history=dict(history_status='first_film', project_key='shop', film_run_id='current'),
                         clips=[dict(task_no='t1', file=self.source.name, start=.1, dur=.8)])
         self.path = self.base / 'job.json'
         self.save()
@@ -45,12 +46,19 @@ class SourceReview(unittest.TestCase):
         result = json.loads(subprocess.check_output(cmd + [
             '-c', 'import toolkit; raise SystemExit(toolkit.main())', 'film-source-review', str(self.path)]))
         self.assertEqual(len(list(Path(result['samples']).glob('*.png'))), 3)
+        self.assertIs(result['preview_only'], True)
+        self.assertIs(result['allow_delivery'], False)
+        self.assertIs(result['allow_publish'], False)
+        self.assertEqual(result['next_action'], 'review_contact_sheets')
+        self.assertIn('联系表待审', result['message'])
+        self.assertEqual(result['contact_sheets'][0]['name'], 'contact-001.jpg')
         report = self.job['source_review93'] = result['source_review93']
         row = report['clips'][0]
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, 'segment=1 check=product_use'):
             review.verify(self.job, self.base)
         for key, check in row['checks'].items():
             check.update(status='first_film' if key == 'previous_similarity' else 'pass', evidence='fixture')
+        row['checks']['audio_video_sync']['method'] = 'listened'
         self.save()
         proof = review.verify(self.job, self.base)
         for target, key, value in [(row, 'task_id', 'other'), (row, 'end', .8),
@@ -83,13 +91,103 @@ class SourceReview(unittest.TestCase):
         self.source.write_bytes(b'changed')
         self.assertEqual(quality91.publication_preflight(package, 'tiktok')['error'], review.ERROR)
 
+    def approve(self, legacy=False):
+        report = self.job['source_review93'] = (
+            review._legacy_sample if legacy else review.preview)(self.job, self.base)
+        for row in report['clips']:
+            for key, check in row['checks'].items():
+                first = key == 'previous_similarity' and not report['previous']
+                check.update(status='first_film' if first else 'pass', evidence='local observation')
+            if not legacy:
+                row['checks']['audio_video_sync']['method'] = 'listened'
+        return report
+
+    def test_history_and_contact_sheet(self):
+        self.job['film_history']['history_status'] = 'unknown'
+        self.job['first_film93'] = True
+        self.job['clips'].append(dict(task_no='t2', file=self.source.name))
+        report = review.preview(self.job, self.base, self.base)
+        self.assertEqual(report['history']['decision'], 'unknown')
+        self.assertEqual([r['segment'] for r in report['clips']], [1, 2])
+        self.assertEqual([[f['at'] for f in r['frames']] for r in report['clips']],
+                         [[.12, .6, .88], [0, .52, .96]])
+        self.assertEqual(sha256(self.base / 'contact-001.jpg'), report['contact_sheets'][0]['sha256'])
+        self.approve()
+        with self.assertRaisesRegex(ValueError, 'history'):
+            review.verify(self.job, self.base)
+        self.job['owner_first_film93'] = dict(confirmed=True, project_key='shop', evidence='owner checked archive')
+        approved = self.approve()
+        self.assertTrue(review.verify(self.job, self.base))
+        checks = approved['clips'][1]['checks']
+        checks['face_continuity']['evidence'] = ''
+        with self.assertRaisesRegex(ValueError, 'segment=2 check=face_continuity missing evidence'):
+            review.verify(self.job, self.base)
+        checks['face_continuity']['evidence'] = 'local observation'
+        for changes in [dict(project_key='other'), dict(film_run_id='other'),
+                        dict(history_status='has_history'), dict(previous=dict(run_id='other'))]:
+            job = {**self.job, 'film_history': {**self.job['film_history'], **changes}}
+            with self.assertRaisesRegex(ValueError, 'history'):
+                review.verify(job, self.base)
+        self.job['previous_video93'] = self.source.name
+        with self.assertRaisesRegex(ValueError, 'history'):
+            review.verify(self.job, self.base)
+
+    def test_local_cross_check(self):
+        line = dict(speaker='A', text='local fixture')
+        self.job['clips'][0]['dialogue'] = [line]
+        row = self.approve()['clips'][0]
+        check = row['checks']['audio_video_sync']
+        check.update(method='local_transcript')
+        transcript = self.base / 'private.json'
+        data = dict(engine='fixture', source_sha256=sha256(self.source), segment=1,
+                    lines=[dict(line, start=.1, end=.89)])
+        transcript.write_text(json.dumps(data), encoding='utf-8')
+        check.update(transcript_file=transcript.name, transcript_sha256=sha256(transcript))
+        with self.assertRaisesRegex(ValueError, 'segment=1 check=audio_video_sync'):
+            review.verify(self.job, self.base)
+        check.update(mouth_checks=[dict(frames=['000001.png', '000002.png'], status='pass', evidence='observed')])
+        self.assertTrue(review.verify(self.job, self.base))
+        self.assertNotIn(line['text'], json.dumps(row))
+        for changes in [dict(start=.2), dict(text='different'), dict(end=.95)]:
+            data['lines'] = [dict(dict(line, start=.1, end=.89), **changes)]
+            transcript.write_text(json.dumps(data), encoding='utf-8')
+            check['transcript_sha256'] = sha256(transcript)
+            with self.assertRaises(ValueError):
+                review.verify(self.job, self.base)
+
+    def test_archived_receipt(self):
+        self.job.pop('film_history')
+        report = self.approve(legacy=True)
+        for frame in report['clips'][0]['frames']:
+            image = review.media(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(frame['at']),
+                                  '-i', str(self.source), '-map', '0:V:0', '-frames:v', '1', '-vf',
+                                  'scale=480:-2', '-c:v', 'png', '-threads', '1', '-f', 'image2pipe', '-'])
+            self.assertEqual(review.hashlib.sha256(image).hexdigest(), frame['sha256'])
+        receipt = dict(machine_check='pass', sha256=sha256(self.source), source_review93_sha256=review.digest(report))
+        self.assertEqual(review.verify_delivery(self.job, self.base, receipt, self.source), review.digest(report))
+        self.job['film_history'] = dict(history_status='unknown', project_key='shop', film_run_id='current')
+        self.assertEqual(review.verify_delivery(self.job, self.base, receipt, self.source), review.digest(report))
+        self.save()
+        proof = self.base / 'legacy.film.json'
+        proof.write_text(json.dumps(receipt), encoding='utf-8')
+        review.publication(dict(source_job93=str(self.path), film_receipt=str(proof), project_key='shop',
+                                video=str(self.source), source_clips=quality91.source_clips(self.job, self.base),
+                                **receipt))
+        with self.assertRaises(ValueError):
+            review.verify(self.job, self.base)
+        with self.assertRaises(ValueError):
+            review.verify_delivery(self.job, self.base, dict(receipt, sha256='bad'), self.source)
+
     def test_previous(self):
         previous = self.base / 'previous.mp4'
         previous.write_bytes(self.source.read_bytes())
-        self.job.update(first_film93=False, previous_video93=previous.name)
+        self.job.update(previous_video93=previous.name)
+        self.job['film_history'].update(history_status='has_history',
+                                        previous=dict(run_id='older', film_sha256=sha256(previous)))
         report = self.job['source_review93'] = review.sample(self.job, self.base)
         for item in report['clips'][0]['checks'].values():
             item.update(status='pass', evidence='fixture')
+        report['clips'][0]['checks']['audio_video_sync']['method'] = 'human_review'
         self.assertTrue(review.verify(self.job, self.base))
         previous.write_bytes(b'changed')
         with self.assertRaises(ValueError):

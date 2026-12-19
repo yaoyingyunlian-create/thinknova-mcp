@@ -169,6 +169,22 @@ class DialogueCapacityError(ValueError):
                          f'target {minimum:.2f}–{maximum:.2f}s of quoted {seconds}s')
 
 
+def dialogue_seconds92(lines, language):
+    import unicodedata
+    text = unicodedata.normalize('NFKC', ' '.join(line['text'] for line in lines))
+    lang = (language or '').lower().replace('_', '-').split('-')[0]
+    if lang == 'zh' or (not lang and re.search(r'[\u3400-\u9fff]', text)):
+        units = sum(ch.isalnum() for ch in text)
+        return units / 4.5 + max(0, len(lines) - 1) * 0.25
+    # Preserve word-based estimates for English; do not time other scripts as Chinese.
+    cjk = len(re.findall(r'[\u3400-\u9fff]', text))
+    if lang not in ('', 'en') and not cjk:
+        return None
+    words = len(re.findall(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)*", text))
+    switches = sum(a.get('speaker') != b.get('speaker') for a, b in zip(lines, lines[1:]))
+    return cjk / 4.6 + words / 2.8 + switches * 0.25 + 0.4
+
+
 def check_dialogue_capacity(segment, index, language=None, duration=None, revision=None, *, require_fill=True):
     """Check the spoken script against the requested or quoted video duration."""
     lines = segment.get('dialogue') or []
@@ -176,6 +192,28 @@ def check_dialogue_capacity(segment, index, language=None, duration=None, revisi
     if not lines or type(seconds) is not int or not all(
         isinstance(line, dict) and isinstance(line.get('text'), str) for line in lines
     ):
+        return
+    if revision == '92' or segment.get('writing_policy_revision') == '92':
+        from store_storyboard import quoted92
+        if quoted92(segment) and seconds == segment.get('duration_seconds', segment.get('planned_seconds')):
+            # A matching receipt may predate the NFKC budget. Preserve the old fit.
+            text = ' '.join(line['text'] for line in lines)
+            han = len(re.findall(r'[\u3400-\u9fff]', text))
+            words = len(re.findall(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)*", text))
+            turns = sum(a.get('speaker') != b.get('speaker') for a,b in zip(lines, lines[1:]))
+            if seconds >= 10 and han/4.6 + words/2.8 + turns*0.25 + 0.4 <= seconds - 1:
+                return
+        shots = segment.get('storyboard')
+        if isinstance(shots, list) and shots:
+            last = next((s for s in reversed(shots) if isinstance(s, dict) and s.get('dialogue_indexes')), None)
+            if last and type(last.get('end_seconds')) in (int, float):
+                seconds = min(seconds, last['end_seconds'])
+        required = dialogue_seconds92(lines, language)
+        if required is not None and required > seconds + 1e-9:
+            first = next(n for n in range(1, len(lines) + 1)
+                         if (dialogue_seconds92(lines[:n], language) or 0) > seconds + 1e-9)
+            raise ValueError(f'FILM_DIALOGUE_OVER_CAPACITY: segment {index}, line {first}, '
+                             f'needs {required:.3f}s, available {seconds}s, over {required-seconds:.3f}s')
         return
     spoken = ' '.join(line['text'] for line in lines)
     cjk = len(re.findall(r'[\u3400-\u9fff]', spoken))

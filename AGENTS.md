@@ -1,6 +1,10 @@
 # ThinkNova 视频制作工具包 / Film toolkit
 
-3.1.87 新会话先按当前项目运行 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue`，列出各稿状态，再按返回结果选择，不按文件先后接稿。明确另写或写明天的用 `--intent new` 和全新目录，保留旧稿。停稿不要求原任务号。同级多选请店主选。工作清单不授权生成。
+**3.1.88 普通剧情新稿先读 workflow/writing93.md 和 workflow/source-review93.md。** 写稿、生成、交付三阶段各用 film-handoff 留任务号、已用积分与下一步（writing/generation/assembly），可在同一会话继续；新会话只读交接、必要资料和 film-resume 回执。先 film-worklist，优先回查在制单，只接匹配的定稿，不续 stopped。第 1 段先看片再报后续段；缺证只能预览，不能代签。发布另行确认，仅用客户机 Ego Lite。
+
+New ordinary drama: read workflow/writing93.md and workflow/source-review93.md first. Save three stage handoffs; switching chats is optional. Resume the correct active run, never a stopped draft. Review clip one before requesting more. No delivery on missing evidence or automatic posting.
+
+3.1.88 新会话先按当前项目运行 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue`，列出各稿状态，再按返回结果选择，不按文件先后接稿。明确另写或写明天的用 `--intent new` 和全新目录，保留旧稿。停稿不要求原任务号。同级多选请店主选。工作清单不授权生成。
 Start each session with film-worklist for the current project. Check ongoing jobs first, then finalized drafts. Never resume stopped drafts by default. For new stories choose a fresh path; never resubmit an uncertain task.
 
 普通门店剧情新稿：阅读 workflow/materials.md、workflow/writing93.md 和 workflow/source-review93.md。只用本次有效规则，不把已停用的旧模板再贴回。先核资料出处，再做七稿语义对照及四项检查；拼片前亲看并听原片。失败时保留原件，不额外收费补拍，不自动发布。

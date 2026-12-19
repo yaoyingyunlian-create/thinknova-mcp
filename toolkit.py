@@ -155,8 +155,8 @@ def film_review(job_path, recheck=False, existing=False):
     resolve_film_profile(job)
     from quality_policy import check_film_audio_inputs, thermal_review_decision, thermal_review_failure
     check_film_audio_inputs({**job, 'film': True})
-    from source_review93 import verify
-    review93 = verify(job, job_path.parent)
+    from source_review93 import verify, verify_delivery
+    review93 = None if existing else verify(job, job_path.parent)
     if recheck or existing:
         for index, clip in enumerate(job.get('clips', []), 1):
             if not isinstance(clip, dict) or not isinstance(clip.get('shot_review'), dict) or clip['shot_review'].get('scope') != 'thermal':
@@ -211,6 +211,8 @@ def film_review(job_path, recheck=False, existing=False):
     digest = sha256(video)
     if receipt.get('machine_check') != 'pass' or receipt.get('sha256') != digest:
         raise ValueError('FILM_REVIEW_RECEIPT_INVALID')
+    if existing:
+        review93 = verify_delivery(job, job_path.parent, receipt, video)
     if receipt.get('source_review93_sha256') != review93:
         raise ValueError('FILM_SOURCE_REVIEW_93_REQUIRED: render with current source review')
     from quality_policy import check_playback_receipt
@@ -365,7 +367,7 @@ def prepare_video_tail(source: Path, output: Path, min_edge: int = 256, max_edge
 
 
 local_tools = {
-    'film-source-review': 'source_review93',
+    'film-source-review': 'source_review93', 'film-review-audit': 'film_review_audit',
     'film-index': 'film_index', 'film-handoff': 'film_handoff', 'film-worklist': 'film_worklist',
     'film-resume': 'film_handoff', 'film-cost-report': 'film_cost',
 }
@@ -751,6 +753,12 @@ def main(oauth_get_result=None) -> int:
             if args.quote_segment is None:
                 try:
                     result['video_quote_fields'] = quote_fields(draft, run_id)
+                    from film_review_audit import check_first_segment
+                    try:
+                        check_first_segment(draft, job_path.parent)
+                    except (ValueError, OSError):
+                        result['video_quote_fields'] = result['video_quote_fields'][:1]
+                        result['next_action'] = 'review_first_segment_before_quoting_more'
                 except ValueError as exc:
                     result.update(status='blocked', error=str(exc))
         if result.get('status') == 'ready' and (args.quote_segment is not None or args.quote_input or args.quote_response):
@@ -762,6 +770,9 @@ def main(oauth_get_result=None) -> int:
                 fields = quote_fields(draft, run_id)
                 if not 1 <= args.quote_segment <= len(fields):
                     raise ValueError('FILM_QUOTE_SEGMENT_INVALID')
+                if args.quote_segment > 1 and not args.quote_response:
+                    from film_review_audit import check_first_segment
+                    check_first_segment(draft, job_path.parent)
                 inputs = json.loads(args.quote_input.read_text(encoding='utf-8-sig')) if args.quote_input else {}
                 request = video_request(draft, fields[args.quote_segment-1], inputs)
                 if materials is not None:
@@ -891,7 +902,10 @@ def main(oauth_get_result=None) -> int:
             print(json.dumps(result, ensure_ascii=False))
             return 0
         except (OSError, ValueError, LocalStateBusy):
-            print('{"error":"FILM_EVENTS_UNAVAILABLE"}')
+            failure = dict(error='FILM_EVENTS_UNAVAILABLE')
+            if not args.job.parent.is_dir():
+                failure.update(missing_path=str(args.job.parent), next_action='verify_or_create_job_directory')
+            print(json.dumps(failure, ensure_ascii=False))
             return 2
     if args.command == "film":
         try:
@@ -899,15 +913,22 @@ def main(oauth_get_result=None) -> int:
         except LocalStateBusy:
             result = {'status': 'blocked', 'error': 'FILM_RUN_BUSY'}
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
-            result = {'status': 'blocked', 'delivery_status': 'technical_fix_required',
-                      'error': str(exc) if isinstance(exc, ValueError) else 'FILM_REVIEW_PREPARATION_FAILED'}
+            error = str(exc) if isinstance(exc, ValueError) else 'FILM_REVIEW_PREPARATION_FAILED'
+            result = {'status': 'blocked', 'delivery_status': 'technical_fix_required', 'error': error}
+            if error.partition(':')[0] == 'FILM_SOURCE_REVIEW_93_REQUIRED':
+                result.update(delivery_status='review_required', error='FILM_SOURCE_REVIEW_93_REQUIRED',
+                              review_reason=error.partition(':')[2].strip() or 'source_review93 missing',
+                              next_action='film-source-review',
+                              command=['python', '.thinknova-run.py', 'film-source-review', str(args.job)],
+                              after_review=['python', '.thinknova-run.py', 'film', str(args.job), '--recheck'],
+                              allow_delivery=False, allow_publish=False, creates_task=False)
         from film_recovery import film_run_id, pending_events, record_external_event
         job_path = args.job.resolve()
         try:
             result['run_id'] = film_run_id(job_path)
             if result.get('delivery_status') == 'delivered':
                 record_external_event(ROOT, job_path, 'delivery', 'passed', 'FILM_DELIVERED', fingerprint=result['sha256'])
-            elif not result.pop('failure_recorded', False):
+            elif result.get('delivery_status') != 'review_required' and not result.pop('failure_recorded', False):
                 code = str(result.get('error', '')).split(':', 1)[0]
                 safe_code = code if re.fullmatch(r'[A-Z0-9_]{2,64}', code) else 'FILM_REVIEW_PREPARATION_FAILED'
                 record_external_event(ROOT, job_path, 'recheck' if args.recheck else 'quality', 'failed', safe_code)

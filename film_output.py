@@ -38,6 +38,10 @@ def summary(raw, code):
     info = {'exit_code': code}
     if not isinstance(result, dict):
         return dict(info, status='unparsed', next_action='inspect_local_output')
+    if result.get('error') == 'FILM_SOURCE_REVIEW_93_REQUIRED':
+        for key in ('command', 'after_review', 'review_reason'):
+            if key in result:
+                info[key] = result[key]
     for key in FIELDS:
         item = result.get(key)
         if isinstance(item, (bool, int, float, str)):

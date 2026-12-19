@@ -4,6 +4,27 @@ import math
 import re
 from quality_policy import EXP_SCRIPT, experimental_store
 
+WRITING_SECONDS = (6, 7, 8, 9, 10, 15)
+
+
+def writing_seconds(source):
+    options = source.get('supported_options')
+    if not isinstance(options, dict) or 'duration_seconds' not in options:
+        return WRITING_SECONDS
+    values = options['duration_seconds']
+    if not isinstance(values, list):
+        return ()
+    return tuple(n for n in WRITING_SECONDS if any(type(v) is int and v == n for v in values))
+
+
+def quoted92(clip):
+    quote = clip.get('generation_quote')
+    if not isinstance(quote, dict) or quote.get('writing_policy_revision') != '92':
+        return False
+    spec = quote.get('configured_video_specification') or quote.get('specification') or quote
+    return (isinstance(spec, dict) and type(spec.get('duration_seconds')) is int
+            and spec['duration_seconds'] == clip.get('duration_seconds', clip.get('planned_seconds')))
+
 
 
 def _error(field, segment=None, shot=None):
@@ -53,6 +74,7 @@ def resolve_film_profile(job):
 
 
 def validate_segment(clip, segment, language, duration=15):
+    flexible = clip.get('writing_policy_revision') == '92'
     shots = clip.get('storyboard')
     lines = clip.get('dialogue')
     if (clip.get('planned_seconds') != duration or not isinstance(shots, list) or not 1 <= len(shots) <= 15
@@ -62,7 +84,7 @@ def validate_segment(clip, segment, language, duration=15):
         if not isinstance(line, dict) or any(not isinstance(line.get(k), str) or not line[k].strip()
                                             for k in ('speaker', 'text')):
             _error('dialogue', segment)
-        if language == 'zh' and len(re.findall(r'[\u3400-\u9fff]', line['text'])) > 16:
+        if not flexible and language == 'zh' and len(re.findall(r'[\u3400-\u9fff]', line['text'])) > 16:
             _error('dialogue', segment)
     cursor = 0
     next_line = 1
@@ -84,6 +106,10 @@ def validate_segment(clip, segment, language, duration=15):
         cursor = end
     if abs(cursor - duration) > 0.001 or next_line != len(lines) + 1:
         _error('storyboard', segment)
+    if flexible:
+        from store_film import check_dialogue_capacity
+        check_dialogue_capacity(clip, segment, language, duration=duration, revision='92')
+        return
     text = ' '.join(line['text'] for line in lines)
     cjk = len(re.findall(r'[\u3400-\u9fff]', text))
     if language in ('zh', 'en', None, '') or cjk:
@@ -130,7 +156,8 @@ def validate_film(clips, language, reversals, *, experimental=False):
             _error('storyboard', index)
         if current:
             seconds = clip.get('duration_seconds', clip.get('planned_seconds'))
-            if experimental or clip.get('writing_policy_revision') != '92' or type(seconds) is not int or not 10 <= seconds <= 15:
+            if (experimental or clip.get('writing_policy_revision') != '92' or type(seconds) is not int
+                    or not (seconds in WRITING_SECONDS or quoted92(clip) and 10 <= seconds <= 15)):
                 _error('duration', index)
             validate_segment(clip, index, language, duration=seconds)
         elif experimental:

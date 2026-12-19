@@ -101,6 +101,26 @@ class WaitTests(unittest.TestCase):
             self.assertEqual(self.client.tool.call_count, 7 if interval == 20 else 6)
             self.assertLessEqual(self.client.tool.call_count * 2, old)
 
+    def test_recovery_not_rate_limit(self):
+        w = self.waiter()
+        w.record('img', dict(status='processing', poll_after_seconds=30))
+        self.assertEqual(w.delay('img'), 30)
+        w.record('img', dict(status='processing', next_action='poll',
+                             poll_after_seconds=3587, retry_after_seconds=3587))
+        self.assertEqual(w.delay('img'), 60)
+        self.client.tool.return_value = {'tasks': [{'task_no':'img', 'status':'succeeded'}]}
+        self.assertEqual(w.check_now('img')['status'], 'succeeded')
+        self.assertEqual(self.client.tool.call_count, 1)
+        self.client.tool.return_value = {'retry_after_seconds': 3587}
+        w.query(['limit'])
+        atomic(w.path, w.schedule)
+        self.assertEqual(self.waiter().check_now('limit')['retry_after_seconds'], 3587)
+        self.assertEqual(self.client.tool.call_count, 2)
+        atomic(w.path, {'old': {'next': 3587, 'errors': 0}})
+        self.assertEqual(self.waiter().delay('old'), 60)
+        self.advance(50)
+        self.assertEqual(self.waiter().delay('old'), 10)
+
     def test_restart_only_queries_due_tasks(self):
         self.client.tool.side_effect = [
             {'tasks': [{'task_no': 'b', 'status': 'processing', 'poll_after_seconds': 500},

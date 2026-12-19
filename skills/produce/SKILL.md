@@ -5,6 +5,10 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+**3.1.88 普通剧情新稿先读 workflow/writing93.md 和 workflow/source-review93.md。** 写稿、生成、交付三阶段各用 film-handoff 留任务号、已用积分与下一步（writing/generation/assembly），可在同一会话继续；新会话只读交接、必要资料和 film-resume 回执。先 film-worklist，优先回查在制单，只接匹配的定稿，不续 stopped。第 1 段先看片再报后续段；缺证只能预览，不能代签。发布另行确认，仅用客户机 Ego Lite。
+
+New ordinary drama: read workflow/writing93.md and workflow/source-review93.md first. Save three stage handoffs; switching chats is optional. Resume the correct active run, never a stopped draft. Review clip one before requesting more. No delivery on missing evidence or automatic posting.
+
 明确选择 film_form=music_brand 时先读[音乐品牌片](../../rules/music-brand.md)。该模式不套用下文的对白、反转、口播和对白字幕要求。项目分类、隐私、原片和预算规则保留。
 赛事无对白概念片在单片 JOB 保留 shop_profile.category=event_promo、film_form=music_brand，明确设置 event_profile.footage_mode=concept。允许比赛段全部新生成，检查赛场全景和设计的关键回合。跳过下文真实场馆、当天实况及喊名要求，文案注明概念演绎。真实品牌、赛事事实和报名依据仍须核对。未选概念模式沿用原要求。
 For an event_promo music_brand concept set event_profile.footage_mode=concept in the local job only. Use a generated arena reveal and staged play instead of documented venue, live action or spoken name. Label the concept in copy and verify brand, event and registration claims.
@@ -20,18 +24,18 @@ Use materials placed in the current project's knowledge and asset libraries dire
 
 ## 新稿按步骤写 / Guided writing
 
-3.1.87 新会话先用 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue` 查看本项目，先回查在制单，再接定稿，同级多稿让用户选择；停稿不挡路。明确另写用 `--intent new`，换新目录。Check the project worklist first; never restart paid work.
+3.1.88 新会话先用 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue` 查看本项目，先回查在制单，再接定稿，同级多稿让用户选择；停稿不挡路。明确另写用 `--intent new`，换新目录。Check the project worklist first; never restart paid work.
 
-新门店剧情片在策略 92 上应用本地检查 93 和独立审稿 94。先按 workflow/materials.md 分析资料；按 workflow/writing93.md 对照最近七条定稿（含失败），三格同义必须改稿，不以字面不同放行；按 workflow/source-review93.md 复核每段原片，未过不发布。以下三条由头检查只是初筛。
+新门店剧情片在策略 92 上应用本地检查 93 和独立审稿 95。先按 workflow/materials.md 分析资料；按 workflow/writing93.md 对照最近七条定稿（含失败），三格同义必须改稿，不以字面不同放行；按 workflow/source-review93.md 复核每段原片，未过不发布。以下三条由头检查只是初筛。
 New standard stories: follow workflow/materials.md, workflow/writing93.md and workflow/source-review93.md. Compare seven finalized stories including failed ones. Exact text checks alone are insufficient.
 
 普通门店新稿使用 `rules/writing-v03.json`（编剧 92、质量 91、分镜 81）。先建只有资料与项目标识的 JOB，不套用旧稿的 segments、writing_version 或回执。用本次运行号调用 get_content_rules(project_key,film_run_id)，执行 python film_rule_check.py snapshot JOB.json RULES.json --project-key KEY；核对返回的 writing_policy_revision="92" 和 writing_policy_digest。缺失或变更时停在规则复核，不自行补摘要或退回旧报价。已开写旧稿、活动、实验和音乐沿用原规则。
 
 从项目启动器运行 `python .thinknova-run.py film-writing JOB.json`，仅读取返回的当前步骤。在 JOB 填好返回的字段，再执行同一命令加 `--complete N`。缺项按返回字段修正；重新运行从最早变动的步骤继续。第 3 步的时事检查用 `topic_hook_check={source,used:false,reason}`，实际借卡时填 `used:true,card_id,valid_until`。第 6 步用 film-review-context、film-review-template 做独立对账，再运行 film-preflight。客户主动要求平实介绍时记录原话 customer_intro_request，明确使用 shop。赛事使用 shop_profile.category=event_promo。开场池与示例维护在 `rules/writing-openings.json`，示例字段为 type、concern、setup、payoff。
 
-首秒拍麻烦，默认荒诞怪规矩，不适合则用生活误会并说明理由。至少三次可见升级，产品实际作用破局，结尾再反转。两人以上，卖点配动作自然回应两三次；健康类不夸张效果。遇 WRITING_REVISE_ONCE 由编剧助手按照缺口改一次再交第 4 步；仍缺则保留警告、独立审稿，不无限改。避开最近三条已交付的同一由头。以实际支持的 10–15 秒逐段规划，10–12 秒 3–4 句，13–15 秒 4–5 句，每句一镜。三至四段，1.25 倍后目标 30–40 秒。后文旧稿固定 15 秒和旧卖点次数不适用于 92。
+首秒拍麻烦，默认荒诞怪规矩，不适合则用生活误会并说明理由。至少三次可见升级，产品实际作用破局，结尾再反转。两人以上，卖点配动作自然回应两三次；健康类不夸张效果。遇 WRITING_REVISE_ONCE 由编剧助手按照缺口改一次再交第 4 步；仍缺则保留警告、独立审稿，不无限改。避开最近三条已交付的同一由头。按模型实际支持选 6/7/8/9/10/15 秒，不固定句数，每句一镜。三至四段，1.25 倍后目标 30–40 秒。后文旧稿固定 15 秒和旧卖点次数不适用于 92。
 
-For ordinary new work start a fresh JOB with project facts, fetch get_content_rules for this project and run, and save the rule snapshot. Require writing revision 92 and its returned digest. Never downgrade or fabricate it. Show trouble immediately, escalate an absurd premise three times (or justify a believable misunderstanding), demonstrate the product with two speakers and 2–3 benefit replies, then twist again. Revise a missing premise once and retain warnings. Use supported 10–15s clips, 3–4 paired lines/shots up to 12s and 4–5 otherwise. Older fixed-length guidance applies only to legacy drafts.
+For ordinary new work start a fresh JOB with project facts, fetch get_content_rules for this project and run, and save the rule snapshot. Require writing revision 92 and its returned digest. Never downgrade or fabricate it. Show trouble immediately, escalate an absurd premise three times (or justify a believable misunderstanding), demonstrate the product with two speakers and 2–3 benefit replies, then twist again. Revise a missing premise once and retain warnings. Choose supported 6/7/8/9/10/15s clips. Pair lines and shots by speaking time, not a fixed count. Older fixed-length guidance applies only to legacy drafts.
 
 For new drafts run film-writing one stage at a time, saving the requested fields in JOB before --complete N. Use the returned selection. For confirmed straightforward introductions follow the customer's instructions. Event promos use the event pool and no absurd element.
 
