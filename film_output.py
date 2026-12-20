@@ -9,7 +9,7 @@ import tempfile
 import time
 
 
-SUMMARY_COMMANDS = {'film', 'film-writing', 'film-preflight', 'film-index',
+SUMMARY_COMMANDS = {'film', 'film-writing', 'film-preflight', 'film-index', 'film-source-review',
                     'film-events', 'prepare-reference', 'doctor', 'verify'}
 FIELDS = ('status', 'stage', 'step', 'run_id', 'task_no', 'delivery_status',
           'ready', 'blocked', 'passed', 'ok', 'count', 'total', 'changed',
@@ -39,6 +39,10 @@ def summary(raw, code):
     info = {'exit_code': code}
     if not isinstance(result, dict):
         return dict(info, status='unparsed', next_action='inspect_local_output')
+    if 'contact_sheet_paths' in result:
+        for key in ('contact_sheet_paths', 'history_action', 'review_steps', 'samples', 'segment'):
+            if key in result:
+                info[key] = result[key]
     if result.get('error') == 'FILM_SOURCE_REVIEW_93_REQUIRED':
         for key in ('command', 'after_review', 'review_reason'):
             if key in result:
@@ -106,7 +110,8 @@ def run_cli(main):
     if compact:
         info = summary(response, code)
         if info['status'] != 'unparsed' and 'details_error' not in info:
-            response = json.dumps(info, ensure_ascii=False) + '\n'
+            # Legacy Windows pipes can fail after sampling on localized paths.
+            response = json.dumps(info, ensure_ascii=cmd == 'film-source-review') + '\n'
     sys.stdout.write(response)
     if metrics and cmd != 'film-cost-report':
         from film_cost import record

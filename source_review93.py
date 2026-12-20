@@ -4,6 +4,8 @@ import bisect
 import hashlib
 import json
 import math
+import os
+import secrets
 from pathlib import Path
 import subprocess
 import tempfile
@@ -55,6 +57,8 @@ def _history(job, base):
     conflict = bool(raw and (not filled(run) or raw.get('film_run_id') != run
                              or raw.get('project_key') != project or 'history_status' not in raw))
     ref = raw.get('previous')
+    if raw.get('history_reason') in ('video_scope_conflict', 'delivery_binding_invalid'):
+        conflict = True
     if status == 'has_history':
         conflict |= (not isinstance(ref, dict) or not filled(ref.get('run_id'))
                      or ref.get('run_id') == run or not prior or ref.get('film_sha256') != prior['sha256'])
@@ -129,6 +133,12 @@ def _sample(job, base, folder):
         row['evidence_sha256'] = digest(row)
         row['checks'] = {k: dict(status='pending', evidence='') for k in CHECKS}
         row['checks']['audio_video_sync']['method'] = 'pending'
+        raw = job.get('film_history') or {}
+        if (history['decision'] == 'first_film' and history['history_status'] == 'first_film'
+                and raw.get('history_reason') == 'current_video_only'
+                and not job.get('owner_first_film93')):
+            row['checks']['previous_similarity'] = dict(
+                status='first_film', evidence='get_film_history:current_video_only:' + history['binding_sha256'])
         rows.append(row)
     # Padded tiles keep portrait and landscape sources comparable, in report order.
     media(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-start_number', '1', '-i', str(folder / '%06d.png'),
@@ -147,6 +157,8 @@ def preview(job, base, folder=None):
         with tempfile.TemporaryDirectory(dir=base, prefix='review93-') as tmp:
             return _sample(job, base, Path(tmp))
     except (KeyError, ValueError, OSError, TypeError, OverflowError, AttributeError) as exc:
+        if isinstance(exc, PermissionError) and folder is not None:
+            raise
         if str(exc).startswith(ERROR):
             raise
         raise ValueError(ERROR + ': invalid local source or evidence') from None
@@ -354,27 +366,76 @@ def transcript_drafts(job, report, base, folder):
     return results
 
 
+def review_directory(base):
+    # Persistent Windows evidence must inherit the workspace ACL, unlike scratch files.
+    folder = base / ('review93-' + secrets.token_hex(12))
+    folder.mkdir(mode=0o777 if os.name == 'nt' else 0o700, exist_ok=False)
+    return folder
+
+
+def sheet_paths(report, folder):
+    paths = []
+    for sheet in report['contact_sheets']:
+        path = folder / sheet['name']
+        require(sha256(path) == sheet['sha256'], 'contact sheet changed')
+        media(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', str(path),
+               '-frames:v', '1', '-f', 'null', '-'], files=True)
+        paths.append(str(path))
+    require(paths, 'no contact sheets')
+    return paths
+
+
 def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument('job', type=Path)
     parser.add_argument('--transcribe', action='store_true', help='Prepare local ASR drafts; no automatic approval')
     args = parser.parse_args(argv)
     path = args.job.resolve()
-    job = json.loads(path.read_text(encoding='utf-8-sig'))
-    require(isinstance(job, dict) and writing93(job))
-    folder = Path(tempfile.mkdtemp(prefix='review93-', dir=path.parent))
-    report = preview(job, path.parent, folder)
-    drafts = transcript_drafts(job, report, path.parent, folder) if args.transcribe else []
+    stage = 'job'
+    try:
+        job = json.loads(path.read_text(encoding='utf-8-sig'))
+        require(isinstance(job, dict) and writing93(job))
+        stage = 'directory'
+        folder = review_directory(path.parent)
+        stage = 'sampling'
+        report = preview(job, path.parent, folder)
+        stage = 'contact_sheets'
+        paths = sheet_paths(report, folder)
+        stage = 'transcription'
+        drafts = transcript_drafts(job, report, path.parent, folder) if args.transcribe else []
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
+        code, action = {
+            'job': ('FILM_REVIEW_INPUT_INVALID', 'check_job_and_source_paths'),
+            'directory': ('FILM_REVIEW_DIRECTORY_FAILED', 'check_workspace_write_access'),
+            'sampling': ('FILM_REVIEW_SAMPLING_FAILED', 'check_original_media_and_ffmpeg'),
+            'contact_sheets': ('FILM_CONTACT_SHEET_INVALID', 'resample_original_media'),
+            'transcription': ('FILM_TRANSCRIPT_FAILED', 'check_local_transcript_files'),
+        }[stage]
+        if isinstance(exc, PermissionError):
+            code, action = 'FILM_REVIEW_ACCESS_DENIED', 'check_workspace_access_and_resample'
+        print(json.dumps(dict(status='blocked', stage=stage, error=code, next_action=action,
+                              allow_delivery=False, allow_publish=False, preview_only=True)))
+        return 2
     history = report['history']
     history_action = {'compare': 'compare_previous_video', 'first_film': 'verify_first_film_evidence',
                       'conflict': 'resolve_history_conflict', 'unknown': 'provide_previous_or_owner_confirmation'}
     if not job.get('film_history'):
         history_action['unknown'] = 'get_film_history'
-    print(json.dumps(dict(status='review_required', preview_only=True, allow_delivery=False, allow_publish=False,
+    if report['clips'][0]['checks']['previous_similarity']['status'] == 'first_film':
+        history_action['first_film'] = 'first_film_confirmed'
+    failure = next((d for d in drafts if d['status'] == 'blocked'), None)
+    state = dict(status='review_required', stage='contact_sheets', next_action='review_contact_sheets',
+                 message='联系表待审：请跨段对照人物，并逐段核验原片与声音。仅供预览，不可交付或发布。')
+    if failure:
+        state.update(status='blocked', stage='transcription', error='FILM_TRANSCRIPT_FAILED',
+                     asr_reason=failure['asr_reason'], next_action=failure['next_action'],
+                     segment=failure['segment'], message='转写未完成，请按提示复查原片。')
+    print(json.dumps(dict(**state, preview_only=True, allow_delivery=False, allow_publish=False,
                           history_action=history_action[history['decision']],
                           history_request=dict(project_key=job['project_key'], film_run_id=job.get('film_run_id')),
-                          next_action='review_contact_sheets', contact_sheets=report['contact_sheets'],
-                          message='联系表待审：请跨段对照人物，并逐段核验原片与声音。仅供预览，不可交付或发布。',
+                          contact_sheet_paths=paths, contact_sheets=report['contact_sheets'],
+                          review_steps=['open_contact_sheet_paths', 'verify_speakers_frames_and_transcript_then_hash',
+                                        'resolve_history_and_complete_clip_checks', 'recheck_original_job'],
                           samples=str(folder), source_review93=report, transcript_drafts=drafts),
-                     ensure_ascii=False))
-    return 0
+                     ensure_ascii=True))
+    return 2 if failure else 0

@@ -253,6 +253,10 @@ class WorkspaceVerificationTests(unittest.TestCase):
         with patch.object(subprocess, 'run', side_effect=[result, subprocess.CompletedProcess([], 0)]) as run:
             self.assertEqual(workspace_launcher.dispatch(self.workspace, ['film']), 0)
             self.assertEqual(run.call_count, 2)
+        for exit_code in (0, 1, 2):
+            with patch.object(subprocess, 'run', side_effect=[result, subprocess.CompletedProcess([], exit_code)]):
+                self.assertEqual(workspace_launcher.dispatch(
+                    self.workspace, ['film-source-review', 'job.json', '--compact']), exit_code)
         with patch.object(subprocess, 'run', return_value=result) as run, contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, 'REMOTE_UNKNOWN'):
                 workspace_launcher.dispatch(self.workspace, ['check-update'])

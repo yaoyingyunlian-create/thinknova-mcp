@@ -4,6 +4,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import contextlib
+import io
+import os
 
 import quality91
 import source_review93 as review
@@ -35,6 +39,52 @@ class SourceReview(unittest.TestCase):
                         dict(film_form='music_brand'), dict(story_narrative=True),
                         dict(script_rules_revision='81-exp1', quality_policy_revision='91-exp1')]:
             self.assertIsNone(review.verify({**self.job, **changes}, self.base))
+
+    def test_workspace_evidence_and_first_film(self):
+        folder = self.base / '原片 复核'
+        folder.mkdir()
+        job = folder / 'job.json'
+        self.job['clips'][0]['file'] = str(self.source)
+        self.job['film_history']['history_reason'] = 'current_video_only'
+        job.write_text(json.dumps(self.job), encoding='utf8')
+        seen = set()
+        for args in ([], ['--compact']):
+            result = subprocess.run([sys.executable, '-X', 'utf8', 'toolkit.py', 'film-source-review',
+                                     str(job), *args], env=dict(os.environ, PYTHONIOENCODING='cp1252',
+                                                               THINKNOVA_DISPATCHED_TOOLKIT=str(Path.cwd())),
+                                    capture_output=True, encoding='utf8', check=True)
+            data = json.loads(result.stdout)
+            self.assertEqual(data['history_action'], 'first_film_confirmed')
+            self.assertFalse(data['allow_delivery'])
+            self.assertNotIn('asr_reason', data)
+            sheet = Path(data['contact_sheet_paths'][0])
+            self.assertEqual(sheet.parent.parent, folder)
+            self.assertNotIn(sheet, seen)
+            seen.add(sheet)
+            self.assertTrue(sheet.read_bytes().startswith(b'\xff\xd8'))
+            if not args:
+                checks = data['source_review93']['clips'][0]['checks']
+                self.assertEqual(checks['previous_similarity']['status'], 'first_film')
+                self.assertEqual(checks['audio_video_sync']['status'], 'pending')
+        self.job['film_history'].update(history_status='unknown', history_reason='video_scope_conflict')
+        self.job['owner_first_film93'] = dict(confirmed=True, evidence='old', project_key='shop')
+        self.assertEqual(review._history(self.job, folder)[0]['decision'], 'conflict')
+
+    def test_review_failures(self):
+        for function, failure, code in [
+                ('review_directory', PermissionError(), 'FILM_REVIEW_ACCESS_DENIED'),
+                ('preview', ValueError(), 'FILM_REVIEW_SAMPLING_FAILED'),
+                ('sheet_paths', ValueError(), 'FILM_CONTACT_SHEET_INVALID')]:
+            out = io.StringIO()
+            with patch.object(review, function, side_effect=failure), contextlib.redirect_stdout(out):
+                self.assertEqual(review.main([str(self.path)]), 2)
+            data = json.loads(out.getvalue())
+            self.assertEqual(data['error'], code)
+            self.assertNotIn('asr_reason', data)
+        out = io.StringIO()
+        with patch('render.speech_review.recognize', side_effect=ImportError()), contextlib.redirect_stdout(out):
+            self.assertEqual(review.main([str(self.path), '--transcribe']), 2)
+        self.assertEqual(json.loads(out.getvalue())['asr_reason'], 'component_missing')
 
     def test_gate(self):
         original = sha256(self.source)
