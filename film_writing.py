@@ -8,7 +8,7 @@ from pathlib import Path
 from automation import atomic
 from creative_review import normalize, story_gate
 from local_state import state_lock
-from quality91 import check_structure, form, preflight, sha256, writing93
+from quality91 import check_structure, form, preflight, sha256, writing93, writing94, writing96
 from quality_policy import EXP_QUALITY, experimental_store, require_experiment_rules
 
 RULES = Path(__file__).parent / 'rules'
@@ -18,10 +18,16 @@ def writing_rules(job, *, review_context=False):
     if job.get('writing_policy_revision') == '92':
         rules = read(RULES/'writing-v03.json')
         # Retain the exact original review context for saved drafts.
-        if not review_context or job.get('writing_review_revision') == '95':
+        if not review_context or job.get('writing_review_revision') in ('95', '96'):
             rules[4][2] = rules[4][3]
-        if job.get('writing_review_revision') == '95':
+        if job.get('writing_review_revision') in ('95', '96'):
             rules[5][3] += ' ' + rules[5][4]
+        if writing96(job):
+            rules[3][1] += '; film_type, style, absurdity=none/light/medium/heavy, body_service=true/false'
+            rules[3][2] += ' ' + rules[3][3]
+            rules[4][2] = rules[4][4]
+            rules[5][3] += ' ' + rules[5][5]
+        rules[3] = rules[3][:3]
         rules[4] = rules[4][:3]
         rules[5] = rules[5][:4]
         for row in rules:
@@ -38,7 +44,7 @@ def writing_rules(job, *, review_context=False):
                        '最后靠产品的实际作用破局。First second: show the product and set a rule tied to its benefit. '
                        'Escalate three times; let the product resolve the conflict.')
         rules[4][2] = ('全片5–7段，每段10秒，至少2句、2–3镜。逐镜填时间、景别、动作、声音和台词序号，'
-                       '中文每句最多16字。两人以上。reversals 按全片镜号递增填4条 shot/result：三轮升级、产品破局。'
+                       '按整段时长核算对白，两人以上。reversals 按全片镜号递增填4条 shot/result：三轮升级、产品破局。'
                        '同一卖点三次不同表达，各配可见动作。'
                        '末段说店名、有证据的位置和一个行动，缺位置证据不编造。'
                        'Use 5–7 ten-second segments, each with at least two lines and 2–3 shots. '
@@ -226,7 +232,7 @@ def initialize_policy(job):
                            and r.get('result') for r in reversals))
     if form(job) == 'genre' and not legacy_plan:
         job['writing_checks_revision'] = '93'
-        job['writing_review_revision'] = '95'
+        job.setdefault('writing_review_revision', '96')
 
 
 def bind_snapshot(path, job):
@@ -255,6 +261,13 @@ def bind_snapshot(path, job):
 
 
 def story_summary(story, past, job):
+    if writing96(job):
+        for field in ('film_type', 'style'):
+            required(story.get(field), 'writing_story.' + field)
+        if (type(story.get('body_service')) is not bool
+                or story.get('absurdity') not in ('none', 'light', 'medium', 'heavy')
+                or story['body_service'] and story['absurdity'] == 'heavy'):
+            raise ValueError('WRITING_ABSURDITY_INVALID: body services cannot use heavy')
     mode = story.setdefault('mode', 'absurd')
     if mode not in ('absurd', 'misunderstanding'):
         raise ValueError('WRITING_MODE_INVALID')
@@ -400,6 +413,8 @@ def advance(path, requested):
             if current:
                 for clip in clips:
                     clip.update(writing_policy_revision='92', planned_seconds=clip['duration_seconds'])
+                    if writing96(job):
+                        clip['writing_review_revision'] = '96'
             if music:
                 from music_brand import validate
                 validate(job, path.parent)
@@ -409,7 +424,7 @@ def advance(path, requested):
                     raise ValueError('segments: need 4 or 5 paired lines and shots')
                 for shot in shots:
                     required(shot.get('sound'), 'storyboard.sound')
-                if not current and str(job.get('speech_language','zh')).lower().startswith('zh') and any(len(normalize(line['text'])) > 16 for line in lines):
+                if not current and not experimental_store(job) and str(job.get('speech_language','zh')).lower().startswith('zh') and any(len(normalize(line['text'])) > 16 for line in lines):
                     raise ValueError('dialogue.text: maximum 16 Chinese characters')
             from film_recovery import film_run_id
             job['creative_record'] = dict(work_id=film_run_id(path), date=date.today().isoformat(),
@@ -452,7 +467,7 @@ def guidance(job, count, rules, path=None):
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
     if writing93(job):
         result['writing_checks_revision'] = '93'
-        if job.get('writing_review_revision') in ('94', '95'):
+        if writing94(job):
             result['writing_review_revision'] = job['writing_review_revision']
         if count >= 5 and path is not None:
             result['story_history'] = story_gate(path, job, verify=count == 6)

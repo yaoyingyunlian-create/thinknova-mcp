@@ -332,13 +332,14 @@ def prepare_video_tail(source: Path, output: Path, min_edge: int = 256, max_edge
     if not ffmpeg:
         raise ValueError('REFERENCE_FFMPEG_UNAVAILABLE')
     source_digest = sha256(source)
+    from frame_sync import passthrough
     with tempfile.TemporaryDirectory(prefix='thinknova-tail-') as temp:
         frame = Path(temp) / 'tail.jpg'
         command = [ffmpeg, '-nostdin', '-y', '-hide_banner', '-loglevel', 'info', '-nostats', '-xerror']
         arguments = ['-copyts', '-start_at_zero', '-i', str(source.resolve()), '-map', '0:V:0', '-an',
                      '-vf', 'scale=720:1280:force_original_aspect_ratio=increase:force_divisible_by=2,'
                             'crop=720:1280,setsar=1,showinfo',
-                     '-fps_mode', 'passthrough', '-update', '1', str(frame)]
+                     *passthrough(ffmpeg), '-update', '1', str(frame)]
         try:
             trial = subprocess.run([*command, '-sseof', '-2', *arguments], capture_output=True,
                                    encoding='utf-8', errors='replace', timeout=60)
@@ -463,6 +464,8 @@ def main(oauth_get_result=None) -> int:
     editorial_parser.add_argument("input", type=Path)
     review_template_parser = sub.add_parser('film-review-template', help='Print a draft-bound 90/91 review template; no semantic review')
     review_template_parser.add_argument('job', type=Path)
+    audience = sub.add_parser('film-audience-context', help='Print only visible shots and spoken lines for a fresh AI viewer')
+    audience.add_argument('job', type=Path)
     context_parser = sub.add_parser('film-review-context', help='Print only the 91 draft, necessary facts, restrictions and checklist')
     context_parser.add_argument('job', type=Path)
     publication_check_parser = sub.add_parser('publication-preflight', help='Local 91 copy check before Ego Lite handoff; no upload')
@@ -510,6 +513,18 @@ def main(oauth_get_result=None) -> int:
             return 0
         except (OSError, ValueError) as exc:
             print(json.dumps({'status': 'invalid_topic_input', 'detail': str(exc)}, ensure_ascii=False))
+            return 2
+    if args.command == 'film-audience-context':
+        from film_review_audit import audience_context
+        try:
+            job = json.loads(args.job.read_text(encoding='utf-8-sig'))
+            if not isinstance(job, dict):
+                raise ValueError('FILM_AUDIENCE_JOB_INVALID')
+            print(json.dumps(audience_context(job), ensure_ascii=False))
+            return 0
+        except (OSError, ValueError) as exc:
+            reason = str(exc) if str(exc).startswith('FILM_AUDIENCE_') else 'FILM_AUDIENCE_JOB_INVALID'
+            print(json.dumps(dict(error=reason, next_action='check_job_and_storyboard')))
             return 2
     if args.command in ('film-review-template', 'film-review-context'):
         try:
@@ -1011,6 +1026,7 @@ if __name__ == "__main__":
         'prepare-reference', 'social-profile', 'publication-handoff', 'publication-receipt', 'validate-week',
     }
     workspace_commands.update(local_tools)
+    workspace_commands.add('film-audience-context')
     dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)
     if (len(sys.argv) > 1 and sys.argv[1] in workspace_commands
             and not {'-h', '--help'}.intersection(sys.argv[2:])

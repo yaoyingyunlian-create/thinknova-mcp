@@ -15,7 +15,8 @@ FIELDS = ('status', 'stage', 'step', 'run_id', 'task_no', 'delivery_status',
           'ready', 'blocked', 'passed', 'ok', 'count', 'total', 'changed',
           'next', 'next_action', 'warning', 'missing_path', 'error', 'code', 'reason_code',
           'requires_review', 'manual_review_required', 'needs_review', 'quality_status',
-          'skip_authorization_request', 'diagnostic_status')
+          'skip_authorization_request', 'diagnostic_status', 'asr_reason', 'automatic_recheck_used',
+          'recovery_status', 'preview_only', 'allow_delivery', 'allow_publish')
 
 
 def private_copy(value):

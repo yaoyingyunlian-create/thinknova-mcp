@@ -33,6 +33,14 @@ def _error(field, segment=None, shot=None):
     raise ValueError(f'FILM_81_{field.upper()}_INVALID:{location}')
 
 
+def check_quote96(record, new, count):
+    if record and (new or record.get('writing_review_revision') == '96'):
+        if (not new or record.get('writing_review_revision') != '96'
+                or record.get('writing_policy_revision') != '92'
+                or type(record.get('film_segment_count')) is not int or record['film_segment_count'] != count):
+            _error('quote_revision')
+
+
 def use_quoted_revision(job):
     """A saved receipt can identify either the compatible or the storyboard contract."""
     experimental = experimental_store(job)
@@ -45,6 +53,7 @@ def use_quoted_revision(job):
     if any(not isinstance(record, dict) for record in records):
         _error('quote_revision')
     for record in records:
+        check_quote96(record, job.get('writing_review_revision') == '96', len(clips))
         if record and ('writing_policy_revision' in job or 'writing_policy_revision' in record):
             if (record.get('writing_policy_revision') != '92' or job.get('writing_policy_revision') != '92'
                     or not job.get('writing_policy_digest') or record.get('writing_policy_digest') != job['writing_policy_digest']):
@@ -73,7 +82,7 @@ def resolve_film_profile(job):
         job.update(film=True, film_profile='store_v2')
 
 
-def validate_segment(clip, segment, language, duration=15):
+def validate_segment(clip, segment, language, duration=15, *, experimental=False):
     flexible = clip.get('writing_policy_revision') == '92'
     shots = clip.get('storyboard')
     lines = clip.get('dialogue')
@@ -84,7 +93,7 @@ def validate_segment(clip, segment, language, duration=15):
         if not isinstance(line, dict) or any(not isinstance(line.get(k), str) or not line[k].strip()
                                             for k in ('speaker', 'text')):
             _error('dialogue', segment)
-        if not flexible and language == 'zh' and len(re.findall(r'[\u3400-\u9fff]', line['text'])) > 16:
+        if not flexible and not experimental and language == 'zh' and len(re.findall(r'[\u3400-\u9fff]', line['text'])) > 16:
             _error('dialogue', segment)
     cursor = 0
     next_line = 1
@@ -121,7 +130,7 @@ def validate_segment(clip, segment, language, duration=15):
 
 def validate_experimental_segment(clip, index, language):
     from story_plan import effective_line
-    validate_segment(clip, index, language, duration=10)
+    validate_segment(clip, index, language, duration=10, experimental=True)
     shots = clip['storyboard']
     lines = {effective_line(line['text']) for line in clip['dialogue']}
     pairs = {(effective_line(shot['framing']), effective_line(shot['action'])) for shot in shots}
@@ -145,20 +154,37 @@ def validate_experimental_segment(clip, index, language):
 
 
 def validate_film(clips, language, reversals, *, experimental=False):
-    if not isinstance(clips, list) or len(clips) not in (range(5, 8) if experimental else (3, 4)):
+    if not isinstance(clips, list) or not all(isinstance(c, dict) for c in clips):
+        _error('segments')
+    revisions = []
+    for clip in clips:
+        quote = clip.get('generation_quote')
+        quoted = quote.get('writing_review_revision') if isinstance(quote, dict) else None
+        revisions.append(clip.get('writing_review_revision', quoted))
+        if isinstance(quote, dict):
+            check_quote96(quote, revisions[-1] == '96', len(clips))
+    new = '96' in revisions
+    if new and (experimental or any(v != '96' for v in revisions)):
+        _error('quote_revision')
+    counts = range(5, 8) if experimental else range(3, 13) if new else (3, 4)
+    if len(clips) not in counts:
         _error('segments')
     total = 0
+    source_seconds = 0
     current = any(isinstance(c, dict) and c.get('writing_policy_revision') == '92' for c in clips)
     cast = set()
     last_dialogue_shot = 0
     for index, clip in enumerate(clips, 1):
         if not isinstance(clip, dict):
             _error('storyboard', index)
-        if current:
+        if current or new:
             seconds = clip.get('duration_seconds', clip.get('planned_seconds'))
             if (experimental or clip.get('writing_policy_revision') != '92' or type(seconds) is not int
-                    or not (seconds in WRITING_SECONDS or quoted92(clip) and 10 <= seconds <= 15)):
+                    or not (seconds in WRITING_SECONDS or not new and quoted92(clip) and 10 <= seconds <= 15)):
                 _error('duration', index)
+            source_seconds += seconds
+            if new:
+                clip = dict(clip, writing_review_revision='96')
             validate_segment(clip, index, language, duration=seconds)
         elif experimental:
             validate_experimental_segment(clip, index, language)
@@ -169,7 +195,11 @@ def validate_film(clips, language, reversals, *, experimental=False):
             total += 1
             if shot['dialogue_indexes']:
                 last_dialogue_shot = total
-    if len(cast) < 2:
+    if new and source_seconds > 75:
+        _error('duration')
+    if new and len({c.get('location', '').strip().casefold() for c in clips if isinstance(c.get('location'), str)}) > 3:
+        _error('locations')
+    if len(cast) < 2 or new and len(cast) > 4:
         _error('cast')
     if experimental:
         validate_overlays(clips, duration=10)

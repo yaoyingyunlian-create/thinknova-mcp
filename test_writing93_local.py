@@ -302,13 +302,106 @@ class Writing93Tests(unittest.TestCase):
             initialize_policy(job)
             self.assertFalse(q.writing93(job))
 
-    def test_new95_review_and_missing_evidence(self):
+    def test_saved95_review_and_missing_evidence(self):
+        self.review_case('95')
+
+    def test_new96_review_and_missing_evidence(self):
+        self.review_case('96')
+
+    def test_experimental_saved_context_and_capacity(self):
+        from test_store_exp1 import fixture, reviewed
+        job = fixture()
+        job['writing_version'] = '0.2'
+        job['segments'][0]['dialogue'][0]['text'] = '鞋' * 17
+        reviewed(job)
+        context = q.review_context(job)
+        row = context['writing_rules'][4]
+        self.assertNotIn('16字', row[2])
+        row[2] = row[2].replace('按整段时长核算对白，两人以上。', '中文每句最多16字。两人以上。')
+        job['quality91_review']['independent_context']['sha256'] = q.sha256(context)
+        self.assertEqual(q.review_status(job)['status'], 'ready')
+        job['segments'][0]['dialogue'][0]['text'] = '鞋' * 50
+        with self.assertRaisesRegex(ValueError, 'DIALOGUE_CAPACITY'):
+            q.check_structure(job)
+
+    def test_96_capacity_and_receipt(self):
+        from store_film import check_dialogue_capacity, dialogue_seconds92
+        from store_storyboard import use_quoted_revision
+        lines = [dict(text='甲' * 26)]
+        self.assertAlmostEqual(dialogue_seconds92(lines, 'zh', review96=True), 26 / 4.5 + .25)
+        clip = dict(duration_seconds=6, dialogue=lines, writing_policy_revision='92')
+        check_dialogue_capacity(clip, 1, 'zh')
+        clip['writing_review_revision'] = '96'
+        with self.assertRaisesRegex(ValueError, 'OVER_CAPACITY'):
+            check_dialogue_capacity(clip, 1, 'zh')
+        clip.update(duration_seconds=10, storyboard=[
+            dict(start_seconds=a, end_seconds=b, dialogue_indexes=ids)
+            for a,b,ids in [(0,2,[1]), (2,4,[]), (4,7,[2]), (7,10,[])]])
+        clip['dialogue'] = [dict(text='Ａ'*10), dict(text='乙'*10)]
+        check_dialogue_capacity(clip, 1, 'zh')
+        clip['dialogue'][1]['text'] += '乙'
+        with self.assertRaisesRegex(ValueError, 'OVER_CAPACITY'):
+            check_dialogue_capacity(clip, 1, 'zh')
+        job = dict(self.job, writing_review_revision='96')
+        quote = dict(writing_review_revision='96', writing_policy_revision='92', film_segment_count=3,
+                     writing_policy_digest=job['writing_policy_digest'], duration_seconds=15)
+        job['segments'][0]['generation_quote'] = quote
+        use_quoted_revision(job)
+        q.check_structure(job)
+        for key in ('writing_review_revision', 'film_segment_count'):
+            for value in ([None, 96, '95'] if key == 'writing_review_revision' else [None, 4, '3', 3.0]):
+                bad = dict(quote)
+                if value is None:
+                    del bad[key]
+                else:
+                    bad[key] = value
+                job['segments'][0]['generation_quote'] = bad
+                for validate in (use_quoted_revision, q.check_structure):
+                    with self.assertRaisesRegex(ValueError, 'QUOTE_REVISION'):
+                        validate(job)
+
+    def test_96_segments_and_timing(self):
+        job = dict(self.job, writing_review_revision='96')
+        clips = job['segments']
+        clips.extend(copy.deepcopy(clips[0]) for _ in range(2))
+        q.check_structure(job)
+        clips.append(copy.deepcopy(clips[0]))
+        with self.assertRaisesRegex(ValueError, 'DURATION'):
+            q.check_structure(job)
+        clips.extend(copy.deepcopy(clips[0]) for _ in range(6))
+        for clip in clips:
+            clip.update(duration_seconds=6, planned_seconds=6)
+            for n, shot in enumerate(clip['storyboard']):
+                shot.update(start_seconds=1.5*n, end_seconds=1.5*(n+1))
+                clip['dialogue'][n]['text'] = '鞋' + str(n)
+        q.check_structure(job)
+        with self.assertRaisesRegex(ValueError, 'SEGMENTS'):
+            q.check_structure(dict(job, writing_review_revision='95'))
+        with self.assertRaisesRegex(ValueError, 'SEGMENTS'):
+            q.check_structure(dict(job, segments=clips + clips[:1]))
+        for i in range(4):
+            clips[i]['location'] = str(i)
+        with self.assertRaisesRegex(ValueError, 'LOCATIONS'):
+            q.check_structure(job)
+        for i in range(4):
+            clips[i]['location'] = '店内柜台'
+            clips[i]['dialogue'][0]['speaker'] = str(i)
+        with self.assertRaisesRegex(ValueError, 'CAST'):
+            q.check_structure(job)
+
+    def review_case(self, revision):
         fresh = dict(self.initial)
         initialize_policy(fresh)
-        self.assertTrue(q.writing95(fresh))
+        self.assertTrue(q.writing96(fresh))
         job, proof = self.job, self.proof
-        job.update(writing_review_revision='95')
+        job.update(writing_review_revision=revision)
         clips = job['segments']
+        if revision == '96':
+            job['writing_story'].update(film_type='生活短剧', style='反差喜剧', absurdity='light', body_service=False)
+            middle = clips[1]['storyboard']
+            middle[-1]['end_seconds'] = 13
+            middle.append(dict(middle[-1], start_seconds=13, end_seconds=15,
+                               dialogue_indexes=[], action='顾客瞪着合拢的鞋边'))
         clips[0]['storyboard'][0]['framing'] = '特写'
         last = clips[-1]
         last['dialogue'][0]['text'] = '鞋底已经合上啦！'
@@ -342,15 +435,37 @@ class Writing93Tests(unittest.TestCase):
         standards['silent_epilogue'].update(action=shots[-1]['action'], reason='抬脚动作回应修鞋')
         standards['blind_retelling'].update(trouble='旧鞋突然开胶', discovery='按住鞋边可以合拢',
                                              ending='大家也想修鞋', reason='不懂修鞋也能看懂')
+        if revision == '96':
+            standards['creative_choice'].update(film_type='生活短剧', style='反差喜剧', absurdity='light',
+                                                 body_service=False, reason='日常修鞋适合轻喜剧')
+            standards['reaction'].update(shot=9, action=shots[8]['action'], reason='顾客对修好鞋子感到意外')
+            standards['ending_visual'].update(mode='back_in_store', action=shots[-1]['action'], reason='柜台前顾客排队')
+            standards['two_twists'].update(shots=[8,14], actions=[shots[7]['action'], shots[-1]['action']],
+                                           reason='鞋能修好，排队的人也想修')
+            standards['sharing'].update(recipient='旧鞋开胶的朋友', reason='朋友也不知道可以修鞋')
+            budget = standards['budget']
+            budget.update(video=180, reference_images=20, first_frames=40, retries=60,
+                          authorized_credits=300, authorization_source='fixture', reason='三段视频并预留重出一次')
+            for change in (dict(retries=61), dict(authorized_credits=299), dict(first_frames=None),
+                           dict(authorization_source=''), dict(retries=True)):
+                standards['budget'] = dict(budget, approved=True, **change)
+                self.assertNotEqual(q.review_status(job)['status'], 'ready')
+            standards['budget'] = budget
+            for key in set(standards) - set(q.CHECKS95):
+                value = standards.pop(key)
+                self.assertNotEqual(q.review_status(job)['status'], 'ready', key)
+                standards[key] = value
         result = q.review_status(job)
         self.assertEqual(result['status'], 'ready', result.get('missing_fields'))
-        self.save(dict(self.initial, material_analysis=analysis()))
+        if revision == '95':
+            fresh['writing_review_revision'] = '95'
+        self.save(dict(fresh, material_analysis=analysis()))
         for step in (1, 2, 3):
             advance(self.path, step)
         self.save(dict(read(self.path), writing_story=job['writing_story']))
         advance(self.path, 4)
         self.save(dict(read(self.path), segments=clips, reversals=job['reversals']))
-        self.assertEqual(advance(self.path, 5)['writing_review_revision'], '95')
+        self.assertEqual(advance(self.path, 5)['writing_review_revision'], revision)
         actual = bind(read(self.path))
         current = actual['quality91_review']
         current['checks'] = report['checks']
@@ -358,8 +473,12 @@ class Writing93Tests(unittest.TestCase):
         self.save(actual)
         advance(self.path, 6)
         fields = q.quote_fields(read(self.path), job['film_run_id'])
-        self.assertTrue(all(f['writing_policy_revision'] == '92' and 'writing_review_revision' not in f
+        self.assertTrue(all(f['writing_policy_revision'] == '92' and f['film_segment_count'] == 3
+                            and f.get('writing_review_revision') == ('96' if revision == '96' else None)
                             for f in fields))
+        before = self.path.read_bytes()
+        self.assertIsNone(prepare(self.path))
+        self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(len(q.CHECKS95), 10)
         for key in q.CHECKS95:
             value = standards.pop(key)

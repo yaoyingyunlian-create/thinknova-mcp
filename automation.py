@@ -417,6 +417,13 @@ def verify_generation_quote(tool, args, quote, require_duration=False, dialogue_
                     or quote.get('writing_policy_digest') != args['writing_policy_digest']):
                 raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: writing_policy_revision/digest')
             spec = quote.get('configured_video_specification') or quote.get('specification') or {}
+            if 'writing_review_revision' in args and (
+                    args['writing_review_revision'] != '96' or quote.get('writing_review_revision') != '96'
+                    or type(args.get('film_segment_count')) is not int or not 3 <= args['film_segment_count'] <= 12
+                    or type(quote.get('film_segment_count')) is not int
+                    or quote['film_segment_count'] != args['film_segment_count']
+                    or args.get('duration_seconds') not in (6, 7, 8, 9, 10, 15)):
+                raise RuntimeError('MCP_WRITING_QUOTE_CHANGED: review revision, count or duration')
             if (not isinstance(spec, dict) or type(spec.get('duration_seconds')) is not int
                     or not 6 <= spec['duration_seconds'] <= 15 or spec['duration_seconds'] != args.get('duration_seconds')):
                 raise RuntimeError('MCP_VIDEO_QUOTE_DURATION_MISMATCH')

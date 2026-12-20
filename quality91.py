@@ -51,11 +51,15 @@ def writing93(job):
 
 
 def writing94(job):
-    return writing93(job) and job.get('writing_review_revision') in ('94', '95')
+    return writing93(job) and job.get('writing_review_revision') in ('94', '95', '96')
 
 
 def writing95(job):
-    return writing93(job) and job.get('writing_review_revision') == '95'
+    return writing93(job) and job.get('writing_review_revision') in ('95', '96')
+
+
+def writing96(job):
+    return writing93(job) and job.get('writing_review_revision') == '96'
 
 
 def draft_sha256(job):
@@ -75,7 +79,6 @@ def quote_fields(job, run_id):
     current = job.get('writing_policy_revision') == '92'
     if current:
         bind_policy(job)
-        check_structure(job)
         if not re.fullmatch('[0-9a-f]{32}', str(run_id or '')) or run_id != job.get('film_run_id') or review_status(job)['status'] != 'ready':
             raise ValueError('WRITING_REVIEW_OR_RUN_CHANGED')
     experimental = experimental_store(job)
@@ -90,6 +93,8 @@ def quote_fields(job, run_id):
                   film_form=form(job), writing_draft_sha256=draft_sha256(job))
     if current:
         shared.update(writing_policy_revision='92', writing_policy_digest=job['writing_policy_digest'])
+        if writing96(job):
+            shared['writing_review_revision'] = '96'
     for key in ('project_key', 'continuity_asset_id', 'privacy_requirements'):
         if job.get(key):
             shared[key] = job[key]
@@ -372,7 +377,7 @@ def review_context(job):
 def writing_evidence_template(job):
     if writing94(job):
         return dict(draft_sha256=draft_sha256(job), customer_speaker='', customer_segment=0,
-                    **({'standards': _standards95()} if writing95(job) else {}),
+                    **({'standards': _standards95(job)} if writing95(job) else {}),
                     customer_line=0, customer_request='', customer_is_buyer=None, customer_location='',
                     customer_interaction='', customer_reason='',
                     usage_segment=0, usage_shot=0, usage_action='', usage_object='', usage_result='',
@@ -453,8 +458,8 @@ def _check94(job, report, proof, clips, card, missing, failures):
         missing.append(f'segments[{len(clips)-1}].dialogue: closing_destination 引用店名，closing_reason 解释去哪里做什么')
 
 
-def _standards95():
-    return dict(
+def _standards95(job):
+    standards = dict(
         causal_chain=dict(cause='', solution='', reason=''),
         opening_two_lines=dict(lines=['', ''], reason=''),
         three_new_consequences=dict(results=['', '', ''], actions=['', '', ''], reason=''),
@@ -465,6 +470,18 @@ def _standards95():
         closing_service_place_time=dict(line='', service='', place='', time='', reason=''),
         silent_epilogue=dict(action='', reason=''),
         blind_retelling=dict(trouble='', discovery='', ending='', reason=''))
+    if writing96(job):
+        story = job.get('writing_story') or {}
+        choice = {key: story.get(key) for key in ('film_type', 'style', 'absurdity', 'body_service')}
+        standards.update(
+            creative_choice=dict(choice, reason=''),
+            reaction=dict(shot=0, action='', reason=''),
+            ending_visual=dict(mode='', action='', reason=''),
+            two_twists=dict(shots=[0, 0], actions=['', ''], reason=''),
+            sharing=dict(recipient='', reason=''),
+            budget=dict(video=None, reference_images=None, first_frames=None, retries=None,
+                        authorized_credits=None, authorization_source='', reason=''))
+    return standards
 
 
 def _check95(job, proof, clips, missing, failures):
@@ -559,6 +576,43 @@ def _check95(job, proof, clips, missing, failures):
     answers = [item.get(key) for key in ('trouble', 'discovery', 'ending')]
     require('blind_retelling', all(_reason(a, last) and a not in lines + results for a in answers)
             and len({effective_line(a) for a in answers}) == 3)
+    if not writing96(job):
+        return
+
+    story = job.get('writing_story')
+    story = story if isinstance(story, dict) else {}
+    item = evidence('creative_choice', story.get('synopsis', ''))
+    require('creative_choice', all(filled(item.get(k)) and item[k] == story.get(k)
+                                   for k in ('film_type', 'style', 'absurdity'))
+            and item.get('absurdity') in ('none', 'light', 'medium', 'heavy')
+            and type(item.get('body_service')) is bool and item['body_service'] is story.get('body_service'))
+    if story.get('body_service') is True and story.get('absurdity') == 'heavy':
+        failures.append('writing_story.absurdity: 身体服务不可选重档')
+
+    item = evidence('reaction', '')
+    k = _index(item.get('shot'), shots)
+    require('reaction', k is not None and not shots[k]['dialogue_indexes']
+            and dialogue[0][0] < k + 1 < dialogue[-1][0]
+            and 1.5 - 1e-9 <= ends[k] - starts[k] <= 2 + 1e-9 and item.get('action') == shots[k]['action'])
+    item = evidence('ending_visual', shots[-1]['action'])
+    require('ending_visual', item.get('mode') in ('back_in_store', 'in_use')
+            and item.get('action') == shots[-1]['action'])
+    item = evidence('two_twists', '')
+    twists = item.get('shots')
+    require('two_twists', isinstance(twists, list) and len(twists) == 2
+            and all(_index(n, shots) is not None for n in twists) and twists[0] < twists[1]
+            and item.get('actions') == [shots[n-1]['action'] for n in twists])
+    item = evidence('sharing', '')
+    require('sharing', filled(item.get('recipient')) and item.get('recipient') != item.get('reason'))
+
+    item = evidence('budget', '')
+    costs = [item.get(k) for k in ('video', 'reference_images', 'first_frames', 'retries')]
+    limit = item.get('authorized_credits')
+    if not all(type(n) is int and n >= 0 for n in costs) or costs[0] == 0:
+        require('budget', False)
+    elif (type(limit) is not int or not filled(item.get('authorization_source'))
+          or sum(costs) > min(300, limit)):
+        missing.append('BUDGET_CONFIRMATION_REQUIRED: 核对本人授权及分项总额，不得自批')
 
 
 def check_writing_evidence(job, report, missing, failures=None):
@@ -786,6 +840,9 @@ def check_materials(job, report, missing):
 
 def check_structure(job):
     experimental = experimental_store(job)
+    new = writing96(job)
+    if job.get('writing_review_revision') == '96' and not new:
+        raise ValueError('WRITING_REVIEW_REVISION_INVALID')
     current = job.get('writing_policy_revision') == '92'
     if ('writing_policy_revision' in job and not current) or (current and (
             experimental or form(job) not in ('shop', 'genre') or job.get('story_narrative')
@@ -794,13 +851,14 @@ def check_structure(job):
     duration = 10 if experimental else 15
     minimum = 2 if experimental else 4
     clips = job.get('segments', job.get('clips'))
-    if not isinstance(clips, list) or len(clips) not in (range(5, 8) if experimental else (3, 4)):
+    counts = range(5, 8) if experimental else range(3, 13) if new else (3, 4)
+    if not isinstance(clips, list) or len(clips) not in counts:
         raise ValueError('FILM_QUALITY_SEGMENTS_INVALID')
     mode = form(job)
     if music(job):
         from music_brand import validate
         return validate(job)
-    if mode not in ('shop', 'genre', 'event_promo') or (not experimental and mode == 'genre' and len(clips) != 3 and job.get('writing_version') != '0.2'):
+    if mode not in ('shop', 'genre', 'event_promo') or (not experimental and not new and mode == 'genre' and len(clips) != 3 and job.get('writing_version') != '0.2'):
         raise ValueError('FILM_QUALITY_FORM_INVALID')
     normalized_clips = []
     for clip_index, clip in enumerate(clips, 1):
@@ -809,6 +867,9 @@ def check_structure(job):
         if current:
             duration = clip.get('duration_seconds')
             quote = clip.get('generation_quote')
+            if (new or clip.get('writing_review_revision') == '96') and clip.get(
+                    'writing_review_revision', job.get('writing_review_revision')) != job.get('writing_review_revision'):
+                raise ValueError('WRITING_REVIEW_REVISION_INVALID')
             if quote:
                 supported = (quoted92(clip) and quote.get('writing_policy_digest') == job.get('writing_policy_digest')
                              and duration in range(6, 16))
@@ -844,6 +905,8 @@ def check_structure(job):
         if len(pairs) < minimum:
             raise ValueError('FILM_QUALITY_SHOTS_INVALID')
         normalized_clips.append(dict(clip, planned_seconds=duration, **({'writing_policy_revision':'92'} if current else {})))
+        if new:
+            normalized_clips[-1]['writing_review_revision'] = '96'
     # Existing validator enforces source coverage, dialogue order and real capacity.
     validate_film(normalized_clips, job.get('speech_language'),
                   job.get('reversals'), experimental=experimental)
@@ -881,6 +944,18 @@ def preflight(job, completing_review=False, *, for_quote=True):
     return review_status(job)
 
 
+def _context_matches(job, digest):
+    context = review_context(job)
+    if digest == sha256(context):
+        return True
+    # Accept the old experimental digest only for saved reviews. Never issue that instruction.
+    if experimental_store(job) and 'writing_rules' in context:
+        row = context['writing_rules'][4]
+        row[2] = row[2].replace('按整段时长核算对白，两人以上。', '中文每句最多16字。两人以上。')
+        return digest == sha256(context)
+    return False
+
+
 def review_status(job):
     if not silence91(job):
         raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
@@ -892,7 +967,8 @@ def review_status(job):
     if job.get('writing_policy_revision') == '92':
         result['writing_summary'] = job.get('writing_summary')
         predicted = sum(c['duration_seconds'] for c in job.get('segments', job.get('clips'))) / 1.25
-        result.update(estimated_seconds_at_1_25x=predicted, duration_target_warning=not 30 <= predicted <= 40)
+        low, high = (40, 50) if writing96(job) else (30, 40)
+        result.update(estimated_seconds_at_1_25x=predicted, duration_target_warning=not low <= predicted <= high)
     # Main-owned helper is deliberately mandatory for 91 only; no paid review here.
     try:
         from privacy91 import validate
@@ -930,7 +1006,7 @@ def review_status(job):
         missing.append('quality91_review.binding_or_header')
     context = report.get('independent_context')
     sources = job.get('review_context_sources')
-    if (not isinstance(context, dict) or context.get('sha256') != sha256(review_context(job))
+    if (not isinstance(context, dict) or not _context_matches(job, context.get('sha256'))
             or not valid_sources(sources) or context.get('sources') != sources
             or context.get('isolated') is not True
             or context.get('input_scope') != 'draft_facts_restrictions_checklist_only'
@@ -973,7 +1049,10 @@ def review_status(job):
             result.update(error='FILM_QUALITY_REVIEW_FAILED',
                           next_action='revise_once' if report['attempt'] == 0 else 'stop_quote')
             return result
-    if missing or failures:
+    if any(key.startswith('BUDGET_CONFIRMATION_REQUIRED:') for key in missing):
+        result.update(error='BUDGET_CONFIRMATION_REQUIRED', next_action='ask_owner_before_spending',
+                      authorization_verified=False)
+    elif missing or failures:
         result.update(error='FILM_QUALITY_REVIEW_REQUIRED', next_action='review_required')
     elif 'fail' in states:
         result.update(error='FILM_QUALITY_REVIEW_FAILED', next_action='revise_once' if report['attempt'] == 0 else 'stop_quote')

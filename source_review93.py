@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from file_integrity import sha256
+from frame_sync import passthrough
 from quality91 import source_clips, writing93
 
 CHECKS = ('product_use', 'face_continuity', 'audio_video_sync', 'previous_similarity')
@@ -94,7 +95,7 @@ def _frames(path, clip, folder, offset):
     indexes = sorted(chosen)
     select = '+'.join(f'eq(n\\,{i})' for i in indexes)
     media(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-n', '-i', str(path), '-map', '0:V:0',
-           '-vf', f'select={select},scale=480:854:force_original_aspect_ratio=decrease,pad=480:854:(ow-iw)/2:(oh-ih)/2', '-vsync', '0', '-threads', '1',
+           '-vf', f'select={select},scale=480:854:force_original_aspect_ratio=decrease,pad=480:854:(ow-iw)/2:(oh-ih)/2', *passthrough('ffmpeg'), '-threads', '1',
            '-start_number', str(offset), str(folder / '%06d.png')], files=True)
     frames = []
     for number, i in enumerate(indexes, offset):
@@ -306,18 +307,74 @@ def publication(package):
             == verify_delivery(job, path.parent, receipt, Path(package['video'])))
 
 
+def transcript_drafts(job, report, base, folder):
+    """Prepare observations, not passes. Never substitute planned lines for speech."""
+    from render.check_quality91 import asr_reason, ASR_ACTIONS
+    from render.speech_review import recognize
+    results = []
+    for row, clip in zip(report['clips'], job['clips']):
+        source = base / clip['file']
+        item = dict(segment=row['segment'], status='needs_review')
+        results.append(item)
+        for attempt in (1, 2):
+            try:
+                start = row['start']
+                segments, _ = recognize(source, 'small', job.get('speech_language') or None,
+                                        audio_window=[start, row['end'] - start], beam_size=5, word_timestamps=True)
+                lines = [dict(start=start + s.start, end=start + s.end, text=s.text,
+                              no_speech_prob=s.no_speech_prob,
+                              words=[dict(word=w.word, start=start + w.start, end=start + w.end,
+                                          probability=w.probability) for w in s.words]) for s in segments]
+                break
+            except (RuntimeError, OSError, ImportError, ValueError, subprocess.SubprocessError) as exc:
+                reason = asr_reason(exc)
+                if attempt == 1 and reason in ('timeout', 'recognition_error'):
+                    continue
+                item.update(status='blocked', asr_reason=reason, next_action=ASR_ACTIONS[reason])
+                lines = None
+                break
+        if lines is None:
+            if item['asr_reason'] in ('component_missing', 'model_cache_missing'):
+                break
+            continue
+        if not lines or sha256(source) != row['source_sha256']:
+            item.update(status='blocked', asr_reason='evidence_invalid', next_action=ASR_ACTIONS['evidence_invalid'])
+            continue
+        checks = []
+        for line in lines:
+            line['speaker'] = ''
+            candidates = [f['name'] for f in row['frames'] if line['start'] <= f['at'] < line['end']]
+            checks.append(dict(status='pending', evidence='', frames=candidates))
+        transcript = folder / f"transcript-{row['segment']}.json"
+        with transcript.open('x', encoding='utf-8') as stream:
+            json.dump(dict(source_sha256=row['source_sha256'], segment=row['segment'],
+                           engine='faster-whisper/small', lines=lines), stream, ensure_ascii=False, indent=2)
+        item.update(transcript_file=str(transcript.relative_to(base)), mouth_checks=checks,
+                    next_action='verify_speakers_frames_and_transcript_then_hash')
+    return results
+
+
 def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument('job', type=Path)
+    parser.add_argument('--transcribe', action='store_true', help='Prepare local ASR drafts; no automatic approval')
     args = parser.parse_args(argv)
     path = args.job.resolve()
     job = json.loads(path.read_text(encoding='utf-8-sig'))
     require(isinstance(job, dict) and writing93(job))
     folder = Path(tempfile.mkdtemp(prefix='review93-', dir=path.parent))
     report = preview(job, path.parent, folder)
+    drafts = transcript_drafts(job, report, path.parent, folder) if args.transcribe else []
+    history = report['history']
+    history_action = {'compare': 'compare_previous_video', 'first_film': 'verify_first_film_evidence',
+                      'conflict': 'resolve_history_conflict', 'unknown': 'provide_previous_or_owner_confirmation'}
+    if not job.get('film_history'):
+        history_action['unknown'] = 'get_film_history'
     print(json.dumps(dict(status='review_required', preview_only=True, allow_delivery=False, allow_publish=False,
+                          history_action=history_action[history['decision']],
+                          history_request=dict(project_key=job['project_key'], film_run_id=job.get('film_run_id')),
                           next_action='review_contact_sheets', contact_sheets=report['contact_sheets'],
                           message='联系表待审：请跨段对照人物，并逐段核验原片与声音。仅供预览，不可交付或发布。',
-                          samples=str(folder), source_review93=report),
+                          samples=str(folder), source_review93=report, transcript_drafts=drafts),
                      ensure_ascii=False))
     return 0

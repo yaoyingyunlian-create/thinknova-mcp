@@ -49,6 +49,15 @@ class HandoffTest(unittest.TestCase):
     def resume(self, *args, error=None):
         return self.invoke('film-resume', *args, error=error)
 
+    def test_directory_script(self):
+        self.script = self.job.parent / '今日脚本'
+        self.script.mkdir()
+        target = self.script / 'DRAFT.txt'
+        self.assertEqual(self.save(error='SCRIPT_MISSING')['missing_path'], str(target))
+        target.write_text('private draft', encoding='utf-8')
+        self.save()
+        self.assertEqual(self.resume()['confirmed_script'], str(target))
+
     def test_three_restarts(self):
         self.save()
         first = self.resume()

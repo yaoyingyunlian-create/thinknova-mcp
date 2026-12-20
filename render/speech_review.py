@@ -109,6 +109,8 @@ def decode_audio(path, ffmpeg=None, audio_window=None):
         result = subprocess.run([ffmpeg, '-v', 'error', *selection, '-i', str(path), '-vn', '-ac', '1',
                                  '-ar', '16000', '-f', 'f32le', 'pipe:1'],
                                 check=True, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError('SPEECH_WORKER_TIMEOUT') from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError('SPEECH_DECODE_FAILED') from exc
     if not result.stdout:
@@ -120,7 +122,11 @@ def recognize_local(path, model_name, language, ffmpeg=None, audio_window=None, 
     print("SPEECH_PHASE:model_load", file=sys.stderr, flush=True)
     try:
         model = ensure_runtime(model_name)
+    except ImportError as exc:
+        raise RuntimeError('SPEECH_COMPONENT_MISSING') from exc
     except Exception as exc:
+        if isinstance(exc, FileNotFoundError) or type(exc).__name__ == 'LocalEntryNotFoundError':
+            raise RuntimeError('SPEECH_MODEL_UNAVAILABLE: model_cache_missing') from exc
         raise RuntimeError('SPEECH_MODEL_UNAVAILABLE: prepare faster-whisper and the local model cache') from exc
     print("SPEECH_PHASE:audio_decode", file=sys.stderr, flush=True)
     audio = decode_audio(path, ffmpeg, audio_window) if audio_window else decode_audio(path, ffmpeg)
@@ -162,7 +168,9 @@ def worker():
         segments, info = recognize_local(path, model, language, ffmpeg, **options)
         result = {'language': info.language, 'segments': [
             {'start': segment.start, 'end': segment.end, 'text': segment.text,
-             'words': [{'start': word.start, 'end': word.end, 'word': word.word}
+             'no_speech_prob': getattr(segment, 'no_speech_prob', None),
+             'words': [{'start': word.start, 'end': word.end, 'word': word.word,
+                        'probability': getattr(word, 'probability', None)}
                        for word in (segment.words or [])]}
             for segment in segments
         ]}

@@ -69,8 +69,45 @@ def locate(lines, words, duration, critical_terms=()):
     return rows, [row['line'] for row in located if row['status'] == 'located']
 
 
-def inspect_source(path, lines, language, ffmpeg, duration, has_audio, cache, task_id, critical_terms=(), *, resume=False):
-    from speech_recovery import recognize
+def reviewed_source(job, base, index, verified, path, duration):
+    """Consume only the bytes covered by source_review93.verify, never a script as ASR."""
+    from pathlib import Path
+    from source_review93 import digest
+
+    if not verified:
+        return None
+    report = job['source_review93']
+    row = report['clips'][index]
+    check = row['checks']['audio_video_sync']
+    if check.get('method') != 'local_transcript':
+        return None
+    clip = job['clips'][index]
+    lines = clip['dialogue']
+    raw = (Path(base) / check['transcript_file']).read_bytes()
+    start = float(clip.get('start') or 0)
+    end = start + float(clip.get('dur') or duration - start)
+    if (digest(report) != verified or row['segment'] != index + 1
+            or sha256(path) != row['source_sha256'] or row['task_id'] != clip.get('task_id', clip.get('task_no'))
+            or hashlib.sha256(raw).hexdigest() != check['transcript_sha256']
+            or abs(row['start'] - start) > .001 or abs(row['end'] - end) > .001
+            or digest([dict(speaker=line['speaker'], text=line['text']) for line in lines]) != row['dialogue_sha256']):
+        raise ValueError('evidence_invalid')
+    actual = json.loads(raw.decode('utf-8-sig'))['lines']
+    rows = [dict(line=n, speaker=line['speaker'], text=line['text'], status='located',
+                 source_start=line['start'], source_end=line['end'], issues=[], confidence=None)
+            for n, line in enumerate(actual, 1)]
+    return dict(status='reported', timing_source='local_transcript', task_id=row['task_id'],
+                source_sha256=row['source_sha256'], transcript_sha256=check['transcript_sha256'],
+                script_sha256=hashlib.sha256(json.dumps(lines, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
+                duration_seconds=duration, timeline='source', lines=rows,
+                actual_order=list(range(1, len(rows) + 1)), out_of_order=False), actual
+
+
+def inspect_source(path, lines, language, ffmpeg, duration, has_audio, cache, task_id, critical_terms=(), *, resume=False, offline=False):
+    if offline:
+        from render.speech_review import recognize
+    else:
+        from speech_recovery import recognize
 
     digest = sha256(path)
     script_digest = hashlib.sha256(json.dumps(lines, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -110,7 +147,8 @@ def inspect_source(path, lines, language, ffmpeg, duration, has_audio, cache, ta
                 result.update(status='reported', lines=rows, actual_order=order, out_of_order=order != sorted(order),
                               raw_transcript=''.join(word.word for word in words))
             except (RuntimeError, ImportError, OSError) as error:
-                result.update(status='transcription_unavailable', reason=str(error).split(':', 1)[0])
+                result.update(status='transcription_unavailable', reason=str(error).split(':', 1)[0],
+                              cause='model_cache_missing' if 'model_cache_missing' in str(error) else str(error).split(':', 1)[0])
         atomic(file, result)
         return result
 
@@ -137,9 +175,10 @@ def recover_missing(path, lines, language, ffmpeg, duration, terms, previous, re
         try:
             spans, _ = recognize(path, 'small', language, ffmpeg, word_timestamps=True, vad_filter=False,
                                  audio_window=[begin, end - begin])
-        except (RuntimeError, ImportError, OSError):
+        except (RuntimeError, ImportError, OSError) as exc:
             # Save any lines recovered earlier and allow the failed intervals to resume.
-            return {**previous, 'lines': rows, 'retry_unavailable': True, 'actual_order':
+            from render.check_quality91 import asr_reason
+            return {**previous, 'lines': rows, 'retry_unavailable': True, 'cause': asr_reason(exc), 'actual_order':
                     [r['line'] for r in rows if r['status'] == 'located']}
         words = [SimpleNamespace(word=word.word, start=word.start + begin, end=word.end + begin)
                  for span in spans for word in span.words or ()]
@@ -147,7 +186,8 @@ def recover_missing(path, lines, language, ffmpeg, duration, terms, previous, re
         if match['status'] == 'located' and begin <= match['source_start'] < match['source_end'] <= end:
             rows[index] = {**match, 'line': row['line']}
             recovered = True
-    return {**previous, 'retried_missing': True, 'lines': rows,
+    return {**{key: value for key, value in previous.items() if key not in ('retry_unavailable', 'cause')},
+            'retried_missing': True, 'lines': rows,
             'actual_order': [row['line'] for row in rows if row['status'] == 'located'],
             'recovered_missing': recovered}
 

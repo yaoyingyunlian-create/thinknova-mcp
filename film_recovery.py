@@ -35,6 +35,19 @@ def clip_task(job, segment):
             return task
 
 
+ASR_DETAIL = {
+    'no_speech': 'FILM_ASR_NO_SPEECH',
+    'component_missing': 'FILM_ASR_COMPONENT_MISSING',
+    'model_cache_missing': 'FILM_ASR_MODEL_CACHE_MISSING',
+    'timeout': 'FILM_ASR_TIMEOUT',
+    'recognition_error': 'FILM_ASR_FAILED',
+    'confidence_invalid': 'FILM_ASR_LOW_CONFIDENCE',
+    'timestamp_invalid': 'FILM_ASR_TIMESTAMP_INVALID',
+    'dialogue_mismatch': 'FILM_ASR_ALIGNMENT_FAILED',
+    'evidence_invalid': 'FILM_ASR_EVIDENCE_INVALID',
+}
+
+
 def failure_codes(report):
     values = [report.get('error', '').split(':', 1)[0]]
     values.extend(item.get('code', '') for item in report.get('diagnostics', []) if isinstance(item, dict) and item.get('severity') != 'warning')
@@ -174,7 +187,7 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
         state['events'].append(item)
         if fingerprint and stage == 'delivery' and outcome == 'passed':
             state['last_delivery_event_id'] = event_id
-        if outcome == 'failed':
+        if outcome == 'failed' and code not in ASR_DETAIL.values():
             state['last_failure_event_id'] = event_id
         atomic(state_path, state)
         _sync_story(job_path, versioned_job, item)
@@ -220,6 +233,9 @@ def source_retry(report, job):
     """Only local, repeatable assembly work. Never infer consent from a failed check."""
     from quality_policy import silence91
     codes = failure_codes(report)
+    if (silence91(job) and codes == {'FILM_91_ASR_UNVERIFIED'}
+            and report.get('asr_reason') in ('timeout', 'recognition_error')):
+        return 'FILM_AUTO_ASR_RECHECK'
     if 'FILM_CAPTION_ALIGNMENT_PENDING' in codes and codes <= {'FILM_CAPTION_ALIGNMENT_PENDING', 'SPEECH_CHECK_PENDING'}:
         return 'FILM_AUTO_CAPTION_ALIGNMENT'
     if silence91(job) and codes == {'FILM_91_SILENCE_REMAINS'}:
@@ -302,7 +318,7 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         if task:
             details.update(segment=segment, task_no=task)
         event_id = uuid.uuid4().hex
-        if outcome == 'failed':
+        if outcome == 'failed' and code not in ASR_DETAIL.values():
             state['last_failure_event_id'] = event_id
         state['events'].append({'event_id': event_id, 'run_id': state['run_id'], 'stage': stage,
                                 'outcome': outcome, 'code': code, 'toolkit_version': toolkit_version,
@@ -332,6 +348,7 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         return 2, {'error': 'FILM_RENDER_REPORT_UNAVAILABLE'}
 
     def record(code, report, stage):
+        prior_asr = state['operation'].get('asr_detail')
         state.update(code=code, result=report, manual_result=state['operation'].get('manual', recheck), operation=None)
         codes = sorted(failure_codes(report)) if code else []
         if code and not codes and str(report.get('error', '')).startswith('ffmpeg failed at:'):
@@ -362,7 +379,16 @@ def _render(root, job_path, job, recheck, state_path, atomic):
                     start, end = (round(float(value) * 1000) for value in match.groups())
                     if 0 <= start <= end <= 3600000:
                         details.update(start_ms=start, end_ms=end)
+                if reason == 'FILM_91_ASR_UNVERIFIED':
+                    fault_stage = 'assembly'
                 event(fault_stage, 'failed' if code else 'passed', reason if code else '', details)
+                if reason == 'FILM_91_ASR_UNVERIFIED':
+                    detail = ASR_DETAIL.get(report.get('asr_reason') or diagnostic.get('cause'))
+                    if detail:
+                        event('captions', 'failed', detail,
+                              dict(details, occurred_at=state['events'][-1]['occurred_at']))
+        if prior_asr and not code:
+            event('captions', 'passed', prior_asr)
 
     def run_stage(stage, args, reason=''):
         state['operation'] = {'id': uuid.uuid4().hex, 'stage': stage, 'args': args,
@@ -375,6 +401,11 @@ def _render(root, job_path, job, recheck, state_path, atomic):
                         if isinstance(d, dict) and type(d.get('clip')) is int and 1 <= d['clip'] <= min(200, len(clips))}
             if len(affected) == 1:
                 details['segment'] = affected.pop()
+        if reason == 'FILM_AUTO_ASR_RECHECK':
+            detail = ASR_DETAIL.get(state['result'].get('asr_reason'))
+            if detail:
+                state['operation']['asr_detail'] = detail
+                event('captions', 'started', detail, details)
         event(stage, 'started', reason, details)
         return resume_stage()
 
@@ -403,6 +434,7 @@ def _render(root, job_path, job, recheck, state_path, atomic):
     elif (recheck and not requested_receipt and store_film and silence91(job)
           and job.get('source_review93') and state['code'] is None):
         # The source gate may have stopped before a first render. This is not a repair.
+        recheck = False
         code, result = run_stage('quality', [str(job_path)])
     elif recheck and not requested_receipt and store_film and silence91(job):
         if state.get('code') == 0:
@@ -506,6 +538,9 @@ def _render(root, job_path, job, recheck, state_path, atomic):
             attempts[retry_key] = {**binding, 'reason': reason}
             state['repairs'].append(repair)
             code, result = run_stage('recheck', args, reason)
+    if code and 'FILM_91_ASR_UNVERIFIED' in failure_codes(result):
+        result = dict(result, preview_only=True, allow_delivery=False, allow_publish=False, creates_task=False,
+                      automatic_recheck_used=retry_key in attempts, recovery_status='manual_recheck_required')
     return code, {**result, 'diagnostic_events': state['events'][:50], 'run_id': state['run_id'],
                   'failure_recorded': bool(code and not state.get('operation'))}
 

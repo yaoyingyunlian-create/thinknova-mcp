@@ -311,7 +311,7 @@ class Quality91MediaTests(unittest.TestCase):
             closing_overlay=[], clips=clips, reversals=[dict(shot=1, result='Opens'), dict(shot=2, result='Finds')])),
             encoding='utf-8')
 
-        def inspect(file, lines, lang, ff, duration, audio, cache, task, terms, *, resume):
+        def inspect(file, lines, lang, ff, duration, audio, cache, task, terms, *, resume, offline=False):
             rows = []
             for i, (a, b) in enumerate(timings, 1):
                 missing = task.endswith('2') and i == 2

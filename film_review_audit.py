@@ -27,6 +27,37 @@ def check_first_segment(job, base):
     raise ValueError('FILM_FIRST_SEGMENT_REVIEW_REQUIRED: verify segment 1 before requesting another quote')
 
 
+def audience_context(job):
+    """Only disclose what a viewer would see and hear, never the review answers."""
+    clips = job.get('segments') or job.get('clips')
+    if not isinstance(clips, list) or not clips:
+        raise ValueError('FILM_AUDIENCE_STORYBOARD_REQUIRED')
+    frames = []
+    for number, clip in enumerate(clips, 1):
+        def require(condition):
+            if not condition:
+                raise ValueError(f'FILM_AUDIENCE_STORYBOARD_INVALID: segment={number}')
+
+        require(isinstance(clip, dict))
+        shots, lines = clip.get('storyboard'), clip.get('dialogue')
+        require(isinstance(shots, list) and shots and isinstance(lines, list))
+        used = []
+        for shot in shots:
+            require(isinstance(shot, dict) and isinstance(shot.get('dialogue_indexes'), list))
+            require(all(isinstance(shot.get(k), str) and shot[k].strip() for k in ('framing', 'action')))
+            spoken = []
+            for index in shot['dialogue_indexes']:
+                require(type(index) is int and 1 <= index <= len(lines))
+                line = lines[index - 1]
+                require(isinstance(line, dict) and all(isinstance(line.get(k), str) and line[k].strip()
+                                                       for k in ('speaker', 'text')))
+                spoken.append(dict(speaker=line['speaker'], text=line['text']))
+                used.append(index)
+            frames.append(dict(framing=shot['framing'], action=shot['action'], dialogue=spoken))
+        require(used == list(range(1, len(lines) + 1)))
+    return dict(shots=frames)
+
+
 def audit(original, review=None):
     job = copy.deepcopy(original)
     versions = ('quality_policy_revision', 'writing_policy_revision', 'writing_checks_revision',
@@ -39,7 +70,8 @@ def audit(original, review=None):
     except (ValueError, TypeError, IndexError, KeyError, AttributeError) as exc:
         result['original_check'] = dict(status='unverified', reason=str(exc))
     job.update(quality_policy_revision='91', writing_policy_revision='92',
-               writing_checks_revision='93', writing_review_revision='95')
+               writing_checks_revision='93', writing_review_revision=(
+                   '96' if original.get('writing_review_revision') == '96' else '95'))
     if not quality.writing95(job):
         return dict(result, status='not_applicable', next_action='use_original_special_format')
     result.update(target={key: job[key] for key in versions}, draft_sha256=quality.draft_sha256(job))

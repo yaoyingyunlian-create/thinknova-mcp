@@ -5,9 +5,12 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
-**3.1.88 普通剧情新稿先读 workflow/writing93.md 和 workflow/source-review93.md。** 写稿、生成、交付三阶段各用 film-handoff 留任务号、已用积分与下一步（writing/generation/assembly），可在同一会话继续；新会话只读交接、必要资料和 film-resume 回执。先 film-worklist，优先回查在制单，只接匹配的定稿，不续 stopped。第 1 段先看片再报后续段；缺证只能预览，不能代签。发布另行确认，仅用客户机 Ego Lite。
+**3.1.89 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
 
-New ordinary drama: read workflow/writing93.md and workflow/source-review93.md first. Save three stage handoffs; switching chats is optional. Resume the correct active run, never a stopped draft. Review clip one before requesting more. No delivery on missing evidence or automatic posting.
+规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺证仅预览，发布单独确认并用 Ego Lite。
+
+New ordinary stories: use only the current stage and CLI next action, not source code. Protect facts, privacy, consent, owner instructions and spending limits. Apply platform standards over legacy templates, then server project, local preferences, account and defaults. Do not overwrite local files. Use three handoffs; only a clean viewer context sees film-audience-context. No automatic posting.
+
 
 明确选择 film_form=music_brand 时先读[音乐品牌片](../../rules/music-brand.md)。该模式不套用下文的对白、反转、口播和对白字幕要求。项目分类、隐私、原片和预算规则保留。
 赛事无对白概念片在单片 JOB 保留 shop_profile.category=event_promo、film_form=music_brand，明确设置 event_profile.footage_mode=concept。允许比赛段全部新生成，检查赛场全景和设计的关键回合。跳过下文真实场馆、当天实况及喊名要求，文案注明概念演绎。真实品牌、赛事事实和报名依据仍须核对。未选概念模式沿用原要求。
@@ -24,16 +27,16 @@ Use materials placed in the current project's knowledge and asset libraries dire
 
 ## 新稿按步骤写 / Guided writing
 
-3.1.88 新会话先用 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue` 查看本项目，先回查在制单，再接定稿，同级多稿让用户选择；停稿不挡路。明确另写用 `--intent new`，换新目录。Check the project worklist first; never restart paid work.
+3.1.89 新会话先用 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue` 查看本项目，先回查在制单，再接定稿，同级多稿让用户选择；停稿不挡路。明确另写用 `--intent new`，换新目录。Check the project worklist first; never restart paid work.
 
-新门店剧情片在策略 92 上应用本地检查 93 和独立审稿 95。先按 workflow/materials.md 分析资料；按 workflow/writing93.md 对照最近七条定稿（含失败），三格同义必须改稿，不以字面不同放行；按 workflow/source-review93.md 复核每段原片，未过不发布。以下三条由头检查只是初筛。
+新门店剧情片在策略 92 上应用本地检查 93 和独立审稿 96。先按 workflow/materials.md 分析资料；按 workflow/writing93.md 对照最近七条定稿（含失败），三格同义必须改稿，不以字面不同放行；按 workflow/source-review93.md 复核每段原片，未过不发布。以下三条由头检查只是初筛。
 New standard stories: follow workflow/materials.md, workflow/writing93.md and workflow/source-review93.md. Compare seven finalized stories including failed ones. Exact text checks alone are insufficient.
 
 普通门店新稿使用 `rules/writing-v03.json`（编剧 92、质量 91、分镜 81）。先建只有资料与项目标识的 JOB，不套用旧稿的 segments、writing_version 或回执。用本次运行号调用 get_content_rules(project_key,film_run_id)，执行 python film_rule_check.py snapshot JOB.json RULES.json --project-key KEY；核对返回的 writing_policy_revision="92" 和 writing_policy_digest。缺失或变更时停在规则复核，不自行补摘要或退回旧报价。已开写旧稿、活动、实验和音乐沿用原规则。
 
 从项目启动器运行 `python .thinknova-run.py film-writing JOB.json`，仅读取返回的当前步骤。在 JOB 填好返回的字段，再执行同一命令加 `--complete N`。缺项按返回字段修正；重新运行从最早变动的步骤继续。第 3 步的时事检查用 `topic_hook_check={source,used:false,reason}`，实际借卡时填 `used:true,card_id,valid_until`。第 6 步用 film-review-context、film-review-template 做独立对账，再运行 film-preflight。客户主动要求平实介绍时记录原话 customer_intro_request，明确使用 shop。赛事使用 shop_profile.category=event_promo。开场池与示例维护在 `rules/writing-openings.json`，示例字段为 type、concern、setup、payoff。
 
-首秒拍麻烦，默认荒诞怪规矩，不适合则用生活误会并说明理由。至少三次可见升级，产品实际作用破局，结尾再反转。两人以上，卖点配动作自然回应两三次；健康类不夸张效果。遇 WRITING_REVISE_ONCE 由编剧助手按照缺口改一次再交第 4 步；仍缺则保留警告、独立审稿，不无限改。避开最近三条已交付的同一由头。按模型实际支持选 6/7/8/9/10/15 秒，不固定句数，每句一镜。三至四段，1.25 倍后目标 30–40 秒。后文旧稿固定 15 秒和旧卖点次数不适用于 92。
+首秒拍麻烦，按片型库选择结构和荒诞档，不强造怪规矩。至少三次可见升级，产品实际作用破局，结尾再反转。两人以上，卖点配动作自然回应两三次；健康类不夸张效果。遇 WRITING_REVISE_ONCE 由编剧助手按照缺口改一次再交第 4 步；仍缺则保留警告、独立审稿，不无限改。避开最近三条已交付的同一由头。按模型实际支持选 6/7/8/9/10/15 秒，不固定句数，每句一镜。普通新稿按故事排 3–12 段，1.25 倍后目标 40–50 秒，最长 60 秒。后文旧稿固定 15 秒和旧卖点次数不适用于 92。
 
 For ordinary new work start a fresh JOB with project facts, fetch get_content_rules for this project and run, and save the rule snapshot. Require writing revision 92 and its returned digest. Never downgrade or fabricate it. Show trouble immediately, escalate an absurd premise three times (or justify a believable misunderstanding), demonstrate the product with two speakers and 2–3 benefit replies, then twist again. Revise a missing premise once and retain warnings. Choose supported 6/7/8/9/10/15s clips. Pair lines and shots by speaking time, not a fixed count. Older fixed-length guidance applies only to legacy drafts.
 
@@ -138,7 +141,7 @@ On a legacy three-image route, place the actual first frame first and the approv
 
 ## 通用素材与恢复 / Shared references and recovery
 
-1. 读当前项目本地规则、知识和素材，再用服务端偏好补缺。只问本条片必要而且现有资料答不了的问题。真实商品、场地和人物使用已授权参考。只给模型上传本次需要的素材；本地可用原片直接剪。
+1. 核对本地事实和授权；后台项目规则优先于本地普通偏好。只问本条片必要而且现有资料答不了的问题。真实商品、场地和人物使用已授权参考。只给模型上传本次需要的素材；本地可用原片直接剪。
 2. 门店片从一个顾虑写起。用动作或对话开场，随后解释、演过程或展示产品、给出可见结果，最后说店名及一个已确认的行动。产品近景可无对白。同一顾虑可用不同人物、场景与演法。开场不插静态图或叠店名。逐句记录说话人、台词和对应画面，换人前后要接得上。可读[福记鸡饭测试范例](fook-kee-example.md)，实际规格以项目生效版本和报价为准。
 3. 门店片保留模型原生对白。镜头提示词写清人物、景别、动作及动作结果，避免在不同字段重复写不一致的台词。按可用时长写短句，为接话和反应留空间。换场仍要保留角色的脸和服装时，用 `edit_image` 引用同一张已授权角色图做新场景首帧，再把实测 9:16 的新图放在 `animate_image` 的参考图首位。报价核对实际采用的素材、规格和含首帧的数量上限，缺失或顺序错误先修输入。普通门店使用扩展图板时，reference_roles 首项为 first_frame，其余按素材顺序填写。人物、产品可有多张，门店场景用 scene，固定道具用 prop。以报价是否支持扩展图板为准。热疗同场镜头可显式传 `same_scene_expected: true` 和实际采用的地标参考图 `same_scene_reference_asset_id`。明确换场可传 `same_scene_expected: false`。
 4. 复用 MCP 的 `editorial_advice`。主推项没展示，或台词在念资料来源、拍摄指令时，只改相关句一次，剩余表达问题记为提示。来源未知或未验证的禁项确实挡住已确认的展示目标时，准备一份 JSON，包含 `project_key`、`rules_version`、`original_prohibition`、`customer_confirmation` 及 `conflicts_with_confirmed_goal: true`。在工作区运行 `python .thinknova-run.py editorial-confirmation request.json`。只有返回 `ask_customer: true` 时向客户确认该禁项是否有意设置。记录保留原文，继续用可拍的角度。规则取自本地时，`rules_version` 可用该本地规则文件的稳定内容摘要。
@@ -168,7 +171,7 @@ On a legacy three-image route, place the actual first frame first and the approv
 
 ## English
 
-Read confirmed local facts, rules and references first. Build one concern into a visible explanation, process, outcome, and single next action. Pair each approved line with a visible shot. Use the current project's rules and quoted specifications. For a verified semantic conflict with an unverified customer restriction, record the exact text with the editorial-confirmation command, ask once when it returns ask_customer, and continue with a permissible angle. Retain native speech and reuse original request IDs and artifacts. For a new scene with the same character and wardrobe, call edit_image with the same authorized character reference and use the resulting portrait frame first in animate_image. Check the applied references and effective specifications in the quote. Keep the approved lines identical in the quote, creation and edit.
+Check local facts and consent; server project preferences precede ordinary local defaults. Build one concern into a visible explanation, process, outcome, and single next action. Pair each approved line with a visible shot. Use the current project's rules and quoted specifications. For a verified semantic conflict with an unverified customer restriction, record the exact text with the editorial-confirmation command, ask once when it returns ask_customer, and continue with a permissible angle. Retain native speech and reuse original request IDs and artifacts. For a new scene with the same character and wardrobe, call edit_image with the same authorized character reference and use the resulting portrait frame first in animate_image. Check the applied references and effective specifications in the quote. Keep the approved lines identical in the quote, creation and edit.
 
 For consecutive clips in the same scene, use the preceding clip’s real last frame. For an ordinary film use the managed film_tail.asset_id as the next first frame. Use prepare-reference for a local visual check. Numbered stories use the reviewed tail_asset_id. A continuity_asset_id refers to an authorized reference asset. Use approved cast and product references within the quoted total, including the first frame.
 

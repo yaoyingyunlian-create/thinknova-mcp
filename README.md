@@ -1,5 +1,13 @@
 # ThinkNova 视频制作工具包
 
+### 3.1.89 首次配置 / First run
+
+从客户工作区执行 `python .thinknova-run.py verify` 和 `python .thinknova-run.py doctor --json`。入口按安装配置检查更新，客户禁止改动时先取得授权。无需阅读源码。缺语音组件或本地模型缓存时先恢复依赖，不要重下视频订单。
+
+在客户允许的 ThinkNova 连接里逐项核对：`get_toolkit` 读取工具包信息，不等于授权安装；`report_film_events` 发送本项目脱敏制作诊断，不上传影音或对白。被审批拒绝时说明工具名、目的地及用途，请账户持有人检查连接和审批设置；不循环请求、不绕过拒绝、不关闭全局保护。保留本地事件，仅对服务端已接受的 ID 确认。收费和发布始终单独授权。
+
+Use the approved ThinkNova connection. Inspect tool and destination before approving. Toolkit discovery is not permission to install. Event reports carry production diagnostics, not media or scripts. If denied, preserve the job and ask the account holder to review permissions. Never bypass the decision.
+
 Windows 首次安装可从客户工作目录运行工具包的 `install.cmd`。它在当前 PowerShell 进程调用同一安装和本机检查。Windows users can launch install.cmd from the customer workspace to run the installer and local checks.
 
 [![ThinkNova MCP connector](https://glama.ai/mcp/connectors/top.thinknova.api/think-nova/badges/score.svg)](https://glama.ai/mcp/connectors/top.thinknova.api/think-nova)

@@ -256,6 +256,19 @@ def recognized_caption_windows(spoken, duration):
     return windows
 
 
+def asr_stop(stage, current, source, reason, **details):
+    from render.check_quality91 import ASR_ACTIONS
+    fault = dict(code='FILM_91_ASR_UNVERIFIED', cause=reason, **details)
+    fault['task_no'] = current.get('task_id', current.get('task_no'))
+    # No stitched file exists yet. Keep the actual source available without issuing a delivery receipt.
+    preview = {}
+    if os.environ.get('THINKNOVA_REVIEW_PREVIEW') == '1' and Path(source).is_file():
+        preview = dict(preview=str(source), preview_kind='source_clip')
+    return Stop(f'FILM_91_ASR_UNVERIFIED: {stage}: {reason}', 2, stage=stage, diagnostics=[fault],
+                asr_reason=reason, preview_only=True, allow_delivery=False, allow_publish=False,
+                creates_task=False, next_action=ASR_ACTIONS[reason] + ' Run film --recheck.', **preview)
+
+
 def norm_shot(ff, fp, base, c, idx, wk):
     """One shot -> 1080x1920, 30 fps, 48 kHz stereo, exact length."""
     if not c.get("file"):
@@ -1459,11 +1472,12 @@ def main():
         native_issues = []
         native_reports = []
         source_reports = {}
+        transcripts = {}
         for i, c in enumerate(job["clips"]):
             print("Shot %d/%d: %s" % (i + 1, len(job["clips"]), os.path.basename(c.get("file", "?"))))
             if ((not store_film or (revision64 and not story_narrative))
                     and c.get('dialogue') and not c.get('voice') and c.get('audio') != 'mute'):
-                from render.shot_dialogue import inspect_source, protect_cut
+                from render.shot_dialogue import inspect_source, protect_cut, reviewed_source
                 source = Path(resolve(base, c['file']))
                 if source.is_file() and not str(source).lower().endswith(IMAGE_EXT):
                     duration, _, has_audio = probe(fp, str(source))
@@ -1471,19 +1485,29 @@ def main():
                     if not isinstance(lines, list) or any(not isinstance(line, dict)
                             or not isinstance(line.get('text'), str) or not line['text'].strip() for line in lines):
                         raise Stop(f'FILM_DIALOGUE_INVALID: clip {i + 1}', 2)
-                    report = inspect_source(source, lines, job.get('speech_language'), ff, duration, has_audio,
-                                            Path(base) / '.native-dialogue', c.get('task_id'),
-                                            c.get('dialogue_critical_terms') or job.get('dialogue_critical_terms') or (),
-                                            resume=os.environ.get('THINKNOVA_RESUME_CAPTIONS') == '1')
-                    protect_cut(c, duration, report, require_complete=store_film)
-                    if silence91 and store_film:
+                    try:
+                        verified = reviewed_source(job, base, i, review93, source, duration)
+                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                        raise asr_stop(f'shot {i + 1}', c, source, 'evidence_invalid', clip=i + 1) from exc
+                    if verified:
+                        report, transcripts[i] = verified
+                        if not has_audio:
+                            raise asr_stop(f'shot {i + 1}', c, source, 'evidence_invalid', clip=i + 1)
+                    else:
+                        report = inspect_source(source, lines, job.get('speech_language'), ff, duration, has_audio,
+                                                Path(base) / '.native-dialogue', c.get('task_id'),
+                                                c.get('dialogue_critical_terms') or job.get('dialogue_critical_terms') or (),
+                                                resume=os.environ.get('THINKNOVA_RESUME_CAPTIONS') == '1', offline=silence91)
+                    protect_cut(dict(c, trim_opening_dialogue=False) if verified else c, duration, report,
+                                require_complete=store_film)
+                    if silence91 and store_film and not verified:
                         from render.review_dialogue import gaps as bounded_gaps
                         if (not report.get('retried_missing') and not report.get('retry_unavailable')
                                 and bounded_gaps(report, i + 1)):
                             report = inspect_source(source, lines, job.get('speech_language'), ff, duration, has_audio,
                                                     Path(base) / '.native-dialogue', c.get('task_id'),
                                                     c.get('dialogue_critical_terms') or job.get('dialogue_critical_terms') or (),
-                                                    resume=True)
+                                                    resume=True, offline=True)
                             protect_cut(c, duration, report, require_complete=True)
                     source_reports[i] = {'clip': i + 1, **report}
             if store_film:
@@ -1504,7 +1528,9 @@ def main():
                     duration, _, has_audio = probe(fp, str(source))
                     native = inspect_store_clip(source, c, job.get('speech_language'), ff, duration, has_audio,
                                                 Path(base) / '.native-dialogue', source_reports.get(i),
-                                                resume=os.environ.get('THINKNOVA_RESUME_CAPTIONS') == '1')
+                                                resume=os.environ.get('THINKNOVA_RESUME_CAPTIONS') == '1', offline=silence91)
+                    if i in transcripts:
+                        native.update(timing_source='local_transcript', transcript_sha256=source_reports[i]['transcript_sha256'])
                     if (not story_narrative or script_lines(c)) and native['status'] in ('missing_audio', 'silent_audio', 'dialogue_mismatch'):
                         native_issues.append({'code': native['code'], 'clip': i + 1, 'task_no': native['task_id'],
                                               'message': f"Clip {i + 1}: {native['status']}." +
@@ -1558,10 +1584,12 @@ def main():
                 source_seconds = sum(dur for _, dur in prepared)
                 budget = source_seconds if silence91 else max(0.0, source_seconds - 37.5 - 0.08)
             if silence91:
-                from render.check_quality91 import detect, speech_windows, protected_windows, plan_edits
+                from render.check_quality91 import asr_reason, detect, speech_windows, protected_windows, plan_edits
                 for i, (shot, duration) in enumerate(prepared):
                     STAGE = f'shot {i + 1}'
                     native = native_reports[i]
+                    current = job['clips'][i]
+                    original = resolve(base, current['file'])
                     candidates, pending_windows, confirmed_windows = [], [], []
                     try:
                         if script_lines(job['clips'][i]) and native.get('status') != 'aligned':
@@ -1573,11 +1601,9 @@ def main():
                                 STAGE += ' line ' + ','.join(map(str, missing))
                             if (not candidates or native.get('status') != 'timing_pending'
                                     or missing != [item['line'] for item in candidates] or not source_report.get('retried_missing')):
-                                fault = dict(code='FILM_91_ASR_UNVERIFIED', clip=i + 1, task_no=native.get('task_id'),
-                                             lines=missing, text=[row['text'] for row in source_report.get('lines', [])
-                                                                  if row['line'] in missing])
-                                raise Stop(f'FILM_91_ASR_UNVERIFIED: {STAGE}: approved dialogue is not fully aligned', 2,
-                                           diagnostics=[fault], next_action='Check the original audio and run film --recheck.')
+                                cause = native.get('cause') or source_report.get('cause') or source_report.get('reason')
+                                reason = asr_reason(cause) if cause else 'dialogue_mismatch'
+                                raise asr_stop(STAGE, current, original, reason, clip=i + 1, lines=missing)
                             offset = source_report['applied_cut'][0]
                             for item in candidates:
                                 a, b = item['candidate_source_seconds']
@@ -1597,9 +1623,16 @@ def main():
                                 windows[i] = reliable[i] = sorted(native['cues'].values())
                         speech = speech_windows(shot, duration, ff, job.get('speech_language'),
                                                 aligned=bool(script_lines(job['clips'][i])) and (native.get('status') == 'aligned' or bool(candidates)),
-                                                warnings=speech_warnings, clip=i + 1)
+                                                warnings=speech_warnings, clip=i + 1, transcript=transcripts.get(i),
+                                                offset=float(current.get('start') or 0))
                         quiet = detect(ff, shot, duration)
                         protected = protected_windows(job['clips'][i], duration)
+                        if i in transcripts:
+                            if file_digest(original) != native['source_sha256']:
+                                raise asr_stop(STAGE, current, original, 'evidence_invalid', clip=i + 1)
+                            if any(x <= a and b <= y for a, b in speech for x, y in quiet):
+                                raise asr_stop(STAGE, current, original, 'dialogue_mismatch', clip=i + 1)
+                            protected.extend(windows[i])
                         for a, b in pending_windows + confirmed_windows:
                             if not any(x < b and y > a for x, y in speech) or any(
                                     x <= a and b <= y for x, y in quiet):
@@ -1613,6 +1646,9 @@ def main():
                             interval.update(clip=i + 1, source_start=origin + interval['start'],
                                             source_end=origin + interval['end'])
                     except ValueError as exc:
+                        if str(exc).startswith('FILM_91_ASR_UNVERIFIED:'):
+                            reason = asr_reason(exc) if ': clip ' in str(exc) else 'timestamp_invalid'
+                            raise asr_stop(STAGE, current, original, reason, clip=i + 1, gaps=candidates) from exc
                         diagnostic = dict(code=str(exc).split(':', 1)[0], clip=i + 1,
                                           task_no=job['clips'][i].get('task_id'))
                         if candidates:
@@ -1904,7 +1940,8 @@ def main():
                           source_edit_seconds=round(source_edit_seconds, 3))
             result['speech_pace'] = pace_report
             result['native_dialogue'] = [
-                {key: report[key] for key in ('task_id', 'source_sha256', 'status', 'code', 'missing_lines', 'cause', 'evidence') if key in report}
+                {key: report[key] for key in ('task_id', 'source_sha256', 'status', 'code', 'missing_lines', 'cause',
+                                              'evidence', 'timing_source', 'transcript_sha256') if key in report}
                 for report in native_reports
             ]
         if music_brand:
@@ -1978,6 +2015,15 @@ def main():
                 diagnostics.append({'code': 'FILM_SOURCE_DIALOGUE_OUT_OF_ORDER', 'severity': 'warning',
                                     'clip': source_report['clip'], 'task_no': source_report['task_id'],
                                     'message': 'Native speech is out of script order. Picture and audio remain together.'})
+        if store_film and job.get('writing_review_revision') == '96':
+            seconds = result['duration_seconds']
+            if seconds > 60:
+                passed = False
+                diagnostics.append({'code': 'FILM_DELIVERY_TOO_LONG', 'message': 'Final film exceeds 60 seconds; revise the edit.'})
+                report += '\n  [FILM_DELIVERY_TOO_LONG] Final film exceeds 60 seconds.'
+            elif not 40 <= seconds <= 50:
+                diagnostics.append({'code': 'FILM_DURATION_TARGET', 'severity': 'warning',
+                                    'message': 'Final film is outside the 40–50 second target.'})
         if store_film and not playback_matches_timeline(result['duration_seconds'], source_edit_seconds, media_speed):
             passed = False
             message = 'Rendered media duration does not match the edited timeline and recorded playback speed. Reassemble the original clips.'

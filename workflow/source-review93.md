@@ -28,7 +28,7 @@ job.film_history 原样使用服务端结果，project_key 和 film_run_id 必�
 - previous_similarity：记录上条对照结论或首条依据。
 - audio_video_sync：实际听音并对照说话人、对白、嘴形和时间，method 填 listened；转人工实际复核后填 human_review。音轨存在不算听过。
 
-无听音能力时可用已有本机工具对原声实际转写，本命令不调用转写服务。method 填 local_transcript，附 transcript_file（相对 job 的本地 JSON 路径）、transcript_sha256（文件 SHA-256）和逐句 mouth_checks。转写文件字段：
+无听音能力时在上述命令末尾加 `--transcribe`，仅用本机 faster-whisper 和已有 small 模型缓存，不调用远程转写。transcript_drafts 是草稿；补核实际说话人、词级时间、置信度和每句话至少两张嘴形画面后再计算文件摘要。组件或缓存缺失先看 health.py，证据不足仅预览。method 填 local_transcript，附 transcript_file（相对 job 的本地 JSON 路径）、transcript_sha256（文件 SHA-256）和逐句 mouth_checks。转写文件字段：
 
 ```json
 {"engine":"本机实际引擎名","source_sha256":"原片摘要","segment":1,"lines":[{"speaker":"A","text":"实际转写内容","start":0.1,"end":1.4}]}

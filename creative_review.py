@@ -243,7 +243,10 @@ def review(job_path, job, version, report=None, delivered=False):
     record = job.get('creative_record')
     if record is not None:
         same_scene = silence91(job) and job.get('film_form') == 'genre'
+        from quality91 import writing96
         counts = range(5, 8) if experimental_store(job) else (3, 4) if job.get('writing_version') == '0.2' else (3,)
+        if writing96(job):
+            counts = range(3, 13)
         if (not isinstance(record, dict) or not isinstance(record.get('locations'), list)
                 or len(record['locations']) not in counts or any(not isinstance(s, str) or not normalize(s)
                 for s in [*record['locations'], *(record.get(k) for k in ('work_id', 'customer_type', 'opening_line'))])

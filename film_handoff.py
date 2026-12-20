@@ -116,6 +116,8 @@ def run(args):
             require(STAGES.index(stage) >= STAGES.index(old['stage'])
                     and spent >= old['spent_credits'], 'STALE_HANDOFF')
         script = (path.parent / args.script).absolute() if saving else Path(old['confirmed_script'])
+        if saving and script.is_dir():
+            script = script / 'DRAFT.txt'
         script_hash = fingerprint(script, 'SCRIPT_MISSING')
         if old is not None:
             require(str(script) == old['confirmed_script'] and script_hash == old['script_sha256'],
@@ -162,7 +164,7 @@ def main(argv=None):
         sub.add_argument('--rules-version', type=int)
         if name == 'film-handoff':
             sub.add_argument('--stage', choices=STAGES, required=True)
-            sub.add_argument('--script', type=Path, required=True)
+            sub.add_argument('--script', type=Path, required=True, help='Script file or folder containing DRAFT.txt; relative to JOB')
             sub.add_argument('--spent-credits', type=int, required=True)
             sub.add_argument('--task-no', action='append', default=[])
             sub.add_argument('--asset', action='append', default=[])
@@ -175,6 +177,10 @@ def main(argv=None):
         if result['error'] in ('RUN_MISSING', 'HANDOFF_MISSING'):
             result.update(next_action='inspect_project_worklist',
                           warning='No checkpoint: use film-worklist before requesting task IDs. Do not resubmit.')
+        if result['error'] == 'SCRIPT_MISSING' and args.command == 'film-handoff':
+            target = args.job.resolve().parent / args.script
+            result.update(missing_path=str(target / 'DRAFT.txt' if target.is_dir() else target),
+                          next_action='Pass --script path/to/DRAFT.txt relative to JOB. 请传入定稿文件路径。')
     print(json.dumps(result, separators=(',', ':')))
     return 2 if result['status'] == 'blocked' else 0
 

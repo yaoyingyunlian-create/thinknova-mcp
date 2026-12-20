@@ -53,6 +53,7 @@ def capabilities(checks):
         return 'fail' if 'fail' in values else ('pass' if all(x == 'pass' for x in values) else 'unknown')
     core = ['python', 'files', 'virtual_environment', 'git', 'ffmpeg', 'ffprobe', 'libass', 'cjk_font']
     return {'core_production': state(core),
+            'local_transcript': state(['ffmpeg', 'speech_runtime', 'speech_cache']),
             'browser_publishing': 'external_ai_assistant_ego_lite',
             'ai_browser': 'external_ai_assistant_ego_lite',
             'platform_authorization': 'not_applicable',
@@ -79,6 +80,15 @@ def report(root: Path = ROOT, online: bool = False) -> dict:
     for binary in ('git', 'ffmpeg', 'ffprobe'):
         check(binary, lambda b=binary: shutil.which(b) is not None, 'Run bootstrap.py repair / 修复依赖')
     check('libass', libass_probe, 'Install an FFmpeg build with libass / 安装包含 libass 的 FFmpeg')
+    def speech_probe(cache=False):
+        code = ('from faster_whisper.utils import download_model; from pathlib import Path; '
+                'root=Path(download_model("small", local_files_only=True)); '
+                'raise SystemExit(not all((root/f).is_file() for f in ("model.bin","config.json","tokenizer.json")))'
+                if cache else 'from faster_whisper import WhisperModel')
+        return subprocess.run([sys.executable, '-c', code], capture_output=True, timeout=20).returncode == 0
+    check('speech_runtime', speech_probe, 'Restore faster-whisper / 修复本地语音识别组件')
+    if checks[-1]['status'] == 'pass':
+        check('speech_cache', lambda: speech_probe(True), 'Check local small model / 检查本地 small 模型缓存')
     check('cjk_font', font_probe, 'Install a licensed CJK font / 安装有授权的中文字体')
     check('node', lambda: int(subprocess.check_output(['node', '--version'], text=True, timeout=10).strip().lstrip('v').split('.')[0]) >= 18, 'Install Node.js 18+ / 安装 Node.js 18+')
     checks.extend([{'name':name,'status':'not_applicable','remedy':'Publishing runs in the customer AI assistant and Ego Lite'} for name in ('playwright','chromium_runtime')])

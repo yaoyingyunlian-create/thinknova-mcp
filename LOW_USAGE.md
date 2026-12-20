@@ -1,8 +1,11 @@
-# 低消耗制作 / Low-usage workflow · 3.1.88
+# 低消耗制作 / Low-usage workflow · 3.1.89
 
-**3.1.88 普通剧情新稿先读 workflow/writing93.md 和 workflow/source-review93.md。** 写稿、生成、交付三阶段各用 film-handoff 留任务号、已用积分与下一步（writing/generation/assembly），可在同一会话继续；新会话只读交接、必要资料和 film-resume 回执。先 film-worklist，优先回查在制单，只接匹配的定稿，不续 stopped。第 1 段先看片再报后续段；缺证只能预览，不能代签。发布另行确认，仅用客户机 Ego Lite。
+**3.1.89 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
 
-New ordinary drama: read workflow/writing93.md and workflow/source-review93.md first. Save three stage handoffs; switching chats is optional. Resume the correct active run, never a stopped draft. Review clip one before requesting more. No delivery on missing evidence or automatic posting.
+规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺证仅预览，发布单独确认并用 Ego Lite。
+
+New ordinary stories: use only the current stage and CLI next action, not source code. Protect facts, privacy, consent, owner instructions and spending limits. Apply platform standards over legacy templates, then server project, local preferences, account and defaults. Do not overwrite local files. Use three handoffs; only a clean viewer context sees film-audience-context. No automatic posting.
+
 
 先执行 `python .thinknova-run.py film-worklist . --project-key tea --intent continue`（替换项目键）。另写一条用 `--intent new`，另建目录，不复用旧 JOB。只在已保存交接时运行 film-resume。缺目录先创建，首次申请运行号时 JOB 可以尚未写入，旧稿缺文件则先查原路径。
 

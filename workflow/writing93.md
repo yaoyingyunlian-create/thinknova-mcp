@@ -1,20 +1,30 @@
 # 普通门店剧情片：写稿 93
 
-## 新稿 95：按顺序做，不能用签字替代看片
+## 新稿 96：先读 [详细规则](story96.md) 和 [片型与风格库](styles96.md)，再使用下列命令
 
 1. 先确认谁、在哪里、怎么用、使用前后变化。填服务、特色、痛点、期望行动；缺事实就问。新店 get_content_rules 返回 MCP_PROJECT_NOT_FOUND 时用返回的 rules_version 作 expected_version，merge 只传要改的规则，replace 仅用于确认整份替换。两者都不带 authorization_reference；素材授权单独 register_assets。冲突重读，不盲目覆盖。保存失败只留本地草稿并报告字段；没取得有效规则快照不报价。
-2. 从真相倒推因果，去掉夸张仍成立。首秒拍麻烦，两句交代谁、什么事、为什么急。每次升级换后果，至少三次。至少两人，客人有到店或购买依据，不能给店员改名。用本地人说法；拍一两步真实服务，跨度不超过 8 秒。揭谜特写落在实际作用上，倒查每件怪事和特写，解决后不再重复麻烦。末句一次说全真实服务、地点与时间，不编造优惠。留 3–4 秒无对白动作和环境声。让没看过稿的人复述起因、发现、结局，指出笑点、想划走的位置、是否会去及理由，仍有疑问先改。
-3. 新出镜者先用授权人物图在正确场景单独做首帧；同场接镜用上一段品牌前的末帧。首帧拍出关键动作和台词对应的物品状态。逐镜写时间、景别、每个人和动物的位置、具体可见动作、谁说什么。尝试在参考图与描述里同时去除无关元素，不删隐私和授权限制；这只是拍法建议，不保证效果。
+2. 新稿按详细规则执行。选片型、风格、荒诞档；动笔前算预算，超 300 或店主上限需另行确认。把 `film-audience-context job.json` 的输出交给独立 AI 盲读；不把质量审稿清单或结论传给它。
+3. 用真实授权素材，六层首帧写法见详细规则第 9 步。接镜用上一段品牌前末帧。
 4. 先看第一段。新版普通稿请求后续段报价前，在 JOB 根级 first_segment_review 填 film_run_id、draft_sha256、segment（数字 1）、task_no、file、sha256、status（通过才写 pass）和 observation（实看片段中的人物、商品和对白）。摘要取实际文件与本次定稿，不修改定稿分镜。已有报价先回查，勿重复建单。店主催查用 get_task 或 get_tasks_status 查一次，真实限流照等。
-5. 先用 get_film_history(project_key, film_run_id)，再按 source-review93.md 查重、逐段对照联系表与声音。排查多出人物、穿帮、动物消失、假字、使用画面及音画不同步。缺证只预览。仅明显变形、换脸或音画错位才建议授权重出问题段，同镜连错两次改写，不直接第三次。白字黑描边按真实开口对齐；尾卡用真实店名、服务、片区。让未读稿者只看成片复述、指出异常，再交店主。
+5. 先用 get_film_history(project_key, film_run_id)，再按 source-review93.md 查重、逐段对照联系表与声音。排查多出人物、穿帮、动物消失、假字、使用画面及音画不同步。缺证只预览。仅明显变形、换脸或音画错位才建议授权重出问题段，同镜连错两次改写，不直接第三次。白字黑描边按真实开口对齐；尾卡用真实店名、服务、片区。让独立 AI 只看成片抽帧和转写复述、指出异常，再交店主。
 
 New ordinary scripts: use real facts, causal escalation, a visible service reveal and an independent retelling. Bind the first clip review to this draft, run, task, file hash and observations before quoting further clips. Check project history and every source through the last frame before assembly. Unknown evidence is preview only. Keep the original receipt; never restart paid work to fix missing evidence.
 
 仅对新建普通剧情稿生效：本机 JOB 同时有字符串 `writing_policy_revision="92"`、`writing_checks_revision="93"`，且为 genre。93 是本地检查版本，不替换服务端 92 或报价契约。已有稿、报价和任务按原快照续做；写实、活动、音乐、编号剧情和实验路线不用本流程。不得手改版本、步骤摘要、运行号或定稿凭据。
 
-新普通剧情稿自动带 `writing_review_revision="95"`，保留 94 四项并填写 standards。旧稿按原版本续做。`film-review-audit job.json` 只在副本上产生新版检查及空白模板；需独立填写后用 `--review 文件` 复查。不能用复查替代定稿、确认或报价。
+新普通剧情稿自动带 `writing_review_revision="96"`，保留 94 四项并填写 standards。旧稿按原版本续做。`film-review-audit job.json` 只在副本上产生新版检查及空白模板；需独立填写后用 `--review 文件` 复查。不能用复查替代定稿、确认或报价。
 
 ## 1. 固定工作区、项目和规则
+
+新稿 standards 增补 creative_choice、reaction、ending_visual、two_twists、sharing、budget，按生成的模板填实证，不复制旧审稿结论。
+
+不能听原声时运行 `film-source-review job.json --transcribe`，只用本机模型。生成的词级时间、置信度及候选画面是草稿，不是通过凭证。对原片逐句核实说话人、时间、嘴形和实际内容，补 speaker 和 mouth_checks，按最终文件计算摘要，再按 local_transcript 提交。不得用计划台词替换识别结果；证据不足仅预览，必要时人工核实。
+
+保存店规只传已核实的字段。shop_profile 允许 name、industry、city、products、featured_service、name_pronunciation、voice_identity、location_assets、editorial、confirmed_facts、reference_boards、staff_casting、category、viewer_action、viewer_action_spec、customer_quotes、missing_information、background_sources、current_activity、marketing_message、sales_channel。
+
+常规价示意：`{"shop_profile":{"products":["<商品名> <币种及核实单价>"]}}`。仅示意结构，不能提交占位符。限期价格用 shop_profile.current_activity.price 或 shop_profile.editorial.activity.price，活动对象含 name、items、start、end 及可选 price。不要编造 pricing 字段或上传聊天原文。
+
+editorial 可整体省略；如提供，仅允许 business_type（retail/service/both）、audiences、scenes、pain_points、features（这四项各 3–50 个不同的真实字符串）、questions（3–50 个 id、text、count 对象，id 唯一，count 为非负整数）以及可选 activity。不足先补资料。按错误字段修正，不要为绕过校验清空已有资料。
 
 在已安装工具包的客户工作区操作。下文以 `job.json` 和项目 `shoe_shop` 为例，文件均为 UTF-8。一个作品固定一个 JOB 路径，保留同目录隐藏状态文件；不要把别人的 JOB 或隐藏文件复制成新作品。各作品放在同一带 `.thinknova-toolkit.json` 的工作区下，否则只能共享同目录历史。
 
@@ -61,7 +71,7 @@ rows 按旧到新排列，一次导入一批更早的档案，整批插在已有
 2. **提卡**：knowledge_cards 每张卡填 id、fact、fact_reference（group 和从 0 起的 index）、source、audience、situation、pain、visible_action、visible_result 和 limitations。fact 与确认事实一致。读取自动选择的 selected_card_id。
 3. **选题**：写三个 writing_candidates，每个含 grid、audience、scene、pain、opening_image、reason。topic_hook_check 记录 source、used；不用写 reason，使用则写 card_id、valid_until。核对返回的 choice、opening_type 和 structure。
 4. **定故事**：writing_story 填 synopsis、mode、至少三项不同 escalations、product_resolution、final_twist。absurd 填 absurd_element；misunderstanding 填 misunderstanding 和 alternative_reason。按提示改稿，不伪造事实。角色、麻烦、场所从选中候选的 audience、pain、scene 提取，另两格来自解决与反转，必须与实际剧本一致。
-5. **逐镜写稿**：3–4 段，按真实模型能力选 6/7/8/9/10/15 秒。每段 location、duration_seconds、dialogue、storyboard；一句一镜，dialogue_indexes 从 1 起。镜头写时间、景别、动作、声音，reversals 按全片镜号列四处变化。至少两人，顾客开口，清晰标注角色；真实使用镜头写入卖点卡 visible_action 原文。按每秒 4.5 个字母或数字（含汉字）、换句另留 0.25 秒预算，不按固定句数或 16 字截断，短于 8 个汉字逐句说明理由。末段说真实店名和具体行动。保留第 5 步输出的 story_history。
+5. **逐镜写稿**：96 新稿 3–12 段，旧稿按快照，按真实模型能力选 6/7/8/9/10/15 秒。每段 location、duration_seconds、dialogue、storyboard；一句一镜，dialogue_indexes 从 1 起。镜头写时间、景别、动作、声音，reversals 按全片镜号列四处变化。至少两人，顾客开口，清晰标注角色；真实使用镜头写入卖点卡 visible_action 原文。按每秒 4.5 个字母或数字（含汉字）、换句另留 0.25 秒预算，不按固定句数或 16 字截断，短于 8 个汉字逐句说明理由。末段说真实店名和具体行动。保留第 5 步输出的 story_history。
 6. **独立核对后定稿**：完成下节两份不同用途的审查，写回 JOB，再运行 `python .thinknova-run.py film-writing job.json --complete 6`。定稿即入历史，不等交付。最后运行 `python .thinknova-run.py film-preflight job.json --script-only`；只有 ready 才沿原授权、报价、预算和幂等流程继续。不能用本地通过替代平台报价或成片审核。
 
 ## 4. 两份报告分开做

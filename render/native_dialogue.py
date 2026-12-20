@@ -47,7 +47,7 @@ def acoustic_silence(path, ffmpeg, start, duration):
     return run.returncode == 0 and silent >= duration * 0.95
 
 
-def inspect_store_clip(path, clip, language, ffmpeg, duration, has_audio, cache, source_report=None, *, resume=False):
+def inspect_store_clip(path, clip, language, ffmpeg, duration, has_audio, cache, source_report=None, *, resume=False, offline=False):
     from render.shot_dialogue import store_native_timing
 
     if source_report and source_report['status'] == 'transcription_unavailable':
@@ -65,16 +65,22 @@ def inspect_store_clip(path, clip, language, ffmpeg, duration, has_audio, cache,
     start = 0 if source_report else float(clip.get('start') or 0)
     span = duration if source_report else float(clip.get('dur') or duration - start)
     verdict = inspect(path, script_lines(clip), language, ffmpeg, span, has_audio, cache,
-                      clip.get('task_id'), start, resume=resume)
+                      clip.get('task_id'), start, resume=resume, offline=offline)
     if source_report and verdict['status'] not in ('missing_audio', 'silent_audio', 'dialogue_mismatch'):
-        return store_native_timing(source_report)
+        timing = store_native_timing(source_report)
+        if verdict.get('cause'):
+            timing['cause'] = verdict['cause']
+        return timing
     return verdict
 
 
-def inspect(path, lines, language, ffmpeg, duration, has_audio, cache, task_id=None, start=0, *, resume=False):
+def inspect(path, lines, language, ffmpeg, duration, has_audio, cache, task_id=None, start=0, *, resume=False, offline=False):
     from automation import atomic
     from local_state import state_lock
-    from speech_recovery import recognize
+    if offline:
+        from render.speech_review import recognize
+    else:
+        from speech_recovery import recognize
 
     start, duration = round(float(start), 6), round(float(duration), 6)
     digest = sha256(path)
@@ -114,7 +120,8 @@ def inspect_cached(path, lines, language, ffmpeg, duration, has_audio, record,
                 check_lines(path, lines, language, ffmpeg, start, duration, report, previous, recognize)
             except (RuntimeError, ImportError) as exc:
                 report.update(status='transcription_unavailable', code='SPEECH_CHECK_PENDING',
-                              cause=str(exc).split(':', 1)[0], missing_lines=unmatched_lines(lines, report['cues']))
+                              cause='model_cache_missing' if 'model_cache_missing' in str(exc) else str(exc).split(':', 1)[0],
+                              missing_lines=unmatched_lines(lines, report['cues']))
     atomic(record, report)
     return report
 

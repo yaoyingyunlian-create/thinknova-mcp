@@ -8,6 +8,37 @@ import sys
 from types import SimpleNamespace
 
 
+ASR_ACTIONS = {
+    'no_speech': 'Check the audio track and selected speech interval before continuing.',
+    'component_missing': 'Restore faster-whisper and its local runtime dependencies.',
+    'model_cache_missing': 'Restore the local faster-whisper small model cache.',
+    'timeout': 'Check local CPU and memory, then retry the original audio.',
+    'recognition_error': 'Check the local speech worker, audio decoder and speech language.',
+    'timestamp_invalid': 'Verify ordered word timestamps against each source interval.',
+    'confidence_invalid': 'Review word probabilities and speech confidence on the original audio.',
+    'dialogue_mismatch': 'Listen to the original and compare the spoken lines with the approved dialogue.',
+    'evidence_invalid': 'Recheck the original file, transcript digest, segment and mouth frames with film-source-review.',
+}
+
+
+def asr_reason(error):
+    message = str(error)
+    if 'SPEECH_AUDIO_MISSING' in message or 'empty word timestamps' in message:
+        return 'no_speech'
+    for reason in ASR_ACTIONS:
+        if reason in message:
+            return reason
+    if isinstance(error, ImportError) or 'SPEECH_COMPONENT_MISSING' in message or 'ModuleNotFoundError:' in message:
+        return 'component_missing'
+    if isinstance(error, subprocess.TimeoutExpired) or 'SPEECH_WORKER_TIMEOUT' in message:
+        return 'timeout'
+    if 'timestamp' in message:
+        return 'timestamp_invalid'
+    if 'confidence' in message or 'unverified speech segment' in message:
+        return 'confidence_invalid'
+    return 'recognition_error'
+
+
 def parse_silence(log, duration):
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError('FILM_91_DETECTION_FAILED: invalid duration')
@@ -56,23 +87,44 @@ def recognize91(path, language, ff):
                             input=json.dumps([str(path), language, ff]), capture_output=True,
                             encoding='utf-8', errors='replace', timeout=180)
     if result.returncode:
-        raise ValueError('confidence-preserving ASR worker failed')
+        raise ValueError(asr_reason(result.stderr or ''))
     payload = json.loads(result.stdout)
     return [SimpleNamespace(text=segment['text'], no_speech_prob=segment['no_speech_prob'],
                             words=[SimpleNamespace(**word) for word in segment['words']])
             for segment in payload]
 
 
-def speech_windows(path, duration, ff, language, *, aligned=False, warnings=None, clip=None):
+def transcript_segments(lines, offset):
+    # Only actual word records can replace the confidence worker. Never divide a line into guessed words.
+    segments = []
+    for line in lines:
+        if not isinstance(line.get('words'), list) or not line['words']:
+            raise ValueError('timestamp_invalid')
+        words = []
+        for word in line['words']:
+            if (not isinstance(word, dict) or not isinstance(word.get('word'), str) or not word['word'].strip()
+                    or any(type(word.get(k)) not in (float, int) for k in ('start', 'end'))
+                    or not line['start'] <= word['start'] < word['end'] <= line['end']):
+                raise ValueError('timestamp_invalid')
+            words.append(SimpleNamespace(word=word['word'], start=word['start'] - offset,
+                                         end=word['end'] - offset, probability=word.get('probability')))
+        segments.append(SimpleNamespace(text=line['text'], words=words, no_speech_prob=line.get('no_speech_prob')))
+    return segments
+
+
+def speech_windows(path, duration, ff, language, *, aligned=False, warnings=None, clip=None,
+                   transcript=None, offset=0):
     try:
-        segments = recognize91(path, language, ff)
+        embedded = transcript and any('words' in line for line in transcript)
+        segments = transcript_segments(transcript, offset) if embedded else recognize91(path, language, ff)
         words = [word for segment in segments for word in (segment.words or []) if word.word.strip()]
         if not words:
             raise ValueError('empty word timestamps')
         for number, segment in enumerate(segments, 1):
             silence = getattr(segment, 'no_speech_prob', None)
-            if segment.text.strip() and (not any(w.word.strip() for w in segment.words or [])
-                    or type(silence) not in (int, float) or not 0 <= silence <= 0.5):
+            if segment.text.strip() and not any(w.word.strip() for w in segment.words or []):
+                raise ValueError('empty word timestamps')
+            if segment.text.strip() and (type(silence) not in (int, float) or not 0 <= silence <= 0.5):
                 raise ValueError(f'unverified speech segment {number}')
         low = []
         for index, word in enumerate(words):
@@ -87,12 +139,34 @@ def speech_windows(path, duration, ff, language, *, aligned=False, warnings=None
                 raise ValueError(f'unverified confidence at word {index + 1}')
             if confidence < 0.8:
                 low.append(index + 1)
+        if transcript:
+            from render.speech_review import normalize
+            cursor = 0
+            for line in transcript:
+                start, end = line['start'] - offset, line['end'] - offset
+                if not 0 <= start < end <= duration + .001:
+                    raise ValueError('timestamp_invalid')
+                first = cursor
+                while cursor < len(words) and words[cursor].start < end:
+                    word = words[cursor]
+                    if word.start < start or word.end > end:
+                        raise ValueError('timestamp_invalid')
+                    cursor += 1
+                actual = normalize(''.join(w.word for w in words[first:cursor]))
+                if not actual or actual != normalize(line['text']):
+                    raise ValueError('dialogue_mismatch')
+            if cursor != len(words):
+                raise ValueError('dialogue_mismatch')
         if low and warnings is not None:
             warnings.append(dict(code='FILM_91_ASR_LOW_CONFIDENCE', severity='warning',
                                  clip=clip, words=low, message='Aligned low-confidence words protected from cuts.'))
         return [(w.start, min(duration, w.end)) for w in words]
     except (RuntimeError, ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as exc:
-        raise ValueError(f'FILM_91_ASR_UNVERIFIED: clip {clip}: {exc}') from exc
+        detail = asr_reason(exc)
+        if str(exc).startswith(('invalid timestamp at word ', 'unverified confidence at word ',
+                                'unverified speech segment ', 'empty word timestamps')):
+            detail = f'{exc}: {detail}'
+        raise ValueError(f'FILM_91_ASR_UNVERIFIED: clip {clip}: {detail}') from exc
 
 
 def protected_windows(clip, duration):
