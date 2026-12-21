@@ -92,6 +92,15 @@ class WorklistTest(unittest.TestCase):
         self.state(events=[dict(run_id=RUN, task_no=TASK)])
         self.assertEqual(self.invoke()['next_action'], 'get_task')
 
+    def test_task_does_not_hide_changed_job(self):
+        self.handoff('generation', '--task-no', TASK)
+        self.job(film_run_id=RUN, rules_version=7, film_history={}, source_review93={})
+        self.assertEqual(self.invoke()['next_action'], 'get_task')
+        self.job(film_run_id=RUN, rules_version=7, clips=[dict(text='modified')])
+        report = self.invoke()
+        self.assertEqual(report['items'][0]['error'], 'JOB_CHANGED')
+        self.assertEqual(report['next_action'], 'film-resume')
+
     def test_stop_and_acknowledged_delivery(self):
         self.job('stop.json', writing_rejected_drafts=['one', 'two'])
         self.job(task_no=TASK)

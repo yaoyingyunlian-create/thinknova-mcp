@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from film_handoff import digest
 
 CLI = Path(__file__).with_name('film_handoff.py').resolve()
 TASK = 'task_123456789abc'
@@ -57,6 +58,61 @@ class HandoffTest(unittest.TestCase):
         target.write_text('private draft', encoding='utf-8')
         self.save()
         self.assertEqual(self.resume()['confirmed_script'], str(target))
+
+    def legacy_checkpoint(self):
+        self.save('generation', 168, '--task-no', TASK)
+        record = json.loads(self.checkpoint.read_bytes())
+        for key in ('handoff_version', 'core_fields', 'core_sha256', 'checksum'):
+            del record[key]
+        write(self.checkpoint, dict(record, checksum=digest(record)))
+        return self.checkpoint.read_bytes()
+
+    def test_review_writes_survive_fresh_sessions(self):
+        self.data.update(segments=[dict(dialogue='original')], quote_id='quote')
+        write(self.job, self.data)
+        self.save('generation', 168, '--task-no', TASK)
+        saved = self.checkpoint.read_bytes()
+        for key in ('film_history', 'source_review93'):
+            self.data[key] = dict(status='pending')
+            write(self.job, self.data)
+            result = self.resume()
+            self.assertEqual((result['task_nos'], result['spent_credits']), ([TASK], 168))
+        for field, value in [('segments', [dict(dialogue='original', film_history={})]),
+                             ('task_no', 'task_abcdef123456'), ('spent_credits', 0), ('quote_id', 'other')]:
+            write(self.job, {**self.data, field:value})
+            self.assertEqual(self.resume(error='JOB_CHANGED')['changed_fields'], [field])
+            self.save('generation', 168, error='JOB_CHANGED')
+            if field == 'segments':
+                self.save('assembly', 168, error='JOB_CHANGED')
+        self.assertEqual(self.checkpoint.read_bytes(), saved)
+
+    def test_legacy_upgrade_once_under_contention(self):
+        old = self.legacy_checkpoint()
+        write(self.job, dict(self.data, film_history={'history_status':'unknown'}, source_review93={}))
+        procs = [subprocess.Popen([sys.executable, '-B', str(CLI), 'film-resume', str(self.job)],
+                                  stdout=subprocess.PIPE) for _ in range(3)]
+        for proc in procs:
+            out = json.loads(proc.communicate(timeout=15)[0])
+            self.assertEqual(proc.returncode, 0, out)
+            self.assertEqual(out['spent_credits'], 168)
+            self.assertFalse(out['allow_create'])
+        self.assertEqual([x.read_bytes() for x in self.job.parent.glob('*.bak')], [old])
+        self.assertEqual(json.loads(self.checkpoint.read_bytes())['handoff_version'], 2)
+        self.assertEqual(self.resume()['task_nos'], [TASK])
+
+    def test_legacy_needs_exact_backup(self):
+        self.job.write_bytes(b'  ' + self.job.read_bytes())
+        backup = self.job.parent / 'original.backup'
+        backup.write_bytes(self.job.read_bytes())
+        old = self.legacy_checkpoint()
+        write(self.job, dict(self.data, film_history={}, price=0))
+        self.resume('--original-job', str(backup), error='LEGACY_JOB_UNVERIFIED')
+        self.save('assembly', 168, error='LEGACY_JOB_UNVERIFIED')
+        write(self.job, dict(self.data, film_history={}))
+        self.resume(error='LEGACY_JOB_UNVERIFIED')
+        self.resume('--original-job', str(self.job), error='LEGACY_JOB_UNVERIFIED')
+        self.assertEqual(self.checkpoint.read_bytes(), old)
+        self.assertEqual(self.resume('--original-job', str(backup))['spent_credits'], 168)
 
     def test_three_restarts(self):
         self.save()

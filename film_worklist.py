@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import stat
 
-from film_handoff import STAGES, digest, task_numbers
+from film_handoff import STAGES, Blocked, check_job, digest, task_numbers
 from film_recovery import PROJECT
 from film_writing import check_ready
 
@@ -122,10 +122,14 @@ def classify(path, job, raw, item, project, journal, rules):
     if any((e.get('stage'), e.get('outcome'), e.get('code')) == ('delivery', 'passed', 'FILM_DELIVERED')
            for e in events):
         return 'completed'
+    if checkpoint is not None:
+        try:
+            check_job(checkpoint, job, hashlib.sha256(raw).hexdigest())
+        except Blocked as error:
+            item['error'] = str(error)
+            return 'unknown'
     if tasks:
         return 'producing'
-    if checkpoint is not None:
-        require(checkpoint['job_sha256'] == hashlib.sha256(raw).hexdigest())
     if any(e.get('stage') in ('generation', 'download') for e in events):
         return 'unknown'
     if spent or stage == 'generation' or journal.get('replacement') or any(
@@ -217,6 +221,8 @@ def run(root, project_key, intent='continue'):
         first = candidates[0]
         if len(candidates) > 1:
             action = 'choose_job'
+        elif first.get('error'):
+            action = 'film-resume'
         elif first['task_nos']:
             action = 'get_tasks_status' if len(first['task_nos']) > 1 else 'get_task'
         else:

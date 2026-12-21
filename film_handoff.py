@@ -11,6 +11,7 @@ from film_recovery import PROJECT
 from local_state import LocalStateBusy, state_lock
 
 STAGES = ('writing', 'generation', 'assembly')
+REVIEW_FIELDS = ('film_history', 'source_review93')
 
 
 class Blocked(ValueError):
@@ -28,6 +29,64 @@ def read(path):
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode('utf-8')).hexdigest()
+
+
+def core_fields(job):
+    # Only root review evidence is mutable. Its validity is checked by source_review93.
+    return {key: digest(value) for key, value in job.items() if key not in REVIEW_FIELDS}
+
+
+def legacy_match(job, expected, original=None):
+    if original is not None:
+        raw = original.read_bytes()
+        return (hashlib.sha256(raw).hexdigest() == expected
+                and core_fields(json.loads(raw.decode('utf-8-sig'))) == core_fields(job))
+    # Reconstruct common exact encodings of the former JOB, never accept a partial hash.
+    for removed in [(REVIEW_FIELDS[0],), (REVIEW_FIELDS[1],), REVIEW_FIELDS]:
+        if not all(key in job for key in removed):
+            continue
+        candidate = {key: val for key, val in job.items() if key not in removed}
+        for ascii_only in (False, True):
+            for options in ({}, {'indent': 2}, {'indent': 4}, {'separators': (',', ':')}):
+                value = json.dumps(candidate, ensure_ascii=ascii_only, **options)
+                for newline in ('\n', '\r\n'):
+                    payload = value.replace('\n', newline).encode('utf-8')
+                    for prefix in (b'', b'\xef\xbb\xbf'):
+                        h = hashlib.sha256(prefix + payload)
+                        if h.hexdigest() == expected:
+                            return True
+                        h.update(newline.encode())
+                        if h.hexdigest() == expected:
+                            return True
+    return False
+
+
+def check_job(old, job, raw_hash, original=None, advancing=False):
+    if 'handoff_version' not in old:
+        if old['job_sha256'] != raw_hash and not legacy_match(job, old['job_sha256'], original):
+            raise Blocked('LEGACY_JOB_UNVERIFIED')
+        return
+    require(old['handoff_version'] == 2 and isinstance(old.get('core_fields'), dict)
+            and digest(old['core_fields']) == old.get('core_sha256'), 'INVALID_HANDOFF')
+    current = core_fields(job)
+    if digest(current) != old['core_sha256']:
+        error = Blocked('JOB_CHANGED')
+        error.fields = sorted(k for k in old['core_fields'].keys() | current.keys()
+                              if old['core_fields'].get(k) != current.get(k))
+        # A new stage may collect outputs not present when writing. Never replace existing inputs.
+        if advancing and all(k not in old['core_fields'] and k in {
+                'clips', 'srt', 'music', 'task_id', 'task_no', 'task_nos'} for k in error.fields):
+            return
+        raise error
+
+
+def backup_checkpoint(path, raw):
+    backup = path.with_name(path.name + '.' + hashlib.sha256(raw).hexdigest() + '.bak')
+    if backup.exists():
+        require(backup.read_bytes() == raw, 'INVALID_BACKUP')
+    else:
+        with backup.open('xb') as stream:
+            stream.write(raw)
 
 
 def identity(args, job, journal, rules_path):
@@ -96,18 +155,19 @@ def run(args):
         require(saving or checkpoint.is_file(), 'HANDOFF_MISSING')
         old = None
         if checkpoint.exists():
-            old = read(checkpoint)
+            checkpoint_bytes = checkpoint.read_bytes()
+            old = json.loads(checkpoint_bytes.decode('utf-8-sig'))
             require(isinstance(old, dict) and old.pop('checksum', None) == digest(old), 'INVALID_HANDOFF')
-        job_hash = sha256(path)
-        job = read(path)
+        raw = path.read_bytes()
+        job_hash = hashlib.sha256(raw).hexdigest()
+        job = json.loads(raw.decode('utf-8-sig'))
+        require(isinstance(job, dict), 'INVALID_JOB')
         journal = read(journal_path)
         binding = identity(args, job, journal, rules_path)
         if old is not None:
             require(old['binding'] == binding, 'HANDOFF_MISMATCH')
             require(old['stage'] in STAGES and type(old['spent_credits']) is int
                     and old['spent_credits'] >= 0, 'INVALID_HANDOFF')
-            if not saving:
-                require(old['job_sha256'] == job_hash, 'JOB_CHANGED')
 
         stage = args.stage if saving else old['stage']
         spent = args.spent_credits if saving else old['spent_credits']
@@ -115,6 +175,9 @@ def run(args):
         if saving and old is not None:
             require(STAGES.index(stage) >= STAGES.index(old['stage'])
                     and spent >= old['spent_credits'], 'STALE_HANDOFF')
+        if old is not None:
+            check_job(old, job, job_hash, getattr(args, 'original_job', None),
+                      advancing=saving and stage != old['stage'])
         script = (path.parent / args.script).absolute() if saving else Path(old['confirmed_script'])
         if saving and script.is_dir():
             script = script / 'DRAFT.txt'
@@ -138,10 +201,17 @@ def run(args):
                 'INPUT_CHANGED')
         tasks = task_numbers(job, latest, old['task_nos'] if old is not None else [],
                              args.task_no if saving else [])
-        if saving:
+        upgrading = old is not None and 'handoff_version' not in old and not saving
+        if saving or upgrading:
+            fields = core_fields(job)
             record = dict(binding=binding, job_sha256=job_hash, stage=stage,
+                          handoff_version=2, core_fields=fields, core_sha256=digest(fields),
                           confirmed_script=str(script), script_sha256=script_hash,
                           assets=files, task_nos=tasks, spent_credits=spent)
+            if old is not None:
+                require(checkpoint.read_bytes() == checkpoint_bytes, 'INPUT_CHANGED')
+                backup_checkpoint(checkpoint, checkpoint_bytes)
+            require(sha256(path) == job_hash, 'INPUT_CHANGED')
             atomic(checkpoint, dict(record, checksum=digest(record)))
         action = {'writing': 'film-preflight', 'generation': 'verify_submission',
                   'assembly': 'resume_assembly'}[stage]
@@ -162,6 +232,8 @@ def main(argv=None):
         sub.add_argument('--project-key')
         sub.add_argument('--run-id')
         sub.add_argument('--rules-version', type=int)
+        if name == 'film-resume':
+            sub.add_argument('--original-job', type=Path, help='Exact original JOB backup for legacy verification only')
         if name == 'film-handoff':
             sub.add_argument('--stage', choices=STAGES, required=True)
             sub.add_argument('--script', type=Path, required=True, help='Script file or folder containing DRAFT.txt; relative to JOB')
@@ -174,6 +246,12 @@ def main(argv=None):
     except (Blocked, LocalStateBusy, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         result = dict(status='blocked', error=str(exc) if isinstance(exc, Blocked) else 'HANDOFF_UNAVAILABLE',
                       next_action='verify_original_run', allow_create=False)
+        if result['error'] == 'JOB_CHANGED':
+            result.update(changed_fields=exc.fields, next_action='compare_core_fields_with_original_job',
+                          warning='Restore the original job. Do not overwrite the checkpoint or resubmit.')
+        if result['error'] == 'LEGACY_JOB_UNVERIFIED':
+            result.update(next_action='verify_original_job_backup',
+                          warning='Use film-resume JOB --original-job BACKUP. Do not overwrite the checkpoint or resubmit.')
         if result['error'] in ('RUN_MISSING', 'HANDOFF_MISSING'):
             result.update(next_action='inspect_project_worklist',
                           warning='No checkpoint: use film-worklist before requesting task IDs. Do not resubmit.')

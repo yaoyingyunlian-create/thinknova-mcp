@@ -4,7 +4,7 @@
 
 ## 取证
 
-3.1.90：在客户工作目录运行 `python .thinknova-run.py film-source-review job.json --transcribe`。读取 contact_sheet_paths 的每一张图；精简输出需从 details 回读完整报告，读取受限则用普通输出。若旧目录不可读，使用原 JOB 和原片重新取证，不修改权限、不重建任务。新目录只继承工作区权限，不要把私有素材放入公共目录。
+3.1.91：在客户工作目录运行 `python .thinknova-run.py film-source-review job.json --transcribe`。读取 contact_sheet_paths 的每一张图；精简输出需从 details 回读完整报告，读取受限则用普通输出。若旧目录不可读，使用原 JOB 和原片重新取证，不修改权限、不重建任务。新目录只继承工作区权限，不要把私有素材放入公共目录。
 
 退出 0 且 review_required 表示取证成功，不表示通过。按 review_steps 核对人物、商品、嘴形及逐句转写，按下文补证，将完整 source_review93 放回原 JOB，再执行 `python .thinknova-run.py film job.json --recheck`。blocked 时根据 stage、error 和 next_action 修复；只有转写失败才用 asr_reason。权限错误先检查工作区读写及看图工具授权，不放宽整个磁盘权限。
 
@@ -17,6 +17,14 @@ Use the original JOB and clips. Read every contact_sheet_paths image, verify the
 成功只表示取证完成：preview_only=true，allow_delivery=false，allow_publish=false，next_action=review_contact_sheets。历史不明也可取证。samples 目录内 contact-*.jpg 联系表按段顺序从左到右、从上到下排列，每页 5×4，对照 source_review93.clips[].frames 的文件名和原片秒数。每 0.5 秒取时间点起第一张有效帧，另保留截取范围内最后有效帧，不重复同一帧。联系表用于跨段对照人物，不替代看原片。
 
 ## 上条对照
+
+### 跨会话续做 / Resume across sessions
+
+在客户工作目录运行 `python .thinknova-run.py film-resume job.json`。同一份 JOB 仅更新顶层 film_history 或 source_review93 后，不要重存交接。恢复只核对原单；仍须按下文验证历史归属、原片、对白和嘴形。恢复成功不代表通过审查，不授权下单。
+
+旧交接首次核验通过后会保存 .bak 并升级。若 LEGACY_JOB_UNVERIFIED，使用 `python .thinknova-run.py film-resume job.json --original-job "原始备份路径"`，必须提供交接时逐字节一致的 JOB 备份，不是当前文件。无备份且不能验证时，保留原单请支持核实。JOB_CHANGED 时检查 changed_fields，找回原数据。不要删除凭据、换阶段重存、重新报价或生成。
+
+After updating only top-level film_history or source_review93, resume the same JOB without re-saving the handoff. A verified legacy checkpoint is backed up and upgraded once. If verification fails, use --original-job with the exact original JOB backup; otherwise stop and preserve all evidence. Never overwrite a mismatch. Resume does not approve review, authorize spending or trigger a new submission.
 
 job.film_history 原样使用服务端结果，project_key 和 film_run_id 必须匹配当前项目与本轮。不得拿 first_film93 自报。
 
