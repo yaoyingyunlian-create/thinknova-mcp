@@ -47,7 +47,8 @@ def bind_policy(job, *, rules=None):
 
 def writing93(job):
     return (job.get('writing_policy_revision') == '92' and job.get('writing_checks_revision') == '93'
-            and form(job) == 'genre' and not experimental_store(job) and not job.get('event_promo')
+            and (form(job) == 'genre' or form(job) == 'shop' and job.get('writing_review_revision') == '96')
+            and not experimental_store(job) and not job.get('event_promo')
             and not job.get('story_narrative'))
 
 
@@ -64,6 +65,8 @@ def writing96(job):
 
 
 def draft_sha256(job):
+    from film_writing import continuation
+    job = continuation(job) or job
     return sha256({key: job[key] for key in (*DIGEST_FIELDS, *EXTRA_FIELDS, 'writing_version', 'writing_sources',
                   *(('project_key',) if experimental_store(job) else ()),
                   *(('project_key', 'writing_policy_revision', 'writing_policy_digest', 'writing_summary')
@@ -74,8 +77,16 @@ def draft_sha256(job):
                   *(('music', 'music_license', 'music_db', 'event_promo') if music(job) else ())) if key in job})
 
 
+def intro_fields(job):
+    request = job.get('customer_intro_request')
+    if form(job) == 'shop' and isinstance(request, str) and request.strip():
+        return dict(customer_intro_sha256=hashlib.sha256(request.strip().encode('utf-8')).hexdigest())
+    return {}
+
+
 def quote_fields(job, run_id):
-    from film_writing import check_ready
+    from film_writing import check_ready, require_new_quote
+    require_new_quote(job)
     check_ready(job)
     current = job.get('writing_policy_revision') == '92'
     if current:
@@ -89,11 +100,14 @@ def quote_fields(job, run_id):
         if not filled(job.get('project_key')) or job.get('film_run_id') != run_id:
             raise ValueError('FILM_EXPERIMENT_PROJECT_OR_RUN_REQUIRED')
     clips = job.get('segments', job.get('clips'))
+    if writing96(job):
+        prompt_checks(clips)
     shared = dict(film_profile='store_v2', film_run_id=run_id, film_segment_count=len(clips),
                   script_rules_revision=job['script_rules_revision'], quality_policy_revision=job['quality_policy_revision'],
                   film_form=form(job), writing_draft_sha256=draft_sha256(job))
     from writing_evidence import release_fields
     shared.update(release_fields())
+    shared.update(intro_fields(job))
     if current:
         shared.update(writing_policy_revision='92', writing_policy_digest=job['writing_policy_digest'])
         if writing96(job):
@@ -101,15 +115,18 @@ def quote_fields(job, run_id):
     for key in ('project_key', 'continuity_asset_id', 'privacy_requirements'):
         if job.get(key):
             shared[key] = job[key]
-    return [dict(shared, film_segment_number=i, storyboard=c['storyboard'],
+    return [dict(film_segment_number=i, recovery_only=True) if refs96.snapshot(c) or c.get('file')
+            else dict(shared, film_segment_number=i, storyboard=c['storyboard'],
                  duration_seconds=c['duration_seconds'] if current else 10 if experimental else 15,
                  **({} if music(job) else dict(dialogue=c['dialogue'])),
                  **{k:c[k] for k in ('privacy_receipt_id','reference_asset_ids','reference_roles') if c.get(k)})
             for i,c in enumerate(clips,1)]
 
 
-def video_request(job, fields, inputs):
+def video_request(job, fields, inputs, *, warnings=None):
     """Build one read-only request without exporting local media or review notes."""
+    from film_writing import require_new_quote
+    require_new_quote(job)
     from dialogue_encoding import validate_text
     from store_film import ASSET
     optional = ('prompt', 'client_request_id', 'resolution', 'visual_subject', 'reference_asset_ids',
@@ -124,6 +141,7 @@ def video_request(job, fields, inputs):
         if type(i) is not int or not 1 <= i <= len(expected) or sha256(fields) != sha256(expected[i-1]):
             raise ValueError('FILM_QUOTE_INPUT_CONFLICT: versioned segment')
     clip = job.get('segments', job.get('clips'))[i-1]
+    require_new_quote(job, clip)
     args = dict(fields)
     for key in optional:
         original = args.get(key, clip.get(key, job.get(key) if key == 'resolution' else None))
@@ -170,14 +188,21 @@ def video_request(job, fields, inputs):
     if (not isinstance(args['client_request_id'], str) or not args['client_request_id'].strip()
             or len(args['client_request_id'].encode('utf-8')) > 128):
         raise ValueError('FILM_QUOTE_INPUT_INVALID: client_request_id')
+    from film_prompt_guard import validate_segment
+    from film_writing import ordinary
+    notices = validate_segment(args, ordinary(job))
+    if warnings is not None:
+        warnings.extend(notices)
     return {'quote_request': {'tool':'animate_image', 'arguments':args}}
 
 
 def generation_arguments(job, segment, args, *, segment_index=None):
     """Carry 91 into the actual quote request, without calling a paid reviewer."""
+    from film_writing import require_new_quote
     experimental = experimental_store(job)
     if not silence91(job):
         return args
+    require_new_quote(job, segment)
     result = dict(args, quality_policy_revision=job['quality_policy_revision'], film_form=form(job))
     for field in ('film_run_id', 'project_key'):
         if filled(job.get(field)):
@@ -210,6 +235,10 @@ def generation_arguments(job, segment, args, *, segment_index=None):
         result.update(fields)
     elif form(job) not in ('shop', 'genre', 'event_promo'):
         raise ValueError('FILM_QUALITY_FORM_INVALID')
+    else:
+        from writing_evidence import release_fields
+        result.update(release_fields())
+        result.update(intro_fields(job))
     if job.get('privacy_requirements') is not None:
         receipt = segment.get('privacy_receipt_id')
         if not isinstance(receipt, str) or not re.fullmatch(r'[a-f0-9]{48}', receipt):
@@ -217,6 +246,9 @@ def generation_arguments(job, segment, args, *, segment_index=None):
         result.update(privacy_requirements=job['privacy_requirements'], privacy_receipt_id=receipt)
     elif segment.get('privacy_receipt_id') is not None:
         result['privacy_receipt_id'] = segment['privacy_receipt_id']
+    from film_prompt_guard import validate_segment
+    from film_writing import ordinary
+    validate_segment(result, ordinary(job))
     return result
 
 
@@ -299,7 +331,7 @@ def _current96(job):
     if not writing96(job):
         return False
     # A finalized pre-upgrade report is bound to the original checklist and receipt.
-    if job.get('story_receipt'):
+    if job.get('story_receipt') and refs96.snapshot(job):
         from film_writing import completed, story_receipt
         report = job.get('quality91_review')
         entries = report.get('checks') if isinstance(report, dict) else None
@@ -418,6 +450,10 @@ def _index(number, items):
     return number - 1 if type(number) is int and 1 <= number <= len(items) else None
 
 
+def _name_overlay(job, name):
+    return writing96(job) and filled(name) and job.get('closing_overlay') == [name]
+
+
 def _closing_match(job, close, name, text):
     if not filled(close) or not filled(name):
         return False
@@ -483,7 +519,8 @@ def _check94(job, report, proof, clips, card, missing, failures):
     if (not filled(close) or len(effective_line(close)) < 2
             or not filled(name) or not any(_closing_match(job, close, name, t) for t in (tail if closing else []))):
         missing.append(f'segments[{len(clips)-1}].dialogue: closing_action 引用具体行动短语')
-    if (not filled(name) or proof.get('closing_destination') != name or name not in closing
+    if (not filled(name) or proof.get('closing_destination') != name
+            or (name not in closing and not _name_overlay(job, name))
             or not _reason(proof.get('closing_reason'), closing)):
         missing.append(f'segments[{len(clips)-1}].dialogue: closing_destination 引用店名，closing_reason 解释去哪里做什么')
 
@@ -501,6 +538,7 @@ def _standards95(job):
         silent_epilogue=dict(action='', reason=''),
         blind_retelling=dict(trouble='', discovery='', ending='', reason=''))
     if writing96(job):
+        standards['blind_retelling']['source_quotes'] = ['', '', '']
         story = job.get('writing_story') or {}
         choice = {key: story.get(key) for key in ('film_type', 'style', 'absurdity', 'body_service')}
         standards.update(
@@ -531,6 +569,7 @@ def _check95(job, proof, clips, missing, failures):
     turns = job['reversals']
     solution = turns[3]['shot']
     after = [text for number, text in dialogue if number > solution]
+    fresh = writing96(job) and not refs96.snapshot(job)
     reasons = set()
 
     def require(key, ok):
@@ -541,7 +580,8 @@ def _check95(job, proof, clips, missing, failures):
         item = raw.get(key)
         item = item if isinstance(item, dict) else {}
         why = item.get('reason')
-        require(key + '.reason', _reason(why, quote) and effective_line(why) not in reasons)
+        require(key + '.reason', _reason(why, quote) and effective_line(why) not in reasons
+                and not (fresh and refs96.contradictory(why)))
         if filled(why):
             reasons.add(effective_line(why))
         return item
@@ -590,10 +630,13 @@ def _check95(job, proof, clips, missing, failures):
     last = lines[-1]
     item = evidence('closing_service_place_time', last)
     parts = [item.get(key) for key in ('service', 'place', 'time')]
+    destination = proof.get('closing_destination')
+    overlay = _name_overlay(job, destination)
     require('closing_service_place_time', item.get('line') == last
-            and all(filled(p) and effective_line(p) and p in last for p in parts)
-            and len(set(parts)) == 3 and filled(proof.get('closing_destination'))
-            and proof['closing_destination'] in last and filled(proof.get('closing_action'))
+            and all(filled(p) and effective_line(p) and (p in last or i == 1 and overlay and p == destination)
+                    for i, p in enumerate(parts))
+            and len(set(parts)) == 3 and filled(destination)
+            and (destination in last or overlay) and filled(proof.get('closing_action'))
             and proof['closing_action'] in last)
     if re.search(r'[。！？!?]+[”」"]?\s*[^。！？!?\s”」"]|(?<!\d)\.\s+\w', last):
         failures.append(f'segments[{len(clips)-1}].dialogue[-1]: 服务、地点、时间须在完整的一句话内')
@@ -608,6 +651,15 @@ def _check95(job, proof, clips, missing, failures):
             and len({effective_line(a) for a in answers}) == 3)
     if not writing96(job):
         return
+    if fresh:
+        quotes = item.get('source_quotes')
+        anchors = (lines[:3] + [shots[0]['action']],
+                   [turns[3]['result'], shots[solution-1]['action'], proof.get('usage_action')],
+                   [last, shots[-1]['action']])
+        require('blind_retelling', isinstance(quotes, list) and len(quotes) == 3
+                and all(filled(q) and q in choices and filled(answer)
+                        and effective_line(answer) != effective_line(q)
+                        for q, choices, answer in zip(quotes, anchors, answers)))
 
     story = job.get('writing_story')
     story = story if isinstance(story, dict) else {}
@@ -698,6 +750,8 @@ def check_writing_evidence(job, report, missing, failures=None):
                 if item.get('text') != line['text'] or type(item.get('complete')) is not bool:
                     missing.append(prefix + ': text/complete 逐句绑定原文和判断')
                 if (not _reason(reason, text)
+                        or (writing96(job) and not refs96.snapshot(job) and item.get('complete') is True
+                            and refs96.contradictory(reason))
                         or reasons.setdefault(effective_line(reason), text) != text):
                     missing.append(prefix + ': reason 逐句解释语义和上下文，不复用套话')
                 if (dangling or re.search(r'(?<!不)(?:全是|都是|滿是|满是)[。！？!?….\s”」"]*$', text)
@@ -715,7 +769,7 @@ def check_writing_evidence(job, report, missing, failures=None):
     name = (job.get('shop_profile') or {}).get('name')
     closing = report.get('action_evidence')
     tail = closing.get('closing_lines') if isinstance(closing, dict) else None
-    if not (filled(name) and name in last and filled(close) and effective_line(close)
+    if not (filled(name) and (name in last or _name_overlay(job, name)) and filled(close) and effective_line(close)
             and _closing_match(job, close, name, last) and isinstance(tail, list) and all(filled(t) for t in tail)
             and _closing_match(job, close, name, ''.join(tail))):
         missing.append(f'segments[{len(clips)-1}].dialogue: 末段说出真实店名和具体行动，closing_action 引用行动原文')
@@ -842,8 +896,8 @@ def check_materials(job, report, missing):
         if closing:
             missing.append('action_evidence: use platform copy without spoken closing_lines')
     elif (not isinstance(closing, list) or not closing or not all(filled(line) for line in closing)
-            or not filled(shop.get('name')) or effective_line(shop['name']) not in
-            effective_line(' '.join(closing))):
+            or not filled(shop.get('name')) or (not _name_overlay(job, shop['name'])
+            and effective_line(shop['name']) not in effective_line(' '.join(closing)))):
         missing.append('quality91_review.action_evidence.closing_lines')
     else:
         segments = job.get('segments', job.get('clips'))
@@ -852,6 +906,8 @@ def check_materials(job, report, missing):
                 or [line.get('text') if isinstance(line, dict) else None for line in lines[-len(closing):]] != closing):
             missing.append('closing_lines: exact final dialogue')
         for field in ('closing_overlay', 'confirmed_closing_lines'):
+            if field == 'closing_overlay' and _name_overlay(job, shop['name']):
+                continue
             if field in job and job[field] not in ([], closing):
                 missing.append(field + ': preserve exact confirmed closing; no default overlay')
     if event_checks(job):
@@ -952,7 +1008,7 @@ def check_structure(job):
     if any(job.get(field) for field in ('music', 'end_card', 'ambience', 'srt')):
         raise ValueError('FILM_91_NATIVE_TIMELINE_REQUIRED')
     locations = [effective_line(clip['location']) if filled(clip.get('location')) else '' for clip in clips]
-    if not all(locations) or (mode == 'shop' and len(set(locations)) < 3):
+    if not all(locations) or (mode == 'shop' and not new and len(set(locations)) < 3):
         raise ValueError('FILM_QUALITY_LOCATIONS_INVALID')
     if job.get('story_narrative') is True:
         story = job.get('story_plan')
@@ -964,15 +1020,28 @@ def check_structure(job):
         raise ValueError('FILM_QUALITY_ROUTE_INVALID')
 
 
+def prompt_checks(clips):
+    from film_prompt_guard import validate_segment
+    return [warning for number, clip in enumerate(clips, 1)
+            for warning in validate_segment(dict(clip, film_segment_number=number))]
+
+
 def preflight(job, completing_review=False, *, for_quote=True):
-    from film_writing import route
+    from film_writing import route, require_new_quote
+    if for_quote:
+        require_new_quote(job)
     if for_quote and job.get('writing_policy_revision') == '92':
         bind_policy(job)
     if not completing_review and for_quote and route(job) == 'guided':
         from film_writing import check_ready
         require_experiment_rules(job)
         check_ready(job)
-    return review_status(job)
+    result = review_status(job)
+    if for_quote and writing96(job):
+        notices = prompt_checks(job.get('segments', job.get('clips')))
+        if notices:
+            result['prompt_warnings'] = notices
+    return result
 
 
 def _context_matches(job, digest):
@@ -988,6 +1057,8 @@ def _context_matches(job, digest):
 
 
 def review_status(job):
+    from film_writing import continuation
+    job = continuation(job) or job
     result = _review_status(job)
     return refs96.compact(result) if writing96(job) else result
 
@@ -1003,7 +1074,9 @@ def _review_status(job):
     if job.get('writing_policy_revision') == '92':
         result['writing_summary'] = job.get('writing_summary')
         predicted = sum(c['duration_seconds'] for c in job.get('segments', job.get('clips'))) / 1.25
-        low, high = (40, 50) if writing96(job) else (30, 40)
+        low, high = (38, 42) if writing96(job) else (30, 40)
+        if writing96(job):
+            result.update(duration_target_seconds=40, duration_target_range_seconds=[low, high])
         result.update(estimated_seconds_at_1_25x=predicted, duration_target_warning=not low <= predicted <= high)
     # Main-owned helper is deliberately mandatory for 91 only; no paid review here.
     try:
@@ -1057,6 +1130,14 @@ def _review_status(job):
     if current96:
         failures.extend(refs96.duplicates(job.get('segments', job.get('clips'))))
         entries = report.get('checks')
+        if isinstance(entries, dict) and not refs96.snapshot(job):
+            for key in checks(job):
+                entry = entries.get(key)
+                if isinstance(entry, dict) and entry.get('status') == 'pass':
+                    evidence = entry.get('evidence')
+                    if (refs96.contradictory(entry.get('reason')) or isinstance(evidence, list)
+                            and any(refs96.contradictory(text) for text in evidence)):
+                        missing.append('quality91_review.checks.' + key + ': pass 与审稿理由矛盾，请复核')
         reasons = set()
         for key in refs96.SEMANTICS:
             item = entries.get(key) if isinstance(entries, dict) else None

@@ -764,9 +764,25 @@ def pick_font(job, text):
     return cjk if CJK.search(text) else latin
 
 
-def store_script_caption(text, font, bottom=400):
-    return safe_subtitle_text(text, W, H, 87, bottom, 13, max_lines=2, allow_shrink=False,
-                              measure=store_font_measure(font))
+def store_script_caption(text, font, bottom=271):
+    """Fit one complete line without inventing timings for pieces of a spoken cue."""
+    line = ass_escape(' '.join(text.splitlines())).strip()
+    latin = not CJK.search(line) and bool(re.search('[A-Za-z]', line))
+    family, size = ('Arial', 37) if latin else (font, 57)
+    measure = store_font_measure(family, size)
+    room = W - 2 * (42 + 4 + 1)
+    if measure:
+        width = measure(line)
+    else:
+        # Conservative em widths when Pillow or the requested font is unavailable.
+        width = size * sum(.35 if c.isspace() else .65 if c.isascii() and c.islower() and c not in 'mw'
+                           else 1.05 for c in line)
+    fitted = size if latin or width <= room else max(49, math.floor(size * room / width))
+    width *= fitted / size
+    scale = min(100, math.floor(100 * room / max(1, width)))
+    if not line or scale < 1 or not 0 <= bottom < H - fitted:
+        raise ValueError('SUBTITLE_LAYOUT_INVALID: invalid store caption')
+    return rf'{{\q2\fn{family}\fs{fitted}\fscx{scale}}}' + line
 
 
 @lru_cache(maxsize=8)
@@ -789,13 +805,13 @@ def store_font_path(font):
 
 
 @lru_cache(maxsize=8)
-def store_font_measure(font):
+def store_font_measure(font, size=87):
     candidate = store_font_path(font)
     if candidate is None:
         return None
     try:
         from PIL import ImageFont
-        return ImageFont.truetype(str(candidate), 87).getlength
+        return ImageFont.truetype(str(candidate), size).getlength
     except (OSError, ImportError):
         return None
 
@@ -812,15 +828,19 @@ def write_ass(path, job, cues, card_span, font):
     style = u"Style: %s,{f},%d,%s,%s,%s,&H00000000,-1,0,0,0,100,100,0,0,1,%d,0,%d,60,60,%d,1\n"
     head = u"[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, %s\n" % (W, H, fmt)
     revision64 = job.get('script_rules_revision') in ('64', '65', '81', quality_policy.EXP_SCRIPT)
-    if revision64:
-        size, bottom = 87, round(H * 400 / 1920)
     store_film = job.get('film_profile') == 'store_v2' or revision64
+    if store_film:
+        font, bottom = store_caption_font(), 271
     boxed = not store_film and job.get('subtitle_style') == 'box'
     size2 = max(24, round(size * 0.72))
     box = ("Style: %s,{f},%d,%s,%s,&H50141414,&H00000000,-1,0,0,0,100,100,0,0,"
            "3,16,0,2,60,60,%d,1\n")
-    for label, pixels, colour, outline in [('Sub', size, '&H00FFFFFF', 13 if revision64 else 7),
-                                           ('Sub2', size2, '&H00FFFFFF' if store_film else '&H008AE0F5', 6)]:
+    if store_film:
+        for label, family, pixels in [('Sub', font, 57), ('Sub2', 'Arial', 37)]:
+            head += (f'Style: {label},{family},{pixels},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,'
+                     f'-1,0,0,0,100,100,0,0,1,4,1,2,42,42,{bottom},1\n')
+    for label, pixels, colour, outline in ([] if store_film else [
+            ('Sub', size, '&H00FFFFFF', 7), ('Sub2', size2, '&H008AE0F5', 6)]):
         row = box % (label, pixels, colour, colour, bottom) if boxed else (
             style % (label, pixels, colour, colour, '&H00000000' if store_film else '&H00141414', outline, 2, bottom))
         head += row.replace("{f}", font)
@@ -839,7 +859,20 @@ def write_ass(path, job, cues, card_span, font):
     for index, cue in enumerate(cues, 1):
         start, end = ass_time(cue['start']), ass_time(cue['end'])
         upper = bottom
-        padding = 13 if revision64 else 16 if boxed else 7
+        if store_film:
+            try:
+                if cue.get('text2'):
+                    lower = store_script_caption(cue['text2'], font, bottom)
+                    rows.append(f'Dialogue: 0,{start},{end},Sub2,,0,0,{bottom},,{lower}')
+                    upper += (57 if CJK.search(cue['text2']) else 37) + 16
+                primary_end = primary_caption_end(job, cue, card_span)
+                if primary_end > cue['start']:
+                    primary = store_script_caption(cue['text'], font, upper)
+                    rows.append(f'Dialogue: 0,{start},{ass_time(primary_end)},Sub,,0,0,{upper},,{primary}')
+            except ValueError as exc:
+                raise Stop(f'FILM_SUBTITLE_SPLIT_REQUIRED: cue {index} exceeds safe width', 2) from exc
+            continue
+        padding = 16 if boxed else 7
         if cue.get('text2'):
             second = cue['text2'].strip()
             if len(re.sub(r'\s+', '', second)) > 26 or len(second.splitlines()) != 1:
@@ -854,14 +887,7 @@ def write_ass(path, job, cues, card_span, font):
         if primary_end <= cue['start']:
             continue
         end = ass_time(primary_end)
-        if job.get('film_profile') == 'store_v2':
-            try:
-                primary = store_script_caption(cue['text'], font, upper) if revision64 else safe_subtitle_text(
-                    cue['text'], W, H, size, upper, padding, max_lines=1, allow_shrink=False)
-            except ValueError as exc:
-                raise Stop(f'FILM_SUBTITLE_SPLIT_REQUIRED: cue {index} exceeds safe width', 2) from exc
-        else:
-            primary = safe_subtitle_text(cue['text'], W, H, size, upper, padding)
+        primary = safe_subtitle_text(cue['text'], W, H, size, upper, padding)
         rows.append(f'Dialogue: 0,{start},{end},Sub,,0,0,{upper},,{primary}')
     legacy_brand_badge = job.get('script_rules_revision') in ('81', quality_policy.EXP_SCRIPT) and job.get('badge') == 'ThinkNova 生成 · Made with ThinkNova'
     if job.get("badge") and not legacy_brand_badge:
@@ -1405,7 +1431,7 @@ def main():
                 try:
                     store_script_caption(text, pick_font(job, text))
                 except ValueError as exc:
-                    raise Stop(f'FILM_SUBTITLE_SPLIT_REQUIRED: clip {index}, line {cue} exceeds two safe lines', 2) from exc
+                    raise Stop(f'FILM_SUBTITLE_SPLIT_REQUIRED: clip {index}, line {cue} exceeds safe width', 2) from exc
     verified_srt = bool(job.get('film_rules_revision') == '2.4' and job.get('srt'))
     if store_film and job.get('srt') and not verified_srt:
         raise Stop('FILM_STORE_USE_CLIP_CAPTIONS: use subs/subs2 so captions follow speech edits', 2)
@@ -1821,10 +1847,10 @@ def main():
             if not cues or any(not (0 <= c['start'] < c['end'] <= t + 0.05) for c in cues):
                 raise Stop('INVALID_SUBTITLE_TIMELINE: cues must fit the finished video')
 
-        if job.get('film') and job.get('font_size') == 90 and not revision64:
+        if job.get('film') and job.get('font_size') == 90 and not revision64 and not store_film:
             for index, cue in enumerate(cues, 1):
-                if (not store_film or CJK.search(cue['text'])) and len(re.sub(r'\s+', '', cue['text'])) > (8 if store_film else 9):
-                    raise Stop(f'FILM_SUBTITLE_SPLIT_REQUIRED: cue {index} exceeds {8 if store_film else 9} characters', 2)
+                if len(re.sub(r'\s+', '', cue['text'])) > 9:
+                    raise Stop(f'FILM_SUBTITLE_SPLIT_REQUIRED: cue {index} exceeds 9 characters', 2)
 
         print("Joining %d parts, %.1f s ..." % (len(parts), t))
         lst = os.path.join(wk, "list.txt")
@@ -2021,9 +2047,9 @@ def main():
                 passed = False
                 diagnostics.append({'code': 'FILM_DELIVERY_TOO_LONG', 'message': 'Final film exceeds 60 seconds; revise the edit.'})
                 report += '\n  [FILM_DELIVERY_TOO_LONG] Final film exceeds 60 seconds.'
-            elif not 40 <= seconds <= 50:
+            elif not 38 <= seconds <= 42:
                 diagnostics.append({'code': 'FILM_DURATION_TARGET', 'severity': 'warning',
-                                    'message': 'Final film is outside the 40–50 second target.'})
+                                    'message': 'Final film is outside 38–42 seconds; aim for 40 seconds.'})
         if store_film and not playback_matches_timeline(result['duration_seconds'], source_edit_seconds, media_speed):
             passed = False
             message = 'Rendered media duration does not match the edited timeline and recorded playback speed. Reassemble the original clips.'

@@ -136,7 +136,9 @@ class Revision64Tests(unittest.TestCase):
             ass = Path(folder) / 'captions.ass'
             assemble.write_ass(ass, {'script_rules_revision': '64', 'film_profile': 'store_v2'}, cues, None, 'Microsoft YaHei')
             rendered = ass.read_text(encoding='utf-8')
-            self.assertIn('Sub,Microsoft YaHei,87,', rendered)
-            self.assertIn(',1,13,0,2,60,60,400,', rendered)
+            self.assertIn(f'Sub,{assemble.store_caption_font()},57,', rendered)
+            self.assertIn(',1,4,1,2,42,42,271,', rendered)
             self.assertEqual(rendered.count('Dialogue: 0,'), 2)
-            self.assertIn(r'\N', rendered)
+            self.assertNotIn(r'\N', rendered)
+            for cue in cues:
+                self.assertIn(cue['text'], rendered)

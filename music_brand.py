@@ -45,11 +45,28 @@ def steps(job):
     ]
 
 
+def _retake_notice(quote):
+    import sys
+    advice = quote.get('music_retake_advice')
+    if quote.get('film_form') != 'music_brand' or not isinstance(advice, dict):
+        return
+    values = [advice.get(key) for key in ('attempt_number', 'previous_tasks', 'charged_credits',
+                                          'refunded_credits', 'pending_credits')]
+    if not all(type(value) is int and 0 <= value <= 2**63 - 1 for value in values):
+        return
+    attempt, previous, charged, refunded, pending = values
+    if attempt >= 3 and attempt == previous + 1:
+        print(f'音乐片同段第{attempt}次 / Music segment attempt {attempt}: '
+              f'已扣 charged {charged}, 已退 refunded {refunded}, 待结算 pending {pending}. '
+              '先核对原片与预算 / Review existing clips and budget before retaking.', file=sys.stderr)
+
+
 def creation_route(quote):
     """Return a pointer, never copy the short-lived order token into diagnostics."""
     from datetime import datetime, timezone
     legacy = quote.get('legacy_creation')
     if legacy is None:
+        _retake_notice(quote)
         return 'quote_id_only' if quote.get('quote_id') else 'requote_same_request'
     args = legacy.get('arguments') if isinstance(legacy, dict) else None
     if (not isinstance(args, dict) or set(args) != {'prompt', 'client_request_id'}
@@ -66,6 +83,7 @@ def creation_route(quote):
             raise ValueError('MCP_MUSIC_CREATION_RECEIPT_INVALID') from None
         if expires.tzinfo is None or expires <= datetime.now(timezone.utc):
             raise ValueError('MCP_QUOTED_VIDEO_EXPIRED: requote_same_request')
+    _retake_notice(quote)
     return 'legacy_creation.arguments'
 
 

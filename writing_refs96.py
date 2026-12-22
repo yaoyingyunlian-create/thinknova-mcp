@@ -1,5 +1,6 @@
 """Deterministic draft references only. Never infer judgments or authorization."""
 from copy import deepcopy
+import json
 import re
 
 from story_plan import effective_line
@@ -10,6 +11,37 @@ SEMANTICS = {
     'opening_three_lines': '逐句核对前三句是谁、在哪家店、遇到什么麻烦、为何着急、对话怎样承接。',
     'visible_usage_result': '核对谁怎样实际使用、对象发生什么可见变化；仅展示或口述不算。',
 }
+
+
+def snapshot(job, base=None):
+    clips = job.get('segments') or job.get('clips') or []
+    for row in [job, *(clips if isinstance(clips, list) else [])]:
+        if not isinstance(row, dict):
+            continue
+        receipt = row.get('generation_quote')
+        if (isinstance(receipt, dict) and receipt.get('quote_only') is True
+                and receipt.get('creates_task') is False and receipt.get('reserves_credits') is False
+                and type(receipt.get('estimated_credits')) is int and receipt['estimated_credits'] >= 0):
+            return True
+        for entry in (row, receipt if isinstance(receipt, dict) else {}):
+            if (any(isinstance(entry.get(k), str) and entry[k].strip()
+                    for k in ('task_no', 'task_id', 'quote_id'))
+                    or type(entry.get('task_id')) is int and entry['task_id'] > 0
+                    or re.fullmatch('[a-f0-9]{64}', str(entry.get('quote_fingerprint', '')))):
+                return True
+        if base and row.get('file') and (base / row['file']).is_file():
+            return True
+    return False
+
+
+def contradictory(reason):
+    # Only explicit negative findings, not a verdict about the underlying script.
+    return isinstance(reason, str) and bool(re.search(
+        r'不通过|未通过|不合格|语义不完整|句子不完整|断在半句|无法复述|看不懂|因果不成立|'
+        r'缺乏因果|逻辑不通|没有实际使用|未展示使用|没有可见结果|前后矛盾|'
+        r'不通過|語義不完整|無法復述|因果不通|未展示使用過程|'
+        r'\b(?:fails?|failed|incomplete sentence|not complete|cannot retell|no visible result|'
+        r'not demonstrated|does not follow|not shown)\b', reason, re.I))
 
 
 def _fill(item, key, value):
@@ -112,6 +144,8 @@ def duplicates(clips):
 
 
 def example(path):
+    if 'blind_retelling' in path:
+        return '独立复述麻烦、发现、结局，source_quotes 分别引用开场、破局、尾声 / Cite opening, solution and ending.'
     if 'independent_context' in path:
         return '独立读稿后记录实际输入及依据 / Record actual isolated inputs: evidence=["<原稿位置 + 读者复述>"]'
     if 'closing' in path:
@@ -125,6 +159,12 @@ def example(path):
     return '独立说明 / Explain: "<段号及原句> → <判断理由>"'
 
 
+def issue_summary(result):
+    return json.dumps(dict(issues=result.get('writing_fixes', []) + result.get('missing_fields', []),
+                           total=result['issue_group_count'], remaining=result['remaining_issue_group_count'],
+                           examples=result['repair_examples']), ensure_ascii=False)
+
+
 def compact(result):
     if result['status'] != 'blocked':
         return result
@@ -133,10 +173,25 @@ def compact(result):
         for msg in result.get(field, []):
             path = msg.split(':', 1)[0]
             key = re.sub(r'\[\d+\]|\.\d+\b', '[*]', path)
-            if key.startswith('quality91_review.checks.'):
-                key = 'quality91_review.checks'
+            key = key.removeprefix('quality91_review.checks.').removeprefix('writing_checks.standards.')
+            key = key.removesuffix('.reason')
+            if 'closing' in msg:
+                key = 'closing'
+            elif 'blind_retelling' in msg:
+                key = 'blind_retelling'
+            elif 'usage_' in msg or key == 'visible_usage_result':
+                key = 'usage'
+            elif '重复对白' in msg:
+                key = 'dialogue.duplicate'
+            elif 'short_reason' in msg:
+                key = 'dialogue.short_reason'
+            elif 'customer_' in msg:
+                key = 'customer'
+            elif key.startswith('segments[') and '(' in msg and msg.endswith(')'):
+                key = msg.rsplit('(', 1)[1][:-1]
             groups.setdefault(key, (field, msg))
     result['issue_group_count'] = len(groups)
+    result['remaining_issue_group_count'] = max(0, len(groups) - 5)
     result['repair_examples'] = {key: example(key) for key in list(groups)[:5]}
     for field in ('writing_fixes', 'missing_fields'):
         if field in result:

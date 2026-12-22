@@ -17,13 +17,13 @@ import workspace_launcher
 def fixture_manifest():
     hashes = {name: hashlib.sha256(b'fixture').hexdigest()
               for name in ('bootstrap.py', 'toolkit.py', 'workspace_launcher.py')}
-    return json.dumps(dict(version='thinknova-automation-toolkit-v3.1.92',
+    return json.dumps(dict(version='thinknova-automation-toolkit-v3.1.93',
         revision=hashlib.sha256(json.dumps(hashes, separators=(',', ':')).encode()).hexdigest(),
         files=[dict(path=k, sha256=v) for k, v in hashes.items()]))
 
 
 def verified_report():
-    return dict(active_version='3.1.92', active_commit='a' * 40, latest_commit='a' * 40,
+    return dict(active_version='3.1.93', active_commit='a' * 40, latest_commit='a' * 40,
                 active_revision='b' * 64, local_ready=True, integrity_verified=True, update_status='current')
 
 
@@ -76,8 +76,8 @@ class BootstrapTests(unittest.TestCase):
     def test_candidate_floor_and_revision_before_merge(self):
         status = dict(update_available=True, latest_commit='abc', installed_commit='old',
                       source=bootstrap.REPOSITORY)
-        for manifest in (fixture_manifest().replace('3.1.92', '3.1.91'),
-                         fixture_manifest().replace('3.1.92', '3.1.92-beta'),
+        for manifest in (fixture_manifest().replace('3.1.93', '3.1.92'),
+                         fixture_manifest().replace('3.1.93', '3.1.93-beta'),
                          fixture_manifest().replace('toolkit.py', 'other.py')):
             with patch.object(bootstrap, 'check', return_value=status), patch.object(
                     bootstrap, 'git', side_effect=['', '', 'abc', '', manifest]) as git:
@@ -99,11 +99,11 @@ class BootstrapTests(unittest.TestCase):
         import update
         import zipfile
         url = 'https://api.thinknova.top/api/v1/mcp/toolkit/download'
-        for version, extra in [('3.1.91', False), ('3.1.92', True), ('3.1.92', False)]:
+        for version, extra in [('3.1.92', False), ('3.1.93', True), ('3.1.93', False)]:
             stream = io.BytesIO()
             stream.url = url
             with zipfile.ZipFile(stream, 'w') as archive:
-                archive.writestr('manifest.json', fixture_manifest().replace('3.1.92', version))
+                archive.writestr('manifest.json', fixture_manifest().replace('3.1.93', version))
                 for entry in json.loads(fixture_manifest())['files']:
                     archive.writestr(entry['path'], b'fixture')
                 if extra:
@@ -113,7 +113,7 @@ class BootstrapTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory, patch.object(
                     update.urllib.request, 'urlopen', return_value=stream):
                 target = Path(directory) / 'install'
-                if extra or version == '3.1.91':
+                if extra or version == '3.1.92':
                     with self.assertRaises((RuntimeError, ValueError)):
                         update.install(url, digest, target)
                     self.assertFalse(target.exists())
@@ -245,7 +245,7 @@ class BootstrapTests(unittest.TestCase):
                                          encoding='utf-8', check=True)
                 self.assertEqual(process.stdout.strip(), 'customer project film with spaces.json')
                 self.assertIn(str(expected_root / 'bootstrap.py'), process.stderr)
-                self.assertIn('3.1.92', process.stderr)
+                self.assertIn('3.1.93', process.stderr)
             report['active_toolkit'] = str(old)
             bootstrap.write_workspace_json(workspace / '.thinknova-toolkit.json', {'toolkit': str(old)})
             (old / 'bootstrap.py').write_text(
@@ -278,7 +278,7 @@ class WorkspaceVerificationTests(unittest.TestCase):
             (self.root / name).write_bytes(b'fixture')
             hashes[name] = hashlib.sha256(b'fixture').hexdigest()
         revision = hashlib.sha256(json.dumps(hashes, separators=(',', ':')).encode()).hexdigest()
-        self.manifest = json.dumps(dict(version='3.1.92', revision=revision,
+        self.manifest = json.dumps(dict(version='3.1.93', revision=revision,
             files=[dict(path=k, sha256=v) for k, v in hashes.items()]))
         (self.root / 'manifest.json').write_text(self.manifest, encoding='utf-8')
         self.remote = dict(source=bootstrap.REPOSITORY, installed_commit='b' * 40,
@@ -327,7 +327,7 @@ class WorkspaceVerificationTests(unittest.TestCase):
             run.assert_called_once()
 
     def test_stale_remote_current_only_allows_local_lookup(self):
-        self.manifest = self.manifest.replace('3.1.92', '3.1.91')
+        self.manifest = self.manifest.replace('3.1.93', '3.1.92')
         (self.root / 'manifest.json').write_text(self.manifest, encoding='utf-8')
         with patch.object(bootstrap, 'check', return_value={**self.remote, 'update_available': False}):
             code, report = self.run_cli('update')
@@ -369,13 +369,13 @@ class WorkspaceVerificationTests(unittest.TestCase):
     def test_verified_success_records_actual_release(self):
         with patch.object(bootstrap, 'update', return_value=self.remote):
             code, report = self.run_cli('update')
-            self.assertEqual((code, report['update_status'], report['active_version']), (0, 'updated', '3.1.92'))
+            self.assertEqual((code, report['update_status'], report['active_version']), (0, 'updated', '3.1.93'))
             self.assertEqual(report['active_commit'], self.remote['latest_commit'])
             self.assertEqual(report['active_toolkit'], str(self.root))
             self.assertTrue(report['integrity_verified'])
             with self.assertRaisesRegex(RuntimeError, 'COMMIT_MISMATCH'):
                 bootstrap.verified_manifest(self.root, 'f' * 40)
-            (self.root / 'manifest.json').write_text(self.manifest.replace('3.1.92', 'fake'), encoding='utf-8')
+            (self.root / 'manifest.json').write_text(self.manifest.replace('3.1.93', 'fake'), encoding='utf-8')
             with self.assertRaisesRegex(RuntimeError, 'INVALID_MANIFEST'):
                 bootstrap.verified_manifest(self.root)
 

@@ -793,7 +793,10 @@ def main(oauth_get_result=None) -> int:
                     from film_review_audit import check_first_segment
                     check_first_segment(draft, job_path.parent)
                 inputs = json.loads(args.quote_input.read_text(encoding='utf-8-sig')) if args.quote_input else {}
-                request = video_request(draft, fields[args.quote_segment-1], inputs)
+                warnings = []
+                request = video_request(draft, fields[args.quote_segment-1], inputs, warnings=warnings)
+                if warnings:
+                    result['prompt_warnings'] = warnings
                 if materials is not None:
                     segment_materials = check_job_materials(draft, job_path, request['quote_request']['arguments'])
                     result['segment_materials'] = segment_materials

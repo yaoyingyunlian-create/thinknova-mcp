@@ -1,5 +1,6 @@
 import copy
 import unittest
+from unittest.mock import patch
 
 import creative_review as cr
 import quality91 as q
@@ -22,6 +23,10 @@ class Writing93Tests(unittest.TestCase):
         prior = dict(self.initial, material_analysis=analysis())
         initialize_policy(prior)
         prior['writing_review_revision'] = '94'
+        # Reconstruct historical reports using their original writer, not the new admission gate.
+        self.legacy_writer = patch('film_writing.ordinary', return_value=False)
+        self.legacy_writer.start()
+        self.addCleanup(self.legacy_writer.stop)
         self.save(prior)
         for i in (1, 2, 3):
             advance(self.path, i)
@@ -56,6 +61,7 @@ class Writing93Tests(unittest.TestCase):
         self.save(job)
 
     def test_material_binding(self):
+        self.legacy_writer.stop()
         changed = dict(self.job, material_analysis=analysis('service'))
         self.assertEqual(completed(changed), 0)
         self.assertNotEqual(q.draft_sha256(changed), q.draft_sha256(self.job))
@@ -297,10 +303,11 @@ class Writing93Tests(unittest.TestCase):
         self.assertIsNone(prepare(self.path))
 
     def test_legacy(self):
+        self.legacy_writer.stop()
         for job in [dict(writing_policy_revision='92'), dict(film_form='shop', shop_profile={'name':'a'}),
                     dict(film_form='event_promo'), dict(film_form='music_brand')]:
             initialize_policy(job)
-            self.assertFalse(q.writing93(job))
+            self.assertEqual(q.writing96(job), job.get('film_form') == 'shop')
 
     def test_saved95_review_and_missing_evidence(self):
         self.review_case('95')
@@ -390,6 +397,7 @@ class Writing93Tests(unittest.TestCase):
             q.check_structure(job)
 
     def review_case(self, revision):
+        self.legacy_writer.stop()
         fresh = dict(self.initial)
         initialize_policy(fresh)
         self.assertTrue(q.writing96(fresh))
@@ -449,6 +457,7 @@ class Writing93Tests(unittest.TestCase):
         standards['blind_retelling'].update(trouble='旧鞋突然开胶', discovery='按住鞋边可以合拢',
                                              ending='大家也想修鞋', reason='不懂修鞋也能看懂')
         if revision == '96':
+            standards['blind_retelling']['source_quotes'] = [lines[0], shots[0]['action'], shots[-1]['action']]
             standards['creative_choice'].update(film_type='生活短剧', style='反差喜剧', absurdity='light',
                                                  body_service=False, reason='日常修鞋适合轻喜剧')
             standards['reaction'].update(shot=9, action=shots[8]['action'], reason='顾客对修好鞋子感到意外')
@@ -473,6 +482,7 @@ class Writing93Tests(unittest.TestCase):
         if revision == '96':
             self.check_compact96(job)
         if revision == '95':
+            self.legacy_writer.start()
             fresh['writing_review_revision'] = '95'
         self.save(dict(fresh, material_analysis=analysis()))
         for step in (1, 2, 3):
@@ -498,9 +508,10 @@ class Writing93Tests(unittest.TestCase):
                        if 'writing_evidence' in e][-1]['review96']
             self.assertEqual(receipt['segments'], list(map(segment_digest, fields)))
             self.assertEqual(receipt['revision'], fields[0]['toolkit_revision'])
-            self.assertEqual(fields[0]['toolkit_version'], '3.1.92')
+            self.assertEqual(fields[0]['toolkit_version'], '3.1.93')
             self.assertNotEqual(receipt['segments'][0], segment_digest(dict(fields[0], dialogue=[])))
         if revision == '96':
+            self.check_continuation(read(self.path), fields)
             self.check_legacy96(read(self.path))
         self.assertTrue(all(f['writing_policy_revision'] == '92' and f['film_segment_count'] == 3
                             and f.get('writing_review_revision') == ('96' if revision == '96' else None)
@@ -520,8 +531,49 @@ class Writing93Tests(unittest.TestCase):
         self.rebind()
         self.assertEqual(q.review_status(job)['error'], 'FILM_QUALITY_REVIEW_FAILED')
 
+    def check_continuation(self, job, fields):
+        from film_writing import route
+        from film_review_audit import check_first_segment, sha256
+        first, second = job['segments'][:2]
+        first.update(task_no='task_123456789abc', file='first.mp4', quote_id='original',
+                     generation_quote=dict(fields[0], quote_fingerprint='a'*64))
+        self.assertEqual(route(job), 'guided')
+        self.assertEqual(completed(job), 6)
+        self.assertEqual(q.draft_sha256(job), fields[0]['writing_draft_sha256'])
+        with self.assertRaisesRegex(ValueError, 'FIRST_SEGMENT_REVIEW_REQUIRED'):
+            check_first_segment(job, self.path.parent)
+        source = self.path.parent / first['file']
+        source.write_bytes(b'local receipt binding only')
+        job['first_segment_review'] = dict(film_run_id=job['film_run_id'], draft_sha256=q.draft_sha256(job),
+            segment=1, status='pass', task_no=first['task_no'], file=first['file'], observation='fixture',
+            sha256=sha256(source))
+        check_first_segment(job, self.path.parent)
+        original = read(self.path)
+        self.save(job)
+        try:
+            self.assertIsNone(prepare(self.path))
+            self.assertEqual(read(self.path), job)
+        finally:
+            self.save(original)
+        current = q.quote_fields(job, job['film_run_id'])
+        self.assertTrue(current[0]['recovery_only'])
+        self.assertEqual(current[1:], fields[1:])
+        with self.assertRaisesRegex(ValueError, 'RECOVERY_ONLY'):
+            q.generation_arguments(job, first, {})
+        with self.assertRaisesRegex(ValueError, 'RECOVERY_ONLY'):
+            q.video_request(job, current[0], {})
+        self.assertEqual(q.generation_arguments(job, second, {})['film_segment_number'], 2)
+        request = q.video_request(job, current[1], dict(prompt='Repair', reference_asset_ids=['asset_first'],
+                                                        continuity_asset_id='asset_cast'))
+        self.assertEqual(request['quote_request']['arguments']['film_segment_number'], 2)
+        second['dialogue'][0]['text'] += '改动'
+        self.assertEqual(route(job), 'resume')
+        with self.assertRaisesRegex(ValueError, 'RECOVERY_ONLY'):
+            q.quote_fields(job, job['film_run_id'])
+
     def check_legacy96(self, saved):
         from film_writing import material, story_receipt
+        saved['task_no'] = 'task_123456789abc'
         report = saved['quality91_review']
         context = q.review_context(saved)
         context.pop('opening_three_lines')
@@ -538,6 +590,7 @@ class Writing93Tests(unittest.TestCase):
         self.assertEqual(q.review_status(saved)['status'], 'blocked')
 
     def check_compact96(self, original):
+        self.check_new_guards(original)
         job = copy.deepcopy(original)
         report = job['quality91_review']
         proof = report['writing_checks']
@@ -567,6 +620,7 @@ class Writing93Tests(unittest.TestCase):
         del proof['usage_action']
         last = job['segments'][-1]
         last['dialogue'][-1]['text'] = '我先私信淡滨尼松间头疗，约下班后来做头疗'
+        standards['blind_retelling']['source_quotes'][-1] = last['dialogue'][-1]['text']
         last['storyboard'][-2]['start_seconds'] = last['storyboard'][-3]['end_seconds'] = 7
         job['shop_profile']['name'] = '松间头疗'
         proof['closing_action'] = '私信淡滨尼松间头疗'
@@ -589,6 +643,38 @@ class Writing93Tests(unittest.TestCase):
         report['writing_checks'] = {}
         result = q.review_status(job)
         self.assertGreater(result['issue_group_count'], 5)
+        self.assertEqual(result['remaining_issue_group_count'], result['issue_group_count'] - 5)
         self.assertEqual(len(result['repair_examples']), 5)
         self.assertTrue(all(result['repair_examples'].values()))
         self.assertLessEqual(len(result['missing_fields']) + len(result['writing_fixes']), 5)
+
+    def check_new_guards(self, original):
+        job = copy.deepcopy(original)
+        report = job['quality91_review']
+        proof = report['writing_checks']
+        standards = proof['standards']
+        self.assertTrue(q.review_status(job)['duration_target_warning'])  # 45 / 1.25
+        for key, reason in [('real_world_causality', '现实因果不成立'), ('visible_usage_result', 'No visible result')]:
+            check = report['checks'][key]
+            check['reason'] = reason
+            self.assertEqual(q.review_status(job)['next_action'], 'review_required')
+            del check['reason']
+        quotes = standards['blind_retelling']['source_quotes']
+        quotes.reverse()
+        self.assertNotEqual(q.review_status(job)['status'], 'ready')
+        quotes.reverse()
+        last = job['segments'][-1]['dialogue'][-1]
+        name = job['shop_profile']['name']
+        closing = last['text'].replace(name, '')
+        last['text'] = proof['lines'][-1][-1]['text'] = closing
+        proof['lines'][-1][-1]['reason'] = '顾客今天带鞋来修'
+        report['action_evidence']['closing_lines'] = [closing]
+        standards['closing_service_place_time']['line'] = closing
+        standards['resolved_without_repeating_trouble']['after_lines'][-1] = closing
+        job['film_form'] = 'shop'
+        for overlay, expected in [([], 'blocked'), (['错误店名'], 'blocked'), ([name], 'ready')]:
+            job['closing_overlay'] = overlay
+            proof['draft_sha256'] = report['draft_sha256'] = q.draft_sha256(job)
+            report['independent_context']['sha256'] = q.sha256(q.review_context(job))
+            result = q.review_status(job)
+            self.assertEqual(result['status'], expected, result.get('missing_fields'))

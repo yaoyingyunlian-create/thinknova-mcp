@@ -53,17 +53,61 @@ class Writing92Tests(unittest.TestCase):
         self.assertEqual(read(self.path)['writing_policy_digest'], 'a'*64)
 
     def test_old_and_special_forms(self):
-        for values in (dict(writing_version='0.2'), dict(segments=self.clips), dict(film_form='music_brand'),
+        from film_writing import route, require_new_quote
+        for mode in ('shop', 'genre'):
+            for field in ('clips', 'segments'):
+                job = dict(read(self.path), film_form=mode, writing_version='0.2', writing_steps=['old'],
+                           writing_policy_revision='92', writing_review_revision='95',
+                           quality91_review={'status':'ready'}, **{field: self.clips})
+                job[field][0]['generation_quote'] = {'script_rules_revision':'81'}
+                self.assertEqual(route(job), 'guided')
+                with self.assertRaisesRegex(ValueError, '96_REQUIRED'):
+                    require_new_quote(job)
+                initialize_policy(job)
+                self.assertTrue(q.writing96(job))
+                for receipt in (dict(quote_fingerprint='a'*64), dict(quote_id='original'),
+                                dict(quote_only=True, creates_task=False, reserves_credits=False, estimated_credits=60)):
+                    job[field][0]['generation_quote'] = receipt
+                    job['writing_review_revision'] = '94'
+                    self.assertEqual(route(job), 'resume')
+                    initialize_policy(job)
+                    self.assertEqual(job['writing_review_revision'], '94')
+                del job[field][0]['generation_quote']
+        for values in (dict(task_no='task_123456789abc'), dict(quote_id='existing'), dict(film_form='music_brand'),
                        dict(film_form='event_promo'), dict(shop_profile={'category':'event_promo'})):
             job = dict(read(self.path), **values)
             initialize_policy(job)
             self.assertNotIn('writing_policy_revision', job)
 
+    def test_local_receipts_never_authorize_new_quotes(self):
+        for mode in ('shop', 'genre'):
+            for receipt in (dict(quote_id='local-only'), dict(quote_fingerprint='a'*64),
+                            dict(task_no='task_123456789abc')):
+                for nested in (False, True):
+                    job = draft(mode)
+                    if nested:
+                        job['segments'][0]['generation_quote'] = receipt
+                    else:
+                        job.update(receipt)
+                    self.save(job)
+                    before = self.path.read_bytes()
+                    state = advance(self.path, None)
+                    self.assertFalse(state['new_quote_allowed'])
+                    self.assertEqual(state['next_action'], 'verify_original_quote_or_task_on_server')
+                    self.assertEqual(self.path.read_bytes(), before)
+                    for fn, args in ((q.preflight, (job,)), (q.quote_fields, (job, self.run_id)),
+                                     (q.video_request, (job, {}, {})),
+                                     (q.generation_arguments, (job, job['segments'][0], {}))):
+                        with self.assertRaisesRegex(ValueError, 'SNAPSHOT_RECOVERY_ONLY'):
+                            fn(*args)
+
     def test_manual_binding_and_rewrite_once(self):
-        self.save(dict(read(self.path), writing_policy_revision='92', writing_policy_digest='a'*64))
+        from test_film_materials93 import analysis
+        self.save(dict(read(self.path), material_analysis=analysis(), writing_policy_revision='92', writing_policy_digest='a'*64))
         for i in (1,2,3):
             advance(self.path,i)
-        story = dict(self.story)
+        self.assertEqual(read(self.path)['opening_type'], '日常反差')
+        story = dict(self.story, film_type='生活', style='写实', absurdity='light', body_service=False)
         del story['absurd_element']
         self.save(dict(read(self.path), writing_story=story))
         with self.assertRaisesRegex(ValueError,'REVISE_ONCE'):
@@ -91,6 +135,11 @@ class Writing92Tests(unittest.TestCase):
         self.assertFalse(story_summary(dict(alt, alternative_reason='写实'), [], {})['warnings'])
 
     def test_six_steps_mixed_durations(self):
+        # Recreate the original 92 writer for this legacy contract only.
+        from unittest.mock import patch
+        self.enterContext(patch('film_writing.ordinary', return_value=False))
+        self.save(dict(read(self.path), writing_policy_revision='92', quality_policy_revision='91',
+                       script_rules_revision='81'))
         self.snapshot()
         for i in (1,2,3):
             advance(self.path,i)

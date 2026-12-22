@@ -1,6 +1,6 @@
 ## 新稿逐条核验 / Script evidence and progress
 
-3.1.92：先用 `film-worklist . --project-key KEY --intent continue` 选稿；明确另写用 `--intent new`，新建独立目录。普通剧情片先读 [写稿检查](writing93.md) 和 [原片复核](source-review93.md)。本地检查 93 与新稿独立审稿 96 不替代服务端策略 92。MCP_RULES_UNAVAILABLE 或 MCP_RULES_STORAGE_UNAVAILABLE 时，保留支持编号，以 preflight/failed 和原错误码上报 support_reference，不带 task_no，联系支持，不虚构规则或继续报价。
+3.1.93：先用 `film-worklist . --project-key KEY --intent continue` 选稿；明确另写用 `--intent new`，新建独立目录。普通剧情片先读 [写稿检查](writing93.md) 和 [原片复核](source-review93.md)。本地检查 93 与新稿独立审稿 96 不替代服务端策略 92。MCP_RULES_UNAVAILABLE 或 MCP_RULES_STORAGE_UNAVAILABLE 时，保留支持编号，以 preflight/failed 和原错误码上报 support_reference，不带 task_no，联系支持，不虚构规则或继续报价。
 For ordinary new stories follow writing93.md and source-review93.md. Keep server policy 92. On rule storage failure report only the support reference and preflight error code without a task number; stop before quoting.
 
 普通新稿：get_content_rules 传项目 project_key 和 film_run_id（下方 run_id）；仅客户明确指定本次拍法时传 request_direction，不传隐私。核对 writing_policy_revision=92、writing_policy_digest 和 writing_policy 原文。无项目的单账号省略 project_key。先按第 1 步存快照，再进入 film-writing；缺摘要先核实服务版本，不自造摘要。见 workflow/materials.md。

@@ -319,7 +319,9 @@ class Quality91Tests(unittest.TestCase):
 
     def test_actual_quote_payload_carries_form_and_first_frame_receipt(self):
         from automation import quoted_generation_args
-        job = draft('genre')
+        with self.assertRaisesRegex(ValueError, '96_REQUIRED'):
+            q.generation_arguments(draft('genre'), {}, {})
+        job = dict(draft('shop'), customer_intro_request='请介绍门店')
         job['privacy_requirements'] = dict(version=1, rules=[dict(role='顾客', appearance='灰衣背影',
             restriction='no_identifiable_face', original='不拍顾客的脸', source_reference='owner#1')])
         segment = dict(privacy_receipt_id='c' * 48)
@@ -330,10 +332,10 @@ class Quality91Tests(unittest.TestCase):
         created = quoted_generation_args(client, 'animate_image', args, {'quote_mode_supported': True})
         payload = client.tool.call_args.args[1]['quote_request']['arguments']
         self.assertEqual(payload['quality_policy_revision'], '91')
-        self.assertEqual(payload['film_form'], 'genre')
+        self.assertEqual(payload['film_form'], 'shop')
         self.assertEqual(payload['privacy_receipt_id'], 'c' * 48)
         self.assertEqual(payload['privacy_requirements'], job['privacy_requirements'])
-        self.assertEqual(created['film_form'], 'genre')
+        self.assertEqual(created['film_form'], 'shop')
         self.assertEqual(created['privacy_receipt_id'], 'c' * 48)
         with self.assertRaisesRegex(ValueError, 'FIRST_FRAME_RECEIPT_REQUIRED'):
             q.generation_arguments(job, {}, {})

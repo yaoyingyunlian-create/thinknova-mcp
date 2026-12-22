@@ -5,7 +5,7 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
-**3.1.92 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
+**3.1.93 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
 
 规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺证仅预览，发布单独确认并用 Ego Lite。
 
@@ -27,7 +27,7 @@ Use materials placed in the current project's knowledge and asset libraries dire
 
 ## 新稿按步骤写 / Guided writing
 
-3.1.92 新会话先用 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue` 查看本项目，先回查在制单，再接定稿，同级多稿让用户选择；停稿不挡路。明确另写用 `--intent new`，换新目录。Check the project worklist first; never restart paid work.
+3.1.93 新会话先用 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue` 查看本项目，先回查在制单，再接定稿，同级多稿让用户选择；停稿不挡路。明确另写用 `--intent new`，换新目录。Check the project worklist first; never restart paid work.
 
 新门店剧情片在策略 92 上应用本地检查 93 和独立审稿 96。先按 workflow/materials.md 分析资料；按 workflow/writing93.md 对照最近七条定稿（含失败），三格同义必须改稿，不以字面不同放行；按 workflow/source-review93.md 复核每段原片，未过不发布。以下三条由头检查只是初筛。
 New standard stories: follow workflow/materials.md, workflow/writing93.md and workflow/source-review93.md. Compare seven finalized stories including failed ones. Exact text checks alone are insufficient.
@@ -36,7 +36,7 @@ New standard stories: follow workflow/materials.md, workflow/writing93.md and wo
 
 从项目启动器运行 `python .thinknova-run.py film-writing JOB.json`，仅读取返回的当前步骤。在 JOB 填好返回的字段，再执行同一命令加 `--complete N`。缺项按返回字段修正；重新运行从最早变动的步骤继续。第 3 步的时事检查用 `topic_hook_check={source,used:false,reason}`，实际借卡时填 `used:true,card_id,valid_until`。第 6 步用 film-review-context、film-review-template 做独立对账，再运行 film-preflight。客户主动要求平实介绍时记录原话 customer_intro_request，明确使用 shop。赛事使用 shop_profile.category=event_promo。开场池与示例维护在 `rules/writing-openings.json`，示例字段为 type、concern、setup、payoff。
 
-首秒拍麻烦，按片型库选择结构和荒诞档，不强造怪规矩。至少三次可见升级，产品实际作用破局，结尾再反转。两人以上，卖点配动作自然回应两三次；健康类不夸张效果。遇 WRITING_REVISE_ONCE 由编剧助手按照缺口改一次再交第 4 步；仍缺则保留警告、独立审稿，不无限改。避开最近三条已交付的同一由头。按模型实际支持选 6/7/8/9/10/15 秒，不固定句数，每句一镜。普通新稿按故事排 3–12 段，1.25 倍后目标 40–50 秒，最长 60 秒。后文旧稿固定 15 秒和旧卖点次数不适用于 92。
+首秒拍麻烦，按片型库选择结构和荒诞档，不强造怪规矩。至少三次可见升级，产品实际作用破局，结尾再反转。两人以上，卖点配动作自然回应两三次；健康类不夸张效果。遇 WRITING_REVISE_ONCE 由编剧助手按照缺口改一次再交第 4 步；仍缺则保留警告、独立审稿，不无限改。避开最近三条已交付的同一由头。按模型实际支持选 6/7/8/9/10/15 秒，不固定句数，每句一镜。普通新稿按故事排 3–12 段，1.25 倍后目标 38–42 秒，最长 60 秒。后文旧稿固定 15 秒和旧卖点次数不适用于 92。
 
 For ordinary new work start a fresh JOB with project facts, fetch get_content_rules for this project and run, and save the rule snapshot. Require writing revision 92 and its returned digest. Never downgrade or fabricate it. Show trouble immediately, escalate an absurd premise three times (or justify a believable misunderstanding), demonstrate the product with two speakers and 2–3 benefit replies, then twist again. Revise a missing premise once and retain warnings. Choose supported 6/7/8/9/10/15s clips. Pair lines and shots by speaking time, not a fixed count. Older fixed-length guidance applies only to legacy drafts.
 

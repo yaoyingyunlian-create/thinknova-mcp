@@ -39,6 +39,8 @@ class WritingFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'job.json'
             job = draft('genre')
+            from test_film_materials93 import analysis
+            job.update(material_analysis=analysis(), writing_policy_revision='92', writing_policy_digest='a'*64)
             job.update(script_rules_revision='64', writing_sources=['menu.txt'])
             for card in job['knowledge_cards']:
                 card['pain']='开胶'
@@ -116,6 +118,9 @@ class WritingFlowTests(unittest.TestCase):
         self.assertFalse(repeated_setup(candidate, [dict(scene='desk')]))
 
     def test_guided_resume_quote_and_invalidations(self):
+        # Exercise the original pre-92 writer and its quote serialization in isolation.
+        from unittest.mock import patch
+        self.enterContext(patch('film_writing.ordinary', return_value=False))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'job.json'
             job = draft('genre')

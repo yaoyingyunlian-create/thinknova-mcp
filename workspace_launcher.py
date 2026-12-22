@@ -11,8 +11,8 @@ import sys
 import tempfile
 
 
-MIN_VERSION = (3, 1, 92)
-UPDATE_HELP = ('TOOLKIT_UPDATE_REQUIRED: 需更新至 3.1.92 或更高并核验最新版本。'
+MIN_VERSION = (3, 1, 93)
+UPDATE_HELP = ('TOOLKIT_UPDATE_REQUIRED: 需更新至 3.1.93 或更高并核验最新版本。'
                '若系统请求审批，请批准官方 GitHub/Gitee 网络访问和本地安装后重试 check-update。'
                '仅可查旧单，禁止新建或重发。 / Approve official network and local install access '
                'if prompted, then retry check-update. Existing jobs only; do not resubmit.')

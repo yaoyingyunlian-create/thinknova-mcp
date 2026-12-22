@@ -1,4 +1,8 @@
 # 音乐驱动品牌片 / Music-led brand films
+同项目、同一 film_run_id 的同段已有两笔不同任务时，新请求报价从第 3 次起查看 generation_quote.music_retake_advice。向客户说明本次序号、历史已扣、已退和待结算积分，本次估价另列。先查原单、能否复用或重剪及剩余预算，再按已有授权决定是否补拍。提醒不等于授权或自动拦截。重复报价不增加次数，同一请求不重复计数。工具将提醒写入标准错误，不改变 quote_check 或建单参数。
+
+From attempt 3 for the same project, run and segment, report generation_quote.music_retake_advice: attempt number and prior charged, refunded and pending credits, separately from this estimate. Check existing orders, reuse or recut options and budget before any authorized retake. A notice neither approves nor blocks creation. Requotes and repeated request IDs do not add attempts. The CLI uses stderr without changing quote_check or order arguments.
+
 赛事无对白概念片在单片 JOB 保留 shop_profile.category=event_promo、film_form=music_brand，明确设置 event_profile.footage_mode=concept。允许比赛段全部新生成，检查赛场全景和设计的关键回合。跳过下文真实场馆、当天实况及喊名要求，文案注明概念演绎。真实品牌、赛事事实和报名依据仍须核对。未选概念模式沿用原要求。
 For an event_promo music_brand concept set event_profile.footage_mode=concept in the local job only. Use a generated arena reveal and staged play instead of documented venue, live action or spoken name. Label the concept in copy and verify brand, event and registration claims.
 音乐片建单先核预算及原任务。quote_check.creation_route 为 legacy_creation.arguments 时，用同一连接把 generation_quote.legacy_creation.arguments 原样交给 animate_image，仅含 prompt 短时凭据和原 client_request_id。禁止另加字段、补对白或记录凭据。仅支持 quote_id 时用原请求号、quote_id、已批准 max_credits 三项；连接丢字段就停，勿改用裸提示词。凭据过期沿用原首帧和请求号重报，结果不明先查原单。

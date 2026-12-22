@@ -23,6 +23,15 @@ def writing_rules(job, *, review_context=False):
         if job.get('writing_review_revision') in ('95', '96'):
             rules[5][3] += ' ' + rules[5][4]
         if writing96(job):
+            from writing_refs96 import snapshot
+            if not review_context or not snapshot(job) or has_reader_quotes(job):
+                rules[3][2] = ('按麻烦选择生活误会或怪规矩，三次可见升级，实际使用破局，最后再反转。'
+                               'Choose a misunderstanding or absurd rule to fit the trouble; escalate three times, show use and twist.')
+                rules[4][4] = rules[4][4].replace('40–50', '38–42')
+                rules[4][4] += ' 目标40秒。Target 40s.'
+                rules[5][5] += (' 店名可用 closing_overlay=[真实店名] 代替口播地点，末句保留服务、时间和行动。'
+                                'The verified name overlay may replace spoken place only. '
+                                'blind_retelling.source_quotes 按麻烦、发现、结局各引用一句原稿。')
             rules[3][1] += '; film_type, style, absurdity=none/light/medium/heavy, body_service=true/false'
             rules[3][2] += ' ' + rules[3][3]
             rules[4][2] = rules[4][4]
@@ -116,6 +125,7 @@ def material(job, step):
 
 
 def completed(job):
+    job = continuation(job) or job
     saved = job.get('writing_steps', [])
     if not isinstance(saved, list) or job.get('writing_version') != '0.2':
         return 0
@@ -123,6 +133,42 @@ def completed(job):
         if sha256(material(job, n)) != digest:
             return n-1
     return min(len(saved), 6)
+
+
+def continuation(job):
+    """Recover only a finalized 96 draft with execution metadata added after review."""
+    from writing_refs96 import snapshot
+    if not writing96(job) or not has_reader_quotes(job) or not job.get('story_receipt'):
+        return None
+    key = 'segments' if 'segments' in job else 'clips'
+    clips = job.get(key)
+    if (not isinstance(clips, list) or not clips or not all(isinstance(c, dict) for c in clips)
+            or not (clips[0].get('task_no') or clips[0].get('task_id'))
+            or snapshot(dict(job, clips=[], segments=[]))
+            or all(snapshot(c) or c.get('file') for c in clips)):
+        return None
+    runtime = {'task_no', 'task_id', 'quote_id', 'quote_fingerprint', 'generation_quote', 'file'}
+    if any(c.get('generation_quote') for c in clips):
+        from store_storyboard import use_quoted_revision
+        try:
+            use_quoted_revision(dict(job))
+        except ValueError:
+            return None
+    clean = dict(job)
+    clean[key] = [{k:v for k,v in c.items() if k not in runtime} for c in clips]
+    if completed(clean) == 6 and clean['story_receipt'] == story_receipt(clean):
+        return clean
+    return None
+
+
+def require_new_quote(job, segment=None):
+    # Local identifiers route recovery; only the server can verify the original transaction.
+    from writing_refs96 import snapshot
+    if ((snapshot(job) and not continuation(job))
+            or isinstance(segment, dict) and (snapshot(segment) or segment.get('file'))):
+        raise ValueError('FILM_SNAPSHOT_RECOVERY_ONLY: verify original quote or task on server; no new quote')
+    if ordinary(job) and not writing96(job):
+        raise ValueError('WRITING_STEP_REQUIRED: 1 WRITING_REVIEW_96_REQUIRED')
 
 
 def check_ready(job):
@@ -150,21 +196,14 @@ def route(job, base=None):
     experimental = experimental_store(job)
     if job.get('story_narrative') is True or job.get('story_plan') and str(job.get('script_rules_revision')) == '65':
         return 'numbered_story'
-    clips = job.get('segments') or job.get('clips') or []
-    for entry in [job, *(clips if isinstance(clips, list) else [])]:
-        if not isinstance(entry, dict):
-            continue
-        receipt = entry.get('generation_quote') or {}
-        if (entry.get('task_id') or entry.get('task_no') or entry.get('quote_id')
-                or entry.get('quote_fingerprint') or isinstance(receipt, dict) and any(
-                    receipt.get(k) for k in ('quote_id', 'quote_fingerprint', 'script_rules_revision'))
-                or base and entry.get('file') and (base / entry['file']).is_file()):
-            return 'resume'
+    from writing_refs96 import snapshot
+    if snapshot(job, base):
+        return 'guided' if continuation(job) else 'resume'
     if experimental:
         return 'guided'
     if form(job) == 'shop' and isinstance(job.get('customer_intro_request'), str) and job['customer_intro_request'].strip():
         return 'customer_directed'
-    if (form(job) == 'music_brand' or job.get('film_profile') == 'store_v2' or job.get('shop_profile') or job.get('writing_version')
+    if (job.get('film_form') in ('shop', 'genre') or form(job) == 'music_brand' or job.get('film_profile') == 'store_v2' or job.get('shop_profile') or job.get('writing_version')
             or job.get('quality_policy_revision') or str(job.get('script_rules_revision')) == '81'
             or str(job.get('script_rules_revision')) in ('64','65')):
         return 'guided'
@@ -218,24 +257,22 @@ def prepare(path):
     return None
 
 
+def ordinary(job):
+    return (route(job) == 'guided' and not experimental_store(job)
+            and form(job) in ('genre', 'shop') and not job.get('event_promo'))
+
+
 def initialize_policy(job):
-    if 'writing_policy_revision' in job or route(job) != 'guided':
-        return
-    if (experimental_store(job) or form(job) not in ('genre', 'shop') or job.get('event_promo')
-            or (job.get('shop_profile') or {}).get('category') == 'event_promo'
-            or job.get('writing_version') or job.get('writing_steps')
-            or any(job.get(k) for k in ('segments', 'clips', 'writing_story', 'quality91_review'))):
-        return
-    job.update(writing_policy_revision='92', quality_policy_revision='91', script_rules_revision='81')
-    # A preselected card and the old two-reversal shot plan survive removal of clips for a rewrite.
-    reversals = job.get('reversals')
-    legacy_plan = (job.get('selected_card_id') and job.get('selection_reason')
-                   and isinstance(reversals, list) and len(reversals) == 2
-                   and all(isinstance(r, dict) and type(r.get('shot')) is int and r['shot'] > 0
-                           and r.get('result') for r in reversals))
-    if form(job) == 'genre' and not legacy_plan:
-        job['writing_checks_revision'] = '93'
-        job.setdefault('writing_review_revision', '96')
+    if ordinary(job):
+        job.update(writing_policy_revision='92', quality_policy_revision='91', script_rules_revision='81',
+                   writing_checks_revision='93', writing_review_revision='96')
+
+
+def has_reader_quotes(job):
+    row = job
+    for field in ('quality91_review', 'writing_checks', 'standards', 'blind_retelling', 'source_quotes'):
+        row = row.get(field) if isinstance(row, dict) else None
+    return bool(row)
 
 
 def bind_snapshot(path, job):
@@ -296,7 +333,9 @@ def advance(path, requested):
     with state_lock(path):
         job = read(path)
         if route(job, path.parent) in ('resume', 'numbered_story'):
-            return {'status':'resume_original', 'next_action':'use_original_snapshot'}
+            return {'status':'resume_original', 'next_action':'verify_original_quote_or_task_on_server'
+                    if route(job, path.parent) == 'resume' else 'use_original_snapshot',
+                    'new_quote_allowed':False, 'creates_task':False, 'reserves_credits':False}
         if job.get('quality_policy_revision', '91') not in ('91', '90', 90, 91, EXP_QUALITY):
             raise ValueError('Existing versioned jobs keep their original workflow.')
         if route(job) == 'customer_directed':
@@ -388,7 +427,15 @@ def advance(path, requested):
             if music:
                 pool = ['低机位跟拍', '动作匹配剪辑', '环境声先入', '节拍特写', '快速推进', '远近景对切']
             available = [v for v in pool if v not in [r.get('opening_type') for r in past[-5:]]]
-            job['opening_type'] = random.SystemRandom().choice(available or [v for v in pool if v != previous.get('opening_type')])
+            if writing96(job):
+                pain = normalize(choice['pain'])
+                matches = [kind for kind, terms in catalog['pain_matches'].items()
+                           if any(normalize(term) in pain for term in terms)]
+                options = matches or catalog['everyday']
+                job['opening_type'] = next((v for v in options if v in available),
+                                           next((v for v in options if v != previous.get('opening_type')), options[0]))
+            else:
+                job['opening_type'] = random.SystemRandom().choice(available or [v for v in pool if v != previous.get('opening_type')])
             job['story_structure'] = 'music_brand' if music else '乙' if previous.get('story_structure') == '甲' else '甲'
         elif requested == 4:
             story = job.get('writing_story') or {}
@@ -434,6 +481,7 @@ def advance(path, requested):
                            locations=[c['location'] for c in clips], customer_type=job['writing_choice']['audience'],
                            opening_line=clips[0]['storyboard'][0]['action'] if music else clips[0]['dialogue'][0]['text'])
         else:
+            from writing_refs96 import issue_summary
             report = preflight(job, completing_review=True)
             rejected = job.get('writing_rejected_drafts', [])
             if report.get('error') == 'FILM_QUALITY_REVIEW_FAILED':
@@ -441,7 +489,8 @@ def advance(path, requested):
                 if digest not in rejected:
                     job['writing_rejected_drafts'] = rejected + [digest]
                     atomic(path, job)
-                fixes = ''.join(' ' + s for s in report.get('writing_fixes', []))
+                fixes = (' ' + issue_summary(report) if report.get('repair_examples')
+                         else ''.join(' ' + s for s in report.get('writing_fixes', [])))
                 if len(job['writing_rejected_drafts']) >= 2:
                     raise DraftStopped('WRITING_REVIEW_FAILED: stop this draft after one rewrite' + fixes)
                 raise ValueError('WRITING_REVIEW_FAILED: revise once' + fixes)
@@ -450,8 +499,7 @@ def advance(path, requested):
             if report['status'] != 'ready':
                 issues = report.get('missing_fields', []) + report.get('writing_fixes', [])
                 if report.get('repair_examples'):
-                    raise ValueError(json.dumps(dict(issues=issues, examples=report['repair_examples']),
-                                                ensure_ascii=False))
+                    raise ValueError(issue_summary(report))
                 raise ValueError(str(issues or report['next_action']))
             if writing93(job):
                 story_gate(path, job, finalize=True)

@@ -35,7 +35,7 @@ class SubtitleLayoutTests(unittest.TestCase):
     @unittest.skipUnless(__import__('shutil').which('ffmpeg'), 'FFmpeg required for frame inspection')
     def test_localized_render_stays_inside_frame(self):
         import subprocess
-        from PIL import Image
+        import re
         phrases = ['每天现烤，七点出第一炉。', 'Baked fresh every morning.', '毎朝焼きたてです。',
                    '매일 아침 갓 구운 빵입니다.', 'Roti segar setiap pagi.', 'ขนมปังอบใหม่ทุกเช้า',
                    'Ba\u0301nh mi\u0300 mới mỗi ngày.', 'Pan recién hecho cada día.']
@@ -44,14 +44,35 @@ class SubtitleLayoutTests(unittest.TestCase):
             cues = [{'start':i, 'end':i+1, 'text':phrase} for i, phrase in enumerate(phrases)]
             assemble.write_ass(str(folder/'subs.ass'), {'film_profile':'store_v2','script_rules_revision':'81'},
                                cues, None, 'Microsoft YaHei')
-            subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','color=black:s=1080x1920:r=1:d=8',
-                            '-vf','ass=subs.ass','-frames:v','8','frame-%d.png'],cwd=folder,check=True,timeout=40)
-            for i in range(1,9):
-                with Image.open(folder/f'frame-{i}.png') as frame:
-                    bounds = frame.convert('L').point(lambda value: 255 if value > 120 else 0).getbbox()
-                    self.assertIsNotNone(bounds, phrases[i-1])
-                    self.assertGreaterEqual(bounds[0], 55)
-                    self.assertLessEqual(bounds[2], 1025)
+            frames = subprocess.check_output(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i',
+                    'color=black:s=1080x1920:r=1:d=8','-vf','ass=subs.ass','-frames:v','8',
+                    '-pix_fmt','gray','-f','rawvideo','-'], cwd=folder, timeout=40)
+            area = 1080 * 1920
+            for i, phrase in enumerate(phrases):
+                xs = [p.start() % 1080 for p in re.finditer(b'[\x79-\xff]', frames[i*area:(i+1)*area])]
+                self.assertTrue(xs, phrase)
+                self.assertGreaterEqual(min(xs), 42)
+                self.assertLess(max(xs), 1038)
+
+    def test_store_bilingual_long_lines_preserve_actual_windows(self):
+        zh = '今天刚刚出炉的面包，您可以先尝一尝再决定要不要带回家。'
+        en = 'Try our freshly baked bread before deciding what to take home.'
+        cues = [dict(start=.37, end=2.61, text=zh, text2=en),
+                dict(start=3.14, end=5.82, text=en, text2=zh)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'subs.ass'
+            assemble.write_ass(path, {'film_profile':'store_v2'}, cues, None, 'Microsoft YaHei')
+            data = path.read_text(encoding='utf-8')
+            self.assertIn('Style: Sub2,Arial,37,', data)
+            self.assertNotIn(r'\N', data)
+            rows = [row for row in data.splitlines() if row.startswith('Dialogue:')]
+            self.assertEqual(len(rows), 4)
+            for i, cue in enumerate(cues):
+                for row, text in zip(rows[2*i:2*i+2], (cue['text2'], cue['text'])):
+                    self.assertEqual(row.split(',')[1:3], [assemble.ass_time(cue[k]) for k in ('start','end')])
+                    self.assertTrue(row.endswith(text))
+                    self.assertIn(r'\fs49' if text == zh else r'\fnArial\fs37', row)
+                    self.assertIn(r'\q2', row)
 
     def test_quiet_edits_protect_story_and_budget(self):
         clip = {'storyboard':[{'start_seconds':0,'end_seconds':15,'trim_silence':True}]}
