@@ -27,6 +27,9 @@ def writing_rules(job, *, review_context=False):
             rules[3][2] += ' ' + rules[3][3]
             rules[4][2] = rules[4][4]
             rules[5][3] += ' ' + rules[5][5]
+            if not review_context:
+                rules[5][3] += (' 原稿引用按定位自动补齐；独立审稿分别说明现实因果、前三句承接、实际使用及可见结果。'
+                                '全片不重复对白。')
         rules[3] = rules[3][:3]
         rules[4] = rules[4][:3]
         rules[5] = rules[5][:4]
@@ -445,7 +448,11 @@ def advance(path, requested):
             if report['draft_sha256'] in rejected:
                 raise ValueError('WRITING_REVIEW_FAILED: revise the rejected draft before review')
             if report['status'] != 'ready':
-                raise ValueError(str(report.get('missing_fields', []) + report.get('writing_fixes', []) or report['next_action']))
+                issues = report.get('missing_fields', []) + report.get('writing_fixes', [])
+                if report.get('repair_examples'):
+                    raise ValueError(json.dumps(dict(issues=issues, examples=report['repair_examples']),
+                                                ensure_ascii=False))
+                raise ValueError(str(issues or report['next_action']))
             if writing93(job):
                 story_gate(path, job, finalize=True)
                 job['story_receipt'] = story_receipt(job)

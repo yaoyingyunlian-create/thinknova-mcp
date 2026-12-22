@@ -14,8 +14,16 @@ import toolkit
 import workspace_launcher
 
 
+def fixture_manifest():
+    hashes = {name: hashlib.sha256(b'fixture').hexdigest()
+              for name in ('bootstrap.py', 'toolkit.py', 'workspace_launcher.py')}
+    return json.dumps(dict(version='thinknova-automation-toolkit-v3.1.92',
+        revision=hashlib.sha256(json.dumps(hashes, separators=(',', ':')).encode()).hexdigest(),
+        files=[dict(path=k, sha256=v) for k, v in hashes.items()]))
+
+
 def verified_report():
-    return dict(active_version='candidate', active_commit='a' * 40, latest_commit='a' * 40,
+    return dict(active_version='3.1.92', active_commit='a' * 40, latest_commit='a' * 40,
                 active_revision='b' * 64, local_ready=True, integrity_verified=True, update_status='current')
 
 
@@ -45,7 +53,9 @@ class BootstrapTests(unittest.TestCase):
 
     def test_update_without_confirmation_fast_forwards(self):
         with patch.object(bootstrap, 'check', return_value={'update_available': True, 'latest_commit': 'abc', 'installed_commit': 'old', 'source': bootstrap.GITEE_REPOSITORY}), patch.object(bootstrap, 'git', side_effect=['', '', 'abc', '', '']) as git, patch.object(bootstrap.subprocess, 'run') as setup:
-            bootstrap.update(False)
+            git.side_effect = ['', '', 'abc', '', fixture_manifest(), '']
+            with patch.object(bootstrap, 'verified_manifest'):
+                bootstrap.update(False)
             self.assertEqual(git.call_args_list[-1].args, ('merge', '--ff-only', 'abc'))
             setup.assert_called_once()
 
@@ -57,9 +67,59 @@ class BootstrapTests(unittest.TestCase):
 
     def test_confirmed_update_fast_forwards(self):
         with patch.object(bootstrap, 'check', return_value={'update_available': True, 'latest_commit': 'abc', 'installed_commit': 'old', 'source': bootstrap.GITEE_REPOSITORY}), patch.object(bootstrap, 'git', side_effect=['', '', 'abc', '', '']) as git, patch.object(bootstrap.subprocess, 'run') as fresh_setup:
-            bootstrap.update(True)
+            git.side_effect = ['', '', 'abc', '', fixture_manifest(), '']
+            with patch.object(bootstrap, 'verified_manifest'):
+                bootstrap.update(True)
             self.assertEqual(git.call_args_list[-1].args, ('merge', '--ff-only', 'abc'))
             fresh_setup.assert_called_once_with([bootstrap.sys.executable, str(bootstrap.ROOT / 'bootstrap.py'), 'setup'], check=True)
+
+    def test_candidate_floor_and_revision_before_merge(self):
+        status = dict(update_available=True, latest_commit='abc', installed_commit='old',
+                      source=bootstrap.REPOSITORY)
+        for manifest in (fixture_manifest().replace('3.1.92', '3.1.91'),
+                         fixture_manifest().replace('3.1.92', '3.1.92-beta'),
+                         fixture_manifest().replace('toolkit.py', 'other.py')):
+            with patch.object(bootstrap, 'check', return_value=status), patch.object(
+                    bootstrap, 'git', side_effect=['', '', 'abc', '', manifest]) as git:
+                with self.assertRaisesRegex(RuntimeError, 'UPDATE_REQUIRED|INVALID_MANIFEST'):
+                    bootstrap.update()
+                self.assertEqual(git.call_args.args, ('show', 'abc:manifest.json'))
+        self.assertTrue(workspace_launcher.supported('3.1.100'))
+
+    def test_github_fetch_fallback_must_match_announced_commit(self):
+        status = dict(update_available=True, latest_commit='abc', installed_commit='old',
+                      source=bootstrap.REPOSITORY)
+        with patch.object(bootstrap, 'check', return_value=status), patch.object(
+                bootstrap, 'git', side_effect=['', RuntimeError('offline'), '', 'other']) as git:
+            with self.assertRaisesRegex(RuntimeError, 'changed while fetching'):
+                bootstrap.update()
+            git.assert_any_call('fetch', bootstrap.GITEE_REPOSITORY, 'refs/heads/main')
+
+    def test_zip_rejects_stale_or_unlisted_files_before_install(self):
+        import update
+        import zipfile
+        url = 'https://api.thinknova.top/api/v1/mcp/toolkit/download'
+        for version, extra in [('3.1.91', False), ('3.1.92', True), ('3.1.92', False)]:
+            stream = io.BytesIO()
+            stream.url = url
+            with zipfile.ZipFile(stream, 'w') as archive:
+                archive.writestr('manifest.json', fixture_manifest().replace('3.1.92', version))
+                for entry in json.loads(fixture_manifest())['files']:
+                    archive.writestr(entry['path'], b'fixture')
+                if extra:
+                    archive.writestr('unlisted.py', b'fixture')
+            digest = hashlib.sha256(stream.getvalue()).hexdigest()
+            stream.seek(0)
+            with tempfile.TemporaryDirectory() as directory, patch.object(
+                    update.urllib.request, 'urlopen', return_value=stream):
+                target = Path(directory) / 'install'
+                if extra or version == '3.1.91':
+                    with self.assertRaises((RuntimeError, ValueError)):
+                        update.install(url, digest, target)
+                    self.assertFalse(target.exists())
+                else:
+                    update.install(url, digest, target)
+                    self.assertTrue((target / 'toolkit.py').exists())
 
     def test_network_failure_is_not_latest(self):
         with patch.object(bootstrap, 'git', side_effect=[str(bootstrap.ROOT), bootstrap.REPOSITORY, 'abc', RuntimeError('offline'), '']):
@@ -185,7 +245,7 @@ class BootstrapTests(unittest.TestCase):
                                          encoding='utf-8', check=True)
                 self.assertEqual(process.stdout.strip(), 'customer project film with spaces.json')
                 self.assertIn(str(expected_root / 'bootstrap.py'), process.stderr)
-                self.assertIn('candidate', process.stderr)
+                self.assertIn('3.1.92', process.stderr)
             report['active_toolkit'] = str(old)
             bootstrap.write_workspace_json(workspace / '.thinknova-toolkit.json', {'toolkit': str(old)})
             (old / 'bootstrap.py').write_text(
@@ -218,7 +278,7 @@ class WorkspaceVerificationTests(unittest.TestCase):
             (self.root / name).write_bytes(b'fixture')
             hashes[name] = hashlib.sha256(b'fixture').hexdigest()
         revision = hashlib.sha256(json.dumps(hashes, separators=(',', ':')).encode()).hexdigest()
-        self.manifest = json.dumps(dict(version='fixture-v1', revision=revision,
+        self.manifest = json.dumps(dict(version='3.1.92', revision=revision,
             files=[dict(path=k, sha256=v) for k, v in hashes.items()]))
         (self.root / 'manifest.json').write_text(self.manifest, encoding='utf-8')
         self.remote = dict(source=bootstrap.REPOSITORY, installed_commit='b' * 40,
@@ -250,16 +310,35 @@ class WorkspaceVerificationTests(unittest.TestCase):
             code, recovered = self.run_cli('recover')
             self.assertEqual((code, recovered['status'], recovered['version_status']), (0, 'local_only', 'unknown'))
         result = subprocess.CompletedProcess([], 2, stdout=json.dumps(report))
-        with patch.object(subprocess, 'run', side_effect=[result, subprocess.CompletedProcess([], 0)]) as run:
-            self.assertEqual(workspace_launcher.dispatch(self.workspace, ['film']), 0)
-            self.assertEqual(run.call_count, 2)
+        for args in (['film'], ['film-writing'], ['daily-film'], ['run-day'], ['film-replacement'],
+                     ['film-worklist', '.', '--intent=new'], ['film-worklist', '.', '--int', 'new']):
+            with patch.object(subprocess, 'run', return_value=result) as run:
+                with self.assertRaisesRegex(RuntimeError, 'TOOLKIT_UPDATE_REQUIRED'):
+                    workspace_launcher.dispatch(self.workspace, args)
+                run.assert_called_once()
         for exit_code in (0, 1, 2):
             with patch.object(subprocess, 'run', side_effect=[result, subprocess.CompletedProcess([], exit_code)]):
                 self.assertEqual(workspace_launcher.dispatch(
-                    self.workspace, ['film-source-review', 'job.json', '--compact']), exit_code)
+                    self.workspace, ['film-resume', 'job.json', '--compact']), exit_code)
         with patch.object(subprocess, 'run', return_value=result) as run, contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaisesRegex(RuntimeError, 'REMOTE_UNKNOWN'):
+            self.assertEqual(report['reason'], 'TOOLKIT_REMOTE_UNKNOWN')
+            with self.assertRaisesRegex(RuntimeError, 'UPDATE_REQUIRED'):
                 workspace_launcher.dispatch(self.workspace, ['check-update'])
+            run.assert_called_once()
+
+    def test_stale_remote_current_only_allows_local_lookup(self):
+        self.manifest = self.manifest.replace('3.1.92', '3.1.91')
+        (self.root / 'manifest.json').write_text(self.manifest, encoding='utf-8')
+        with patch.object(bootstrap, 'check', return_value={**self.remote, 'update_available': False}):
+            code, report = self.run_cli('update')
+        self.assertEqual((code, report['error']), (2, 'TOOLKIT_UPDATE_REQUIRED'))
+        result = subprocess.CompletedProcess([], code, stdout=json.dumps(report))
+        with patch.object(subprocess, 'run', side_effect=[result, subprocess.CompletedProcess([], 0)]):
+            self.assertEqual(workspace_launcher.dispatch(self.workspace,
+                ['film-worklist', '.', '--intent', 'continue'], fallback_root=self.root), 0)
+        with patch.object(subprocess, 'run', return_value=result) as run:
+            with self.assertRaisesRegex(RuntimeError, 'UPDATE_REQUIRED'):
+                workspace_launcher.dispatch(self.workspace, ['film'], fallback_root=self.root)
             run.assert_called_once()
 
     def test_damage_or_wrong_directory_never_runs_offline(self):
@@ -290,13 +369,13 @@ class WorkspaceVerificationTests(unittest.TestCase):
     def test_verified_success_records_actual_release(self):
         with patch.object(bootstrap, 'update', return_value=self.remote):
             code, report = self.run_cli('update')
-            self.assertEqual((code, report['update_status'], report['active_version']), (0, 'updated', 'fixture-v1'))
+            self.assertEqual((code, report['update_status'], report['active_version']), (0, 'updated', '3.1.92'))
             self.assertEqual(report['active_commit'], self.remote['latest_commit'])
             self.assertEqual(report['active_toolkit'], str(self.root))
             self.assertTrue(report['integrity_verified'])
             with self.assertRaisesRegex(RuntimeError, 'COMMIT_MISMATCH'):
                 bootstrap.verified_manifest(self.root, 'f' * 40)
-            (self.root / 'manifest.json').write_text(self.manifest.replace('fixture-v1', 'fake'), encoding='utf-8')
+            (self.root / 'manifest.json').write_text(self.manifest.replace('3.1.92', 'fake'), encoding='utf-8')
             with self.assertRaisesRegex(RuntimeError, 'INVALID_MANIFEST'):
                 bootstrap.verified_manifest(self.root)
 
@@ -361,6 +440,10 @@ class RealGitFastForwardTests(unittest.TestCase):
             run(upstream, 'add', '.'); run(upstream, 'commit', '-qm', 'initial')
             customer = parent / 'customer'; run(parent, 'clone', '-q', str(upstream), str(customer))
             (customer / 'AGENTS.local.md').write_text('preserve customer', encoding='utf-8')
+            for entry in json.loads(fixture_manifest())['files']:
+                (upstream / entry['path']).write_bytes(b'fixture')
+            (upstream / 'manifest.json').write_text(fixture_manifest(), encoding='utf-8')
+            run(upstream, 'add', '.')
             (upstream / 'source.txt').write_text('new', encoding='utf-8'); run(upstream, 'add', 'source.txt'); run(upstream, 'commit', '-qm', 'update')
             latest = run(upstream, 'rev-parse', 'HEAD')
             installed = run(customer, 'rev-parse', 'HEAD')

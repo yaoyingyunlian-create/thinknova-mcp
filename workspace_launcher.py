@@ -4,10 +4,37 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+
+MIN_VERSION = (3, 1, 92)
+UPDATE_HELP = ('TOOLKIT_UPDATE_REQUIRED: 需更新至 3.1.92 或更高并核验最新版本。'
+               '若系统请求审批，请批准官方 GitHub/Gitee 网络访问和本地安装后重试 check-update。'
+               '仅可查旧单，禁止新建或重发。 / Approve official network and local install access '
+               'if prompted, then retry check-update. Existing jobs only; do not resubmit.')
+
+
+def supported(version):
+    match = re.fullmatch(r'(?:thinknova-automation-toolkit-)?v?([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})', str(version))
+    return bool(match and tuple(map(int, match.groups())) >= MIN_VERSION)
+
+
+def existing_job_query(arguments):
+    if arguments[:1] != ['film-worklist']:
+        return arguments[:1] in (['film-resume'], ['film-cost-report'], ['doctor'], ['verify'])
+    # argparse accepts abbreviated options and --intent=value too.
+    for i, arg in enumerate(arguments):
+        key, sep, value = arg.partition('=')
+        if key.startswith('--') and '--intent'.startswith(key):
+            if not sep:
+                value = arguments[i + 1] if i + 1 < len(arguments) else None
+            if value != 'continue':
+                return False
+    return True
 
 
 def install(workspace, root):
@@ -53,19 +80,24 @@ def dispatch(workspace, arguments, fallback_root=None):
         cwd=workspace, stdout=subprocess.PIPE, encoding='utf-8',
         env=dict(os.environ, PYTHONIOENCODING='utf-8'),
     )
-    report = json.loads(report_process.stdout or '{}')
-    offline = (not explicit and report_process.returncode == 2 and report.get('status') == 'blocked'
-               and report.get('error') == 'TOOLKIT_REMOTE_UNKNOWN' and report.get('version_status') == 'unknown'
+    try:
+        report = json.loads(report_process.stdout or '{}')
+    except ValueError as exc:
+        raise RuntimeError(UPDATE_HELP) from exc
+    if not isinstance(report, dict):
+        raise RuntimeError(UPDATE_HELP)
+    offline = (existing_job_query(arguments) and report_process.returncode == 2 and report.get('status') == 'blocked'
                and report.get('local_ready') is True and report.get('integrity_verified') is True)
     local_recovery = (command == 'recover' and not report_process.returncode and report.get('status') == 'local_only'
                       and report.get('update_status') == 'unknown' and report.get('local_ready') is True)
     if not (offline or local_recovery) and (report_process.returncode or report.get('status') != 'ready'
-                        or report.get('version_status') != 'current'):
+                        or report.get('version_status') != 'current' or not supported(report.get('active_version'))):
         error = report.get('error') or ('TOOLKIT_UPDATE_REQUIRED' if report.get('version_status') == 'update_available'
                                         else 'TOOLKIT_UPDATE_FAILED')
         if explicit:
             print(json.dumps(report, ensure_ascii=False))
-        raise RuntimeError(report.get('remedy') or error)
+        remedy = report.get('remedy') or ''
+        raise RuntimeError(f"{error}: {remedy}" + ('' if UPDATE_HELP in remedy else ' ' + UPDATE_HELP))
     active = Path(report['active_toolkit'])
     python = Path(report['python'])
     if (not report.get('active_version') or not report.get('active_revision') or not report.get('active_commit')
@@ -79,7 +111,7 @@ def dispatch(workspace, arguments, fallback_root=None):
     print(f'ThinkNova toolkit: {report.get("active_version", "unknown")} '
           f'{active} ({report.get("version_status", "unknown")})', file=sys.stderr)
     if offline:
-        print('Offline: verified local copy only; remote version unknown. 离线使用已验证本地版本，远端版本未知。', file=sys.stderr)
+        print(UPDATE_HELP, file=sys.stderr)
     if explicit:
         print(json.dumps(report, ensure_ascii=False))
         return 0

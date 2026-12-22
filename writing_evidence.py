@@ -2,6 +2,8 @@
 import hashlib
 import json
 import re
+import subprocess
+from pathlib import Path
 
 from film_recovery import record_external_event
 
@@ -30,8 +32,46 @@ def summary(job, draft_digest, materials):
     return report
 
 
-def record_summary(root, path, job, draft_digest, materials):
+def release_fields():
+    manifest = json.loads(Path(__file__).with_name('manifest.json').read_text(encoding='utf-8'))
+    fields = dict(toolkit_version=manifest['version'].split('thinknova-automation-toolkit-v')[-1],
+                  toolkit_revision=manifest['revision'])
+    if Path(__file__).resolve().with_name('.git').exists():
+        from bootstrap import git
+        try:
+            commit = git('rev-parse', 'HEAD', timeout=3)
+            if re.fullmatch('[0-9a-f]{40}', commit):
+                fields['toolkit_commit'] = commit
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            pass  # A ZIP or detached installation may have no Git evidence.
+    return fields
+
+
+def segment_digest(clip):
+    # Same ordered triple and object-key ordering as McpFilmRelease::segment.
+    def normalize(value):
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        if isinstance(value, list):
+            return [normalize(v) for v in value]
+        if isinstance(value, dict):
+            return {k: normalize(v) for k, v in value.items()}
+        return value
+    payload = normalize([clip['duration_seconds'], clip['dialogue'], clip['storyboard']])
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=True, sort_keys=True, allow_nan=False,
+                                     separators=(',', ':')).encode('ascii')).hexdigest()
+
+
+def record_summary(root, path, job, draft_digest, materials, *, reviewed=False):
     report = summary(job, draft_digest, materials)
+    if reviewed:
+        from quality91 import quote_fields, _current96
+        if _current96(job):
+            fields = quote_fields(job, job['film_run_id'])
+            if not fields or fields[0]['writing_draft_sha256'] != draft_digest:
+                raise ValueError('WRITING_REVIEW_OR_RUN_CHANGED')
+            report['review96'] = dict(revision=fields[0]['toolkit_revision'], checks='93',
+                                      segments=[segment_digest(field) for field in fields])
     if not all(re.fullmatch('[0-9a-f]{64}', report[key] or '') for key in ('policy_digest', 'draft_sha256')):
         raise ValueError('FILM_WRITING_DIGEST_MISSING')
     fingerprint = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()

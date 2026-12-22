@@ -747,7 +747,11 @@ def main(oauth_get_result=None) -> int:
                 result['run_id'] = run_id
                 if materials is not None:
                     from writing_evidence import record_summary
-                    record_summary(ROOT, job_path, draft, quality90_report['draft_sha256'], materials)
+                    reviewed = guided and result['status'] == 'ready'
+                    record_summary(ROOT, job_path, draft, quality90_report['draft_sha256'], materials,
+                                   reviewed=reviewed)
+                    if reviewed and draft.get('writing_review_revision') == '96':
+                        result['before_quote'] = 'sync_pending_film_events_then_quote'
                 if result['status'] != 'ready':
                     if args.script_only:
                         from hashlib import sha256

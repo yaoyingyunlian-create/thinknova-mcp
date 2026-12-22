@@ -7,6 +7,7 @@ from quality90 import DIGEST_FIELDS, FACT_GROUPS, filled
 from quality_policy import experimental_store, require_experiment_rules, silence91
 from story_plan import effective_line, validate_story_plan, check_story_segments
 from store_storyboard import quoted92, validate_film, validate_overlays, writing_seconds
+import writing_refs96 as refs96
 
 
 CHECKS = ('single_selling_card', 'specific_opening_trouble', 'segment_density',
@@ -91,6 +92,8 @@ def quote_fields(job, run_id):
     shared = dict(film_profile='store_v2', film_run_id=run_id, film_segment_count=len(clips),
                   script_rules_revision=job['script_rules_revision'], quality_policy_revision=job['quality_policy_revision'],
                   film_form=form(job), writing_draft_sha256=draft_sha256(job))
+    from writing_evidence import release_fields
+    shared.update(release_fields())
     if current:
         shared.update(writing_policy_revision='92', writing_policy_digest=job['writing_policy_digest'])
         if writing96(job):
@@ -292,13 +295,27 @@ CHECKS95 = ('causal_chain', 'opening_two_lines', 'three_new_consequences', 'reve
             'closing_service_place_time', 'silent_epilogue', 'blind_retelling')
 
 
+def _current96(job):
+    if not writing96(job):
+        return False
+    # A finalized pre-upgrade report is bound to the original checklist and receipt.
+    if job.get('story_receipt'):
+        from film_writing import completed, story_receipt
+        report = job.get('quality91_review')
+        entries = report.get('checks') if isinstance(report, dict) else None
+        if (isinstance(entries, dict) and not any(k in entries for k in refs96.SEMANTICS)
+                and completed(job) == 6 and job['story_receipt'] == story_receipt(job)):
+            return False
+    return True
+
+
 def checks(job):
     if job.get('writing_policy_revision') == '92':
         return tuple(k for k in CHECKS if k not in ('selling_point_once_in_reply', 'opponent_and_two_reversals')) + (
             'first_second_visible_trouble', 'three_escalations_product_solution_final_twist',
             'two_or_three_benefit_replies_with_visible_actions', 'actual_usage_result_or_sourced_fallback',
             'natural_two_person_dialogue_no_exaggerated_health_claims') + (CHECKS93 if writing93(job) else ()) + (
-            CHECKS95 if writing95(job) else ())
+            CHECKS95 if writing95(job) else ()) + (tuple(refs96.SEMANTICS) if _current96(job) else ())
     if experimental_store(job):
         return tuple(key for key in CHECKS if key not in (
             'specific_opening_trouble', 'selling_point_once_in_reply', 'opponent_and_two_reversals')) + (
@@ -371,6 +388,9 @@ def review_context(job):
     if writing94(job):
         context.update(writing_review_revision=job['writing_review_revision'], draft_sha256=draft_sha256(job),
                        speech_language=job.get('speech_language'))
+    if _current96(job):
+        context['semantic_checks'] = dict(refs96.SEMANTICS)
+        context['opening_three_lines'] = [line['text'] for clip in draft for line in clip['dialogue']][:3]
     return context
 
 
@@ -396,6 +416,16 @@ def _reason(value, quote):
 
 def _index(number, items):
     return number - 1 if type(number) is int and 1 <= number <= len(items) else None
+
+
+def _closing_match(job, close, name, text):
+    if not filled(close) or not filled(name):
+        return False
+    if _current96(job):
+        # Match a contiguous quote first, then discount the destination, not the action.
+        return close in text and (close not in name or close in text.replace(name, '\n')) and len(
+            effective_line(close.replace(name, ''))) >= 2
+    return close in text.replace(name, '')
 
 
 def _check94(job, report, proof, clips, card, missing, failures):
@@ -451,7 +481,7 @@ def _check94(job, report, proof, clips, card, missing, failures):
     closing = ' '.join(tail) if isinstance(tail, list) and all(filled(t) for t in tail) else ''
     close = proof.get('closing_action')
     if (not filled(close) or len(effective_line(close)) < 2
-            or not filled(name) or not any(close in t.replace(name, '') for t in (tail if closing else []))):
+            or not filled(name) or not any(_closing_match(job, close, name, t) for t in (tail if closing else []))):
         missing.append(f'segments[{len(clips)-1}].dialogue: closing_action 引用具体行动短语')
     if (not filled(name) or proof.get('closing_destination') != name or name not in closing
             or not _reason(proof.get('closing_reason'), closing)):
@@ -686,13 +716,13 @@ def check_writing_evidence(job, report, missing, failures=None):
     closing = report.get('action_evidence')
     tail = closing.get('closing_lines') if isinstance(closing, dict) else None
     if not (filled(name) and name in last and filled(close) and effective_line(close)
-            and close in last.replace(name, '') and isinstance(tail, list) and all(filled(t) for t in tail)
-            and close in ''.join(tail).replace(name, '')):
+            and _closing_match(job, close, name, last) and isinstance(tail, list) and all(filled(t) for t in tail)
+            and _closing_match(job, close, name, ''.join(tail))):
         missing.append(f'segments[{len(clips)-1}].dialogue: 末段说出真实店名和具体行动，closing_action 引用行动原文')
 
 
 def review_template(job):
-    return dict(version=1, quality_policy_revision=job.get('quality_policy_revision', '91'), draft_sha256=draft_sha256(job), attempt=0,
+    report = dict(version=1, quality_policy_revision=job.get('quality_policy_revision', '91'), draft_sha256=draft_sha256(job), attempt=0,
                 reviewer='', provenance='independent', fact_evidence=[],
                 **(dict(writing_checks=writing_evidence_template(job)) if writing93(job) else {}),
                 action_evidence=dict(text='', source='', confirmed=False, closing_lines=[],
@@ -703,6 +733,7 @@ def review_template(job):
                                          isolated=False, evidence=[]),
                 checks={key: dict(status='unknown', evidence=[]) for key in checks(job)},
                 event_checks={key: dict(status='unknown', evidence=[]) for key in event_checks(job)})
+    return refs96.references(job, report) if _current96(job) else report
 
 
 def valid_sources(sources):
@@ -957,6 +988,11 @@ def _context_matches(job, digest):
 
 
 def review_status(job):
+    result = _review_status(job)
+    return refs96.compact(result) if writing96(job) else result
+
+
+def _review_status(job):
     if not silence91(job):
         raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
     missing = []
@@ -999,6 +1035,9 @@ def review_status(job):
                       report_template=review_template(job), review_context=review_context(job))
         missing.append('quality91_review')
         return result
+    current96 = _current96(job)
+    if current96:
+        report = refs96.references(job, report)
     if (type(report.get('version')) is not int or report['version'] != 1
             or report.get('quality_policy_revision') != job['quality_policy_revision'] or report.get('draft_sha256') != result['draft_sha256']
             or type(report.get('attempt')) is not int or report['attempt'] not in (0, 1)
@@ -1015,6 +1054,18 @@ def review_status(job):
         missing.append('quality91_review.independent_context: isolated input/source evidence required')
     strict = writing94(job)
     failures = []
+    if current96:
+        failures.extend(refs96.duplicates(job.get('segments', job.get('clips'))))
+        entries = report.get('checks')
+        reasons = set()
+        for key in refs96.SEMANTICS:
+            item = entries.get(key) if isinstance(entries, dict) else None
+            if isinstance(item, dict) and item.get('status') == 'pass':
+                evidence = item.get('evidence')
+                why = ''.join(evidence) if isinstance(evidence, list) and all(filled(e) for e in evidence) else ''
+                if not _reason(why, '') or effective_line(why) in reasons:
+                    missing.append('quality91_review.checks.' + key + ': 需要独立审稿的具体依据')
+                reasons.add(effective_line(why))
     if strict:
         result['writing_review_revision'] = job['writing_review_revision']
         proof = report.get('writing_checks')

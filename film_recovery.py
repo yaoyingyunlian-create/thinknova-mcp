@@ -173,6 +173,8 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
             if (stage, outcome, code) != ('writing', 'passed', 'FILM_WRITING_SUMMARY'):
                 raise ValueError('FILM_EVENT_INVALID')
             item['writing_evidence'] = writing_evidence
+            if not project_key:
+                project_key = 'default'
         if (stage, outcome, code) == ('delivery', 'passed', 'FILM_DELIVERED') and re.fullmatch(
                 '[a-f0-9]{64}', fingerprint or ''):
             item['film_sha256'] = fingerprint

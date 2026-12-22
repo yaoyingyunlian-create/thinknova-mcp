@@ -398,6 +398,19 @@ class Writing93Tests(unittest.TestCase):
         clips = job['segments']
         if revision == '96':
             job['writing_story'].update(film_type='生活短剧', style='反差喜剧', absurdity='light', body_service=False)
+            for i, j, text, reason in (
+                    (1, 0, '鞋底还要买车票？', '顾客质疑鞋底另收费'),
+                    (1, 1, '它自己排队了。', '师傅指向单独排队的鞋底'),
+                    (1, 2, '那我得买两张票？', '顾客担心多付车费'),
+                    (1, 3, '粘好就只算一张。', '师傅解释修好后不再分开'),
+                    (2, 1, '走两步试试吧。', '师傅请顾客试走'),
+                    (2, 2, '这次没掉下来！', '顾客走动确认鞋底牢固')):
+                clips[i]['dialogue'][j]['text'] = text
+                proof['lines'][i][j].update(text=text, reason=reason)
+            job['quality91_review']['checks'].update({
+                'real_world_causality': dict(status='pass', evidence=['鞋底开胶，重新粘合才能正常行走']),
+                'opening_three_lines': dict(status='pass', evidence=['顾客问鞋坏的原因，师傅劝留，顾客转而求修']),
+                'visible_usage_result': dict(status='pass', evidence=['师傅按住鞋边后开胶处对齐'])})
             middle = clips[1]['storyboard']
             middle[-1]['end_seconds'] = 13
             middle.append(dict(middle[-1], start_seconds=13, end_seconds=15,
@@ -457,6 +470,8 @@ class Writing93Tests(unittest.TestCase):
                 standards[key] = value
         result = q.review_status(job)
         self.assertEqual(result['status'], 'ready', result.get('missing_fields'))
+        if revision == '96':
+            self.check_compact96(job)
         if revision == '95':
             fresh['writing_review_revision'] = '95'
         self.save(dict(fresh, material_analysis=analysis()))
@@ -473,6 +488,20 @@ class Writing93Tests(unittest.TestCase):
         self.save(actual)
         advance(self.path, 6)
         fields = q.quote_fields(read(self.path), job['film_run_id'])
+        if revision == '96':
+            from writing_evidence import record_summary, segment_digest
+            from film_recovery import pending_events
+            from pathlib import Path
+            record_summary(Path(__file__).parent, self.path, read(self.path),
+                           fields[0]['writing_draft_sha256'], {}, reviewed=True)
+            receipt = [e['writing_evidence'] for e in pending_events(self.path)
+                       if 'writing_evidence' in e][-1]['review96']
+            self.assertEqual(receipt['segments'], list(map(segment_digest, fields)))
+            self.assertEqual(receipt['revision'], fields[0]['toolkit_revision'])
+            self.assertEqual(fields[0]['toolkit_version'], '3.1.92')
+            self.assertNotEqual(receipt['segments'][0], segment_digest(dict(fields[0], dialogue=[])))
+        if revision == '96':
+            self.check_legacy96(read(self.path))
         self.assertTrue(all(f['writing_policy_revision'] == '92' and f['film_segment_count'] == 3
                             and f.get('writing_review_revision') == ('96' if revision == '96' else None)
                             for f in fields))
@@ -490,3 +519,76 @@ class Writing93Tests(unittest.TestCase):
         shots[-2]['end_seconds'] = shots[-1]['start_seconds'] = 13
         self.rebind()
         self.assertEqual(q.review_status(job)['error'], 'FILM_QUALITY_REVIEW_FAILED')
+
+    def check_legacy96(self, saved):
+        from film_writing import material, story_receipt
+        report = saved['quality91_review']
+        context = q.review_context(saved)
+        context.pop('opening_three_lines')
+        context.pop('semantic_checks')
+        for key in q.refs96.SEMANTICS:
+            context['checklist'].remove(key)
+            del report['checks'][key]
+        report['independent_context']['sha256'] = q.sha256(context)
+        self.assertEqual(q.review_status(saved)['status'], 'blocked')
+        saved['story_receipt'] = story_receipt(saved)
+        saved['writing_steps'][5] = q.sha256(material(saved, 6))
+        self.assertEqual(q.review_status(saved)['status'], 'ready')
+        report['reviewer'] = 'changed'
+        self.assertEqual(q.review_status(saved)['status'], 'blocked')
+
+    def check_compact96(self, original):
+        job = copy.deepcopy(original)
+        report = job['quality91_review']
+        proof = report['writing_checks']
+        standards = proof['standards']
+        for key in ('customer_request', 'customer_speaker', 'customer_location', 'customer_interaction',
+                    'usage_action', 'usage_result', 'closing_destination'):
+            del proof[key]
+        for row in proof['lines']:
+            for item in row:
+                del item['text']
+        for item in standards.values():
+            for key in ('cause', 'solution', 'line', 'lines', 'after_lines', 'results', 'actions', 'framing', 'action'):
+                item.pop(key, None)
+        del report['action_evidence']['closing_lines']
+        before = copy.deepcopy(job)
+        self.assertEqual(q.review_status(job)['status'], 'ready')
+        self.assertEqual(job, before)
+        for key in q.refs96.SEMANTICS:
+            check = report['checks'][key]
+            check['status'] = 'unknown'
+            self.assertEqual(q.review_status(job)['status'], 'blocked')
+            check['status'] = 'fail'
+            self.assertEqual(q.review_status(job)['next_action'], 'revise_once')
+            check['status'] = 'pass'
+        proof['usage_action'] = '仅摆在角落'
+        self.assertEqual(q.review_status(job)['status'], 'blocked')
+        del proof['usage_action']
+        last = job['segments'][-1]
+        last['dialogue'][-1]['text'] = '我先私信淡滨尼松间头疗，约下班后来做头疗'
+        last['storyboard'][-2]['start_seconds'] = last['storyboard'][-3]['end_seconds'] = 7
+        job['shop_profile']['name'] = '松间头疗'
+        proof['closing_action'] = '私信淡滨尼松间头疗'
+        standards['closing_service_place_time'].update(service='头疗', place='淡滨尼', time='下班后')
+
+        def bind_current():
+            proof['draft_sha256'] = report['draft_sha256'] = q.draft_sha256(job)
+            report['independent_context']['sha256'] = q.sha256(q.review_context(job))
+
+        bind_current()
+        self.assertEqual(q.review_status(job)['status'], 'ready')
+        proof['closing_action'] = '松间头疗'
+        self.assertEqual(q.review_status(job)['status'], 'blocked')
+        proof['closing_action'] = '私信'
+        last['dialogue'][1]['text'] = job['segments'][0]['dialogue'][1]['text'] + '！'
+        bind_current()
+        result = q.review_status(job)
+        self.assertEqual(result['next_action'], 'revise_once')
+        self.assertIn('重复对白', str(result['writing_fixes']))
+        report['writing_checks'] = {}
+        result = q.review_status(job)
+        self.assertGreater(result['issue_group_count'], 5)
+        self.assertEqual(len(result['repair_examples']), 5)
+        self.assertTrue(all(result['repair_examples'].values()))
+        self.assertLessEqual(len(result['missing_fields']) + len(result['writing_fixes']), 5)
