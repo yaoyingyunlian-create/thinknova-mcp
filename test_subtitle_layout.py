@@ -55,8 +55,8 @@ class SubtitleLayoutTests(unittest.TestCase):
                 self.assertLess(max(xs), 1038)
 
     def test_store_bilingual_long_lines_preserve_actual_windows(self):
-        zh = '今天刚刚出炉的面包，您可以先尝一尝再决定要不要带回家。'
-        en = 'Try our freshly baked bread before deciding what to take home.'
+        zh = '今天刚刚出炉的面包您可以先尝一尝再决定哦'
+        en = 'Fresh bread from our oven every morning.'
         cues = [dict(start=.37, end=2.61, text=zh, text2=en),
                 dict(start=3.14, end=5.82, text=en, text2=zh)]
         with tempfile.TemporaryDirectory() as folder:
@@ -65,14 +65,41 @@ class SubtitleLayoutTests(unittest.TestCase):
             data = path.read_text(encoding='utf-8')
             self.assertIn('Style: Sub2,Arial,37,', data)
             self.assertNotIn(r'\N', data)
+            self.assertNotIn(r'\fscx', data)
             rows = [row for row in data.splitlines() if row.startswith('Dialogue:')]
             self.assertEqual(len(rows), 4)
             for i, cue in enumerate(cues):
                 for row, text in zip(rows[2*i:2*i+2], (cue['text2'], cue['text'])):
                     self.assertEqual(row.split(',')[1:3], [assemble.ass_time(cue[k]) for k in ('start','end')])
                     self.assertTrue(row.endswith(text))
-                    self.assertIn(r'\fs49' if text == zh else r'\fnArial\fs37', row)
+                    self.assertIn(r'\fs49\b1' if text == zh else r'\fnArial\fs37\b0', row)
                     self.assertIn(r'\q2', row)
+
+    def test_store_writing_preflight_width_boundary(self):
+        def measure(font, size, bold):
+            self.assertEqual((font, bold), ('Arial', False) if size == 37 else ('Microsoft YaHei', True))
+            return lambda text: len(text) * size
+        for text, expected in [('茶', 57), ('茶'*18, 54), ('茶'*20, 49), ('W'*26, 37)]:
+            layout = assemble.store_caption_layout(text, measure=measure)
+            self.assertEqual(layout['size'], expected)
+            self.assertEqual(layout['text'], text)
+        for text in ('茶'*21, 'W'*27):
+            with self.assertRaisesRegex(ValueError, 'FILM_SUBTITLE_SPLIT_REQUIRED.*精简'):
+                assemble.store_caption_layout(text, measure=measure)
+
+    def test_store_oversize_fails_without_writing_or_retiming(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'subs.ass'
+            for key, text in [('text', '茶'*35), ('text2', 'W'*60)]:
+                cue = {'start': .37, 'end': 2.61, 'text': '一杯茶', 'text2': 'Tea'}
+                cue[key] = text
+                original = cue.copy()
+                with self.assertRaisesRegex(ValueError, 'FILM_SUBTITLE_SPLIT_REQUIRED.*精简'):
+                    assemble.store_caption_preflight(text)
+                with self.assertRaisesRegex(assemble.Stop, 'FILM_SUBTITLE_SPLIT_REQUIRED.*精简.*cue 1'):
+                    assemble.write_ass(path, {'film_profile':'store_v2'}, [cue], None, 'Microsoft YaHei')
+                self.assertEqual(cue, original)
+                self.assertFalse(path.exists())
 
     def test_quiet_edits_protect_story_and_budget(self):
         clip = {'storyboard':[{'start_seconds':0,'end_seconds':15,'trim_silence':True}]}
@@ -106,6 +133,8 @@ class SubtitleLayoutTests(unittest.TestCase):
                 assemble.write_ass(str(path), job, cues, None, 'Microsoft YaHei')
                 styles = {row.split(',')[0]: row.split(',')
                           for row in path.read_text(encoding='utf-8').splitlines() if row.startswith('Style: ')}
+                self.assertEqual(styles['Style: Sub'][7], '-1')
+                self.assertEqual(styles['Style: Sub2'][7], '0')
                 for name in ('Sub', 'Sub2', 'Closing'):
                     with self.subTest(revision=revision, name=name):
                         style = styles[f'Style: {name}']

@@ -19,6 +19,24 @@ _ROLES = re.compile(
     r"intercambi(?:ar|an) (?:los )?diálogos", re.I)
 
 _POST = re.compile(
+    r"(?:左上角|右上角|左下角|右下角|画面底部|畫面底部|屏幕中央|螢幕中央|片尾卡)\s*[:：]?\s*(?:[“「『‘\x22']|[a-z][a-z0-9&.-]*\s+[a-z]|店名|字卡|文字|logo|水印|二维码|二維碼)|"
+    r"(?:叠|疊)(?:上|入|出)?\s*[:：]?\s*(?:[“「『‘\x22']|[a-z][a-z0-9&.-]*\s+[a-z]|字样|字樣|品牌名|标语|標語)|"
+    r"(?:片尾卡|結尾卡|结尾卡)(?:制作|製作|加字|加上|加入|添加|转场|轉場|上屏|放上|剪入|黑底|白底)|(?:后期|後期)(?:操作|加字|叠图|疊圖|插入|製作|制作)(?:片尾卡)?|"
+    r"(?:淡入|渐显|漸顯|叠加|疊加|叠上|疊上|浮现|浮現|打出)\s*[:：]?\s*(?:[“「『‘\x22']|[a-z][a-z0-9&.-]*\s+[a-z]|文字|文案|店名|品牌|标题|標題|字样|字樣|图|圖|片尾卡)|"
+    r"(?:叠加|疊加|叠|疊)(?:一张|一張|上|入|个|個)?(?:图|圖|照片|图片|圖片|片尾卡)|(?:文字|文案|字样|字樣|店名|品牌名|标语|標語|标题|標題|图片|圖片|图层|圖層|片尾卡|结束卡|結束卡|字幕|logo|字卡|[a-z]+\s+[a-z]+)\s*(?:缓缓|緩緩|逐渐|逐漸|慢慢)?(?:淡入|淡出|渐显|漸顯|浮现|浮現|叠加|疊加)|"
+    r"(?:片尾卡|結尾卡|结尾卡)(?:停留|定格|保持|展示|显示|顯示|出现|出現|后期|後期|插入|叠|疊)|(?:切到|切至|制作|製作|放上|显示|顯示|保留|做|插入|加上|添加)(?:一张|一張)?(?:片尾卡|结尾卡|結尾卡)|"
+    r"(?:画面|畫面|屏幕|螢幕|左上角|右上角|左下角|右下角|片尾|结尾|結尾)(?:上|中|中央|底部|顶部)?(?:浮现|浮現|出现|出現|显示|顯示|打出|弹出|彈出|放上|加上|贴上|貼上|叠|疊)\s*(?:[“「『‘\x22']|[a-z]|图片|圖片|照片|图标|圖標|字样|字樣|店名|品牌|文字|地址|电话|電話|二维码|二維碼)|"
+    r"\b(?:fade[ -]in|overlay|superimpose)\s+(?:[“\x22']|[a-z]+\s+[a-z]+\b|(?:images?|graphics?|photos?|end[ -]card)\b)|"
+    r"\b(?:text|title|logo|caption|image|end[ -]card|brand name|shop name) (?:slowly )?fades? in\b|"
+    r"\b(?:image|graphic|photo) overlay\b|\b(?:cut to|hold|show|insert|add|display) (?:an? |the )?(?:closing|end)[ -]card\b|"
+    r"(?:teks|logo|imej|kad penutup) (?:muncul perlahan|pudar masuk|fade in)|"
+    r"(?:tindih(?:kan)?|lapiskan|paparkan|tambah(?:kan)?) (?:imej|gambar|kad penutup|kad akhir)|"
+    r"(?:文字|テキスト|ロゴ|画像|エンドカード)(?:を|が)?(?:フェードイン|重ね|表示|挿入|追加)|(?:画像|写真)を重ね|"
+    r"(?:텍스트|글자|로고|이미지|엔드\s*카드)(?:가|를|을|이)?\s*(?:페이드\s*인|겹치|겹쳐|오버레이|추가|삽입|표시)|"
+    r"(?:chữ|văn bản|logo|hình ảnh) (?:hiện dần|mờ dần|dần hiện)|(?:chèn|phủ|chồng|thêm) (?:ảnh|hình ảnh|thẻ kết thúc)|"
+    r"(?:ข้อความ|โลโก้|รูปภาพ)(?:ค่อยๆ|ค่อย ๆ|เฟด)(?:ปรากฏ|ขึ้น|เข้า)|(?:ซ้อน|แทรก|เพิ่ม|ใส่)(?:ภาพ|รูปภาพ|การ์ดปิดท้าย|การ์ดท้าย)|"
+    r"(?:texto|logo|imagen) (?:aparece gradualmente|se desvanece|aparece poco a poco)|"
+    r"(?:superponer|superpone|añadir|insertar|mostrar) (?:una |la )?(?:imagen|foto|tarjeta final)|"
     r"(?:后期|片尾)(?:叠上|叠加|加上|添加|插入)|后期(?:配音|剪辑|加速|调色|转场|字幕|叠字|合成|配乐)|(?:叠加|打上|浮现|叠上|叠)(?:文字|店名|地址|电话|价格|文案|二维码)|"
     r"(?:屏幕|画面)(?:上)?(?:出现|显示)(?:字幕|文字|字卡)|(?:后期|剪辑时|画面上|屏幕上|片尾|右下角|左上角)(?:再|需|要|请|统一)?(?:加上?|添加|叠加?|贴上?|放上?|插入|打上?|配上?|合成|剪入|淡入|显示|出现)(?:.{0,12}(?:字幕|文字|字卡|贴纸|标志|水印|logo|音乐|配音|音效|地址|电话|二维码|店名|文案|片尾|转场))|"
     r"(?:后期|剪辑)(?:制作)?(?:指令|要求|说明|处理)[:：]|(?:叠加|叠|加上?|添加|打上|插入|烧录|配上)(?:中英双语|双语|动态|片尾|背景)?(?:字幕|字卡|水印|logo|片尾卡|背景音乐|转场特效|特效字幕|BGM)|"
@@ -29,7 +47,7 @@ _POST = re.compile(
     r"(?:añad[ei]r?|agregar?|superpon(?:er|e)) (?:los |el |un )?(?:subtítulos|texto|logo)", re.I)
 
 _CAMERA = re.compile(
-    r"(?<!背面)(?<!正面)(?<!屏幕)(?:直视|看向|看着?|望向|面向|面对|对着?|正对|盯着|朝着?)(?:摄像机|镜头|摄像头)[^。！？;；\n]{0,10}(?:说(?!明书)|讲|开口|口播|念|介绍|喊|道[：:]|发言|解释|回答|问)|"
+    r"(?<!背面)(?<!正面)(?<!屏幕)(?:直视|直視|看向|看著|看着?|望向|面向|面对|对着?|正对|盯着|朝着?)(?:攝影機|鏡頭|攝像頭|摄像机|镜头|摄像头)[^。！？;；\n]{0,10}(?:[说說](?!明[书書])|講|開口|介紹|問|讲|开口|口播|念|介绍|喊|道[：:]|发言|解释|回答|问)|"
     r"\b(?:address(?:es|ing)? the camera|direct.to.camera (?:speech|dialogue|monologue))|"
     r"\b(?:speak|talk|address|say|deliver)(?:s|ing)? (?:.{0,18} )?(?:to|into|at) (?:the )?camera\b|"
     r"\b(?:look|stare|face)(?:s|ing)? (?:directly )?(?:at |into )?(?:the )?camera.{0,18}\b(?:say|speak|talk)\w*|"
@@ -38,7 +56,10 @@ _CAMERA = re.compile(
     r"พูด(?:ตรง)?(?:กับ|ใส่|หน้า|มอง)?กล้อง|habl(?:a|ar|ando) (?:directamente )?a (?:la )?cámara", re.I)
 
 _NEGATIVE = re.compile(
-    r"(?:禁止|避免|不得|不能|不要|无需|不许|切勿|不|别|勿|无|严禁|不可|\bno|never|avoid|without|do not|don['’]t|jangan|không|ห้าม|\bsin)\s*$", re.I)
+    r"(?:無需|不許|嚴禁|請勿|別|無|不需要|不要做|禁止使用|禁止|避免|不得|不能|不要|无需|不许|切勿|不|别|勿|无|严禁|不可|\bno|never|avoid|without|do not|don['’]t|tidak|jangan|không|ไม่ต้อง|ไม่|ห้าม|\bsin)\s*(?:在|再|做|出现|出現|后期|後期|使用|进行|進行|任何|加上|添加|加入|让|讓|用|用到|any|an?|the|using|use|include|adding|render|show|có|được)?(?:在?(?:左上角|右上角|左下角|右下角|画面中|画面上|屏幕上|片尾|结尾))?\s*$", re.I)
+
+_SUFFIX = re.compile(
+    r"^\s*(?:しない|しません|せず|ないで|禁止|하지\s*(?:않|마)|지\s*(?:않|마)|하지말|不要)", re.I)
 
 
 def _normal(text):
@@ -46,7 +67,8 @@ def _normal(text):
 
 
 def _positive(pattern, text):
-    return any(not _NEGATIVE.search(text[:m.start()].rstrip()) for m in pattern.finditer(text))
+    return any(not _NEGATIVE.search(text[:m.start()]) and not _SUFFIX.match(text[m.end():])
+               for m in pattern.finditer(text))
 
 
 def _quoted(prompt, line):
@@ -65,29 +87,42 @@ def validate_segment(args, ordinary=True):
     prompt = _normal(args.get('prompt') or '')
     lines = args.get('dialogue') or []
     shots = args.get('storyboard') or []
-    warning = f'Segment {number}: direct-to-camera speech; prefer dialogue between characters.'
     warnings = []
+
+    def location(field):
+        match = re.match(r'storyboard\[(\d+)\]', field)
+        shot = f', shot {int(match[1]) + 1}' if match else ''
+        return f'Segment {number}{shot} ({field}): revise once before quoting. 先改一次。'
+
     speakers = {_normal(line['speaker']) for line in lines} if ordinary else set()
-    for i, line in enumerate(lines, 1):
-        if _quoted(prompt, _normal(line['text'])):
-            raise ValueError(f'Segment {number}: keep dialogue[{i - 1}] out of prompt.')
+    texts = {'prompt': prompt}
+    for i, shot in enumerate(shots):
+        for key in ('action', 'sound', 'framing'):
+            texts[f'storyboard[{i}].{key}'] = _normal(shot.get(key) or '')
+
+    for i, line in enumerate(lines):
+        dialogue = _normal(line['text'])
+        for field, text in texts.items():
+            if text and _quoted(text, dialogue):
+                raise ValueError(f'{location(field)} Keep dialogue[{i}] out of {field}.')
         speaker = _normal(line['speaker'])
         if ordinary and (re.search(r'[/+&、]|\band\b|(?:顾客|客人|店员|师傅|老板)[和与兼]', speaker)
-                         or _positive(_ROLES, speaker)
-                         or any(re.search(r'(?:^|[\s。！？!?，,;；])' + re.escape(other) + r'\s*:',
-                                          _normal(line['text'])) for other in speakers - {speaker} if other)):
-            raise ValueError(f'Segment {number}: assign one speaker per dialogue line.')
+                         or _positive(_ROLES, speaker)):
+            raise ValueError(location(f'dialogue[{i}].speaker') + ' Assign one speaker per dialogue line.')
+        if ordinary and any(re.search(r'(?:^|[\s。！？!?，,;；])' + re.escape(other) + r'\s*:', dialogue)
+                            for other in speakers - {speaker} if other):
+            raise ValueError(location(f'dialogue[{i}].text') + ' Keep roles and lines separate.')
 
-    for shot in shots:
+    for i, shot in enumerate(shots):
         if ordinary and shot.get('speaker'):
             for index in shot.get('dialogue_indexes', []):
                 if 1 <= index <= len(lines) and _normal(shot['speaker']) != _normal(lines[index - 1]['speaker']):
-                    raise ValueError(f'Segment {number}: storyboard speaker conflicts with dialogue.')
-    for text in [prompt, *(_normal(s.get(k) or '') for s in shots for k in ('action', 'sound', 'framing'))]:
+                    raise ValueError(location(f'storyboard[{i}].speaker') + ' Storyboard speaker conflicts with dialogue.')
+    for field, text in texts.items():
         if _positive(_POST, text):
-            raise ValueError(f'Segment {number}: remove post-production instructions.')
+            raise ValueError(location(field) + ' Remove post-production instructions.')
         if ordinary and _positive(_ROLES, text):
-            raise ValueError(f'Segment {number}: keep roles and lines separate.')
+            raise ValueError(location(field) + ' Keep roles and lines separate.')
         if ordinary and not warnings and _positive(_CAMERA, text):
-            warnings.append(warning)
+            warnings.append(location(field) + ' Direct-to-camera speech; prefer dialogue between characters.')
     return warnings

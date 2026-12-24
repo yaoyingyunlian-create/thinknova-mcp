@@ -2,6 +2,8 @@
 import argparse
 import json
 import random
+import re
+import unicodedata
 from datetime import date
 from pathlib import Path
 
@@ -14,7 +16,7 @@ from quality_policy import EXP_QUALITY, experimental_store, require_experiment_r
 RULES = Path(__file__).parent / 'rules'
 
 
-def writing_rules(job, *, review_context=False):
+def writing_rules(job, *, review_context=False, legacy_context=False):
     if job.get('writing_policy_revision') == '92':
         rules = read(RULES/'writing-v03.json')
         # Retain the exact original review context for saved drafts.
@@ -24,7 +26,7 @@ def writing_rules(job, *, review_context=False):
             rules[5][3] += ' ' + rules[5][4]
         if writing96(job):
             from writing_refs96 import snapshot
-            if not review_context or not snapshot(job) or has_reader_quotes(job):
+            if not legacy_context and (not review_context or not snapshot(job) or has_reader_quotes(job)):
                 rules[3][2] = ('按麻烦选择生活误会或怪规矩，三次可见升级，实际使用破局，最后再反转。'
                                'Choose a misunderstanding or absurd rule to fit the trouble; escalate three times, show use and twist.')
                 rules[4][4] = rules[4][4].replace('40–50', '38–42')
@@ -138,7 +140,7 @@ def completed(job):
 def continuation(job):
     """Recover only a finalized 96 draft with execution metadata added after review."""
     from writing_refs96 import snapshot
-    if not writing96(job) or not has_reader_quotes(job) or not job.get('story_receipt'):
+    if not writing96(job) or not job.get('story_receipt'):
         return None
     key = 'segments' if 'segments' in job else 'clips'
     clips = job.get(key)
@@ -157,6 +159,10 @@ def continuation(job):
     clean = dict(job)
     clean[key] = [{k:v for k,v in c.items() if k not in runtime} for c in clips]
     if completed(clean) == 6 and clean['story_receipt'] == story_receipt(clean):
+        if not has_reader_quotes(clean):
+            from quality91 import legacy_reader_context
+            if not legacy_reader_context(clean):
+                return None
         return clean
     return None
 
@@ -428,9 +434,7 @@ def advance(path, requested):
                 pool = ['低机位跟拍', '动作匹配剪辑', '环境声先入', '节拍特写', '快速推进', '远近景对切']
             available = [v for v in pool if v not in [r.get('opening_type') for r in past[-5:]]]
             if writing96(job):
-                pain = normalize(choice['pain'])
-                matches = [kind for kind, terms in catalog['pain_matches'].items()
-                           if any(normalize(term) in pain for term in terms)]
+                matches = matching_openings(choice['pain'], catalog['pain_matches'])
                 options = matches or catalog['everyday']
                 job['opening_type'] = next((v for v in options if v in available),
                                            next((v for v in options if v != previous.get('opening_type')), options[0]))
@@ -515,6 +519,57 @@ def repeated_setup(candidate, past):
                    for field in fields) >= 2 for old in past[-7:])
 
 
+def matching_openings(pain, keywords):
+    text = unicodedata.normalize('NFKC', pain).casefold()
+    words = set(re.findall(r'[a-z0-9_]+', text))
+    # The catalogue stores this English word family as a stem, not a complete word.
+    if words.intersection(('misunderstand', 'misunderstands', 'misunderstanding', 'misunderstandings', 'misunderstood')):
+        words.add('misunderst')
+    compact = normalize(pain)
+    return [kind for kind, terms in keywords.items()
+            if any(term.casefold() in words if term.isascii() else normalize(term) in compact
+                   for term in terms)]
+
+
+def timing_advice(job, step):
+    from store_film import dialogue_seconds92
+    clips = job.get('segments', job.get('clips')) or []
+    advice = dict(duration_target_seconds=40, duration_target_range_seconds=[38, 42],
+                  timing_basis='dialogue' if step == 4 else 'storyboard')
+    if step == 4:
+        story = job['writing_story']
+        raw = story.get('dialogue')
+        if raw is None and isinstance(clips, list):
+            raw = [line for clip in clips if isinstance(clip, dict) and isinstance(clip.get('dialogue'), list)
+                   for line in clip['dialogue']]
+        if not isinstance(raw, list) or not raw:
+            return dict(advice, timing_hint='请提供 writing_story.dialogue[] 后估时 / Add dialogue to estimate duration.')
+        lines = [dict(text=line) if isinstance(line, str) else line for line in raw]
+        if not all(isinstance(line, dict) and isinstance(line.get('text'), str) and line['text'].strip()
+                   for line in lines):
+            return dict(advice, timing_hint='每句需有正文 / Use strings or dialogue[].text.')
+        silent = story.get('silent_seconds')
+        if type(silent) not in (int, float) or not 0 <= silent < float('inf'):
+            silent = 5
+            advice['silent_seconds_assumed'] = True  # 1.5s reaction + 3.5s ending.
+    else:
+        lines = [line for clip in clips for line in clip['dialogue']]
+        silent = sum(shot['end_seconds'] - shot['start_seconds'] for clip in clips
+                     for shot in clip['storyboard'] if not shot['dialogue_indexes'])
+    spoken = dialogue_seconds92(lines, job.get('speech_language'), review96=True)
+    # Storyboard durations already include pauses and all non-speaking shots.
+    raw_seconds = spoken + silent if step == 4 else sum(clip['duration_seconds'] for clip in clips)
+    estimate = raw_seconds / 1.25
+    advice.update(dialogue_seconds=round(spoken, 2), silent_seconds=round(silent, 2),
+                  estimated_seconds_at_1_25x=round(estimate, 2), duration_target_warning=not 38 <= estimate <= 42)
+    long_lines = [n for n, line in enumerate(lines, 1)
+                  if len(re.findall(r'[\u3400-\u9fff\U00020000-\U000323af]', line['text'])) >= 20]
+    if long_lines:
+        advice.update(long_dialogue_lines=long_lines,
+                      dialogue_hint='中文单句约20字或以上，建议精简 / Consider shortening long Chinese lines.')
+    return advice
+
+
 def guidance(job, count, rules, path=None):
     if form(job) == 'music_brand':
         from music_brand import steps
@@ -533,6 +588,12 @@ def guidance(job, count, rules, path=None):
         result['model_quote_required'] = True
         if count >= 4:
             result['writing_summary'] = job['writing_summary']
+        if writing96(job):
+            if count == 3:
+                result['timing_hint'] = ('写完对白填 writing_story.dialogue[]，无对白秒数填 silent_seconds，'
+                                         '未填预留5秒。Add dialogue and optional silent_seconds (default 5s).')
+            elif count in (4, 5):
+                result.update(timing_advice(job, count))
     if count >= 2:
         result['selected_card_id'] = job['selected_card_id']
     if count >= 3:

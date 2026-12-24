@@ -1,21 +1,25 @@
 # ThinkNova 视频制作工具包 / Film toolkit
 
+3.1.94 续做：先查原任务和首段原片。已有报价只交服务端查验，不重用过期报价。已定稿未报价若只缺复述引用，保留原独立审稿，按提示补齐原文并复核第六步。首段已出片须保留原任务号、文件及首段审核，后续段由服务端匹配原定稿及分段证据；不删除原回执、不重复建单。音乐片第三次报价先换拍法，不自动重拍。
+
+Resume the original job and verify its first clip before quoting a missing segment. Keep original task IDs, files and receipts. For an unquoted reviewed draft, supply only missing reader citations and recheck step 6. Never treat a local receipt as authorization, recreate a paid clip, or retry an expired quote. Change the shot before a third music take.
+
 新门店视频必须先更新工作区、核验正式版本；审批被拒时报告原阶段，不绕过审批。定稿通过后先用 report_film_events 同步预检 diagnostic_events，再原样提交 video_quote_fields。若提示 MCP_WRITING_REVIEW_REQUIRED，核对项目、运行号与定稿，不能手填凭证。原单先回查，不重复生成。
 
 Update and verify the official workspace release before new store films. Respect approval refusals. Sync preflight diagnostic_events with report_film_events before quoting unchanged video_quote_fields. Never fabricate a receipt or regenerate an existing order.
 
-3.1.93：普通门店 shop / genre 同走 92 写稿、93 检查、96 复审，包括预写分段和测试号。店主指定介绍片的 customer_intro_request 要匹配项目中有出处的店主原话，不能靠改片型跳过审核。旧报价仅按原账号、项目、工具、客户端、请求号和授权上限交回服务端核验；过期或缺证须先查原任务，再重审、重新报价。
+3.1.94：普通门店 shop / genre 同走 92 写稿、93 检查、96 复审，包括预写分段和测试号。店主指定介绍片的 customer_intro_request 要匹配项目中有出处的店主原话，不能靠改片型跳过审核。旧报价仅按原账号、项目、工具、客户端、请求号和授权上限交回服务端核验；过期或缺证须先查原任务，再重审、重新报价。
 
 Keep one authorized person in one role. Put each line only in dialogue, never repeat it in the visual prompt. Keep product_overlays and closing_overlay local to editing. Read prompt_warnings; revise conflicting directions once before quoting. Aim for 50s raw, 40s at 1.25× (38–42s suggested; 60s hard cap). A previous quote is not a new budget. Only the server can validate an unexpired original quote. For an owner-directed shop introduction use the exact stored customer statement, not a self-declared exception.
 
-**3.1.93 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
+**3.1.94 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
 
 规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺证仅预览，发布单独确认并用 Ego Lite。
 
 New ordinary stories: use only the current stage and CLI next action, not source code. Protect facts, privacy, consent, owner instructions and spending limits. Apply platform standards over legacy templates, then server project, local preferences, account and defaults. Do not overwrite local files. Use three handoffs; only a clean viewer context sees film-audience-context. No automatic posting.
 
 
-3.1.93 新会话先按当前项目运行 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue`，列出各稿状态，再按返回结果选择，不按文件先后接稿。明确另写或写明天的用 `--intent new` 和全新目录，保留旧稿。停稿不要求原任务号。同级多选请店主选。工作清单不授权生成。
+3.1.94 新会话先按当前项目运行 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue`，列出各稿状态，再按返回结果选择，不按文件先后接稿。明确另写或写明天的用 `--intent new` 和全新目录，保留旧稿。停稿不要求原任务号。同级多选请店主选。工作清单不授权生成。
 Start each session with film-worklist for the current project. Check ongoing jobs first, then finalized drafts. Never resume stopped drafts by default. For new stories choose a fresh path; never resubmit an uncertain task.
 
 普通门店剧情新稿：阅读 workflow/materials.md、workflow/writing93.md 和 workflow/source-review93.md。只用本次有效规则，不把已停用的旧模板再贴回。先核资料出处，再做七稿语义对照及四项检查；拼片前亲看并听原片。失败时保留原件，不额外收费补拍，不自动发布。

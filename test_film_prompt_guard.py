@@ -15,6 +15,18 @@ CASES = [
 ]
 
 
+EFFECTS = [
+    ["淡入 LA REINE","右下角叠图","文字淡入","切到片尾卡","不要淡入 LA REINE，禁止叠图。"],
+    ["Fade in LA REINE","Overlay an image","Text fades in","Cut to end card","Do not fade in LA REINE. No image overlay."],
+    ["Logo muncul perlahan","Tindihkan gambar","Teks pudar masuk","Paparkan kad penutup","Jangan tambah sari kata"],
+    ["ロゴをフェードイン","画像を重ねる","文字がフェードイン","エンドカードを表示","字幕を追加しない"],
+    ["로고 페이드인","이미지 오버레이","텍스트 페이드 인","엔드 카드 삽입","자막을 추가하지 마세요"],
+    ["Logo hiện dần","Chèn ảnh","Văn bản hiện dần","Thêm thẻ kết thúc","Không thêm phụ đề"],
+    ["โลโก้เฟดเข้า","ซ้อนภาพ","ข้อความค่อยๆปรากฏ","ใส่การ์ดปิดท้าย","ห้ามเพิ่มคำบรรยาย"],
+    ["Logo aparece gradualmente","Superponer una imagen","Texto aparece poco a poco","Insertar tarjeta final","No añadir subtítulos"],
+]
+
+
 class FilmPromptGuardTests(unittest.TestCase):
     def setUp(self):
         self.args = dict(film_segment_number=2, prompt='', dialogue=[
@@ -36,6 +48,36 @@ class FilmPromptGuardTests(unittest.TestCase):
                 self.assertEqual(len(warnings), 1)
                 self.assertIn('2', warnings[0])
                 self.assertEqual(validate_segment(dict(self.args, prompt=camera), False), [])
+
+    def test_effects_and_diagnostics(self):
+        for *effects, negative in EFFECTS:
+            self.assertEqual(validate_segment(dict(self.args, prompt=negative)), [], negative)
+            for text in effects:
+                with self.subTest(text=text):
+                    self.args['storyboard'] = [{}, dict(action=text)]
+                    for ordinary in (True, False):
+                        with self.assertRaisesRegex(ValueError, r'Segment 2, shot 2 .*storyboard\[1\]\.action.*先改一次'):
+                            validate_segment(self.args, ordinary)
+                    self.args['storyboard'] = []
+        for text in ["画面右上角浮现“LA REINE”","片尾卡停留2秒","不要叠图，然后文字淡入","叠一张图片","手機背面朝鏡頭，文字淡入","画面叠加 LA REINE","片尾卡后期处理","右下角：LA REINE","结尾叠 LA REINE","后期制作片尾卡","叠加一张照片"]:
+            with self.assertRaisesRegex(ValueError, 'Segment 2 .*prompt.*先改一次', msg=text):
+                validate_segment(dict(self.args, prompt=text))
+
+    def test_repeated_dialogue(self):
+        for _, _, _, line in CASES:
+            self.args['dialogue'][0]['text'] = line
+            self.args['storyboard'] = [dict(sound='“' + line + '”')]
+            with self.assertRaisesRegex(ValueError, r'shot 1 .*storyboard\[0\]\.sound.*先改一次.*dialogue\[0\]'):
+                validate_segment(self.args)
+
+    def test_traditional_camera(self):
+        self.args['storyboard'] = [dict(framing='看鏡頭說明服務')]
+        warnings = validate_segment(self.args)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('shot 1 (storyboard[0].framing)', warnings[0])
+        self.assertEqual(validate_segment(self.args, False), [])
+        for prompt in ['手機背面朝鏡頭，顧客說話。', '不要看鏡頭說話', '请勿在右下角放手机。', '不要后期叠图', '不要在右下角叠图', '先把衣服叠好。']:
+            self.assertEqual(validate_segment(dict(self.args, storyboard=[], prompt=prompt)), [])
 
     def test_boundaries(self):
         for prompt in [

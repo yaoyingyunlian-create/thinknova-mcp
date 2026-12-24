@@ -107,6 +107,8 @@ def quote_fields(job, run_id):
                   film_form=form(job), writing_draft_sha256=draft_sha256(job))
     from writing_evidence import release_fields
     shared.update(release_fields())
+    if writing96(job) and refs96.snapshot(clips[0]):
+        shared['resume_from_task'] = clips[0].get('task_no') or clips[0].get('task_id')
     shared.update(intro_fields(job))
     if current:
         shared.update(writing_policy_revision='92', writing_policy_digest=job['writing_policy_digest'])
@@ -374,7 +376,7 @@ def form(job):
     return 'event_promo' if category == 'event_promo' else job.get('film_form', 'genre')
 
 
-def review_context(job):
+def review_context(job, *, legacy_context=False):
     """Allowlist only. Never send the job wholesale or attach creation history."""
     shop = job.get('shop_profile') or {}
     shop = shop if isinstance(shop, dict) else {}
@@ -408,7 +410,7 @@ def review_context(job):
         context['shop_facts']['location'] = shop['location']
     if job.get('writing_version') == '0.2':
         from film_writing import writing_rules
-        context['writing_rules'] = writing_rules(job, review_context=True)
+        context['writing_rules'] = writing_rules(job, review_context=True, legacy_context=legacy_context)
         if job.get('writing_policy_revision') == '92':
             context['draft'].update(writing_policy_revision='92', writing_policy_digest=job.get('writing_policy_digest'))
         if music(job):
@@ -451,7 +453,19 @@ def _index(number, items):
 
 
 def _name_overlay(job, name):
-    return writing96(job) and filled(name) and job.get('closing_overlay') == [name]
+    if not writing96(job) or not filled(name):
+        return False
+    lines = job.get('closing_overlay')
+    if lines == [name]:
+        return True
+    shop = job.get('shop_profile')
+    if (not isinstance(shop, dict) or not isinstance(lines, list) or len(lines) != 3
+            or not all(filled(line) and len(line.splitlines()) == 1 and line == line.strip() for line in lines)
+            or lines[:2] != [name, shop.get('featured_service')] or name != shop.get('name')):
+        return False
+    spec = shop.get('viewer_action_spec')
+    visit = spec.get('location') if isinstance(spec, dict) and spec.get('mode') == 'visit' else None
+    return lines[2] not in lines[:2] and lines[2] in (shop.get('city'), shop.get('location'), visit)
 
 
 def _closing_match(job, close, name, text):
@@ -552,7 +566,7 @@ def _standards95(job):
     return standards
 
 
-def _check95(job, proof, clips, missing, failures):
+def _check95(job, proof, clips, missing, failures, *, resuming=False):
     raw = proof.get('standards')
     raw = raw if isinstance(raw, dict) else {}
     shots, starts, ends, dialogue = [], [], [], []
@@ -651,7 +665,7 @@ def _check95(job, proof, clips, missing, failures):
             and len({effective_line(a) for a in answers}) == 3)
     if not writing96(job):
         return
-    if fresh:
+    if fresh and not resuming:
         quotes = item.get('source_quotes')
         anchors = (lines[:3] + [shots[0]['action']],
                    [turns[3]['result'], shots[solution-1]['action'], proof.get('usage_action')],
@@ -697,7 +711,7 @@ def _check95(job, proof, clips, missing, failures):
         missing.append('BUDGET_CONFIRMATION_REQUIRED: 核对本人授权及分项总额，不得自批')
 
 
-def check_writing_evidence(job, report, missing, failures=None):
+def check_writing_evidence(job, report, missing, failures=None, *, resuming=False):
     clips = job.get('segments', job.get('clips'))
     proof = report.get('writing_checks')
     proof = proof if isinstance(proof, dict) else {}
@@ -720,7 +734,7 @@ def check_writing_evidence(job, report, missing, failures=None):
     if strict:
         _check94(job, report, proof, clips, card, missing, failures)
     if writing95(job):
-        _check95(job, proof, clips, missing, failures)
+        _check95(job, proof, clips, missing, failures, resuming=resuming)
     visible = card.get('visible_action')
     if not (type(seg) is int and seg == index + 1 and type(shot) is int and 1 <= shot <= len(shots)
             and filled(action) and action == shots[shot-1]['action'] and filled(visible)
@@ -884,6 +898,12 @@ def check_materials(job, report, missing):
             or (valid_spec and action.get('spec') == spec))):
         missing.append('quality91_review.action_evidence')
     closing = action.get('closing_lines')
+    # Report the card error before compact96 groups it with missing spoken evidence.
+    overlay = job.get('closing_overlay', [])
+    if writing96(job) and overlay not in ([], closing) and not _name_overlay(job, shop.get('name')):
+        missing.append('closing_overlay: 请逐行核对真实店名、业务、片区，不得编造 / '
+                       'Use exact shop_profile [name, featured_service, city or location or visit location], '
+                       '[name], exact confirmed closing_lines or [].')
     if experimental_store(job):
         spec_location = spec.get('location') if isinstance(spec, dict) else None
         location = action.get('location')
@@ -906,7 +926,7 @@ def check_materials(job, report, missing):
                 or [line.get('text') if isinstance(line, dict) else None for line in lines[-len(closing):]] != closing):
             missing.append('closing_lines: exact final dialogue')
         for field in ('closing_overlay', 'confirmed_closing_lines'):
-            if field == 'closing_overlay' and _name_overlay(job, shop['name']):
+            if field == 'closing_overlay' and writing96(job):
                 continue
             if field in job and job[field] not in ([], closing):
                 missing.append(field + ': preserve exact confirmed closing; no default overlay')
@@ -1023,6 +1043,7 @@ def check_structure(job):
 def prompt_checks(clips):
     from film_prompt_guard import validate_segment
     return [warning for number, clip in enumerate(clips, 1)
+            if not refs96.snapshot(clip) and not clip.get('file')
             for warning in validate_segment(dict(clip, film_segment_number=number))]
 
 
@@ -1044,9 +1065,20 @@ def preflight(job, completing_review=False, *, for_quote=True):
     return result
 
 
+def legacy_reader_context(job):
+    """Compare the exact prior reader inputs, not just a version supplied by the client."""
+    if not writing96(job) or not isinstance(job.get('quality91_review'), dict):
+        return False
+    context = job['quality91_review'].get('independent_context')
+    return (isinstance(context, dict) and context.get('isolated') is True
+            and context.get('sha256') == sha256(review_context(job, legacy_context=True)))
+
+
 def _context_matches(job, digest):
     context = review_context(job)
     if digest == sha256(context):
+        return True
+    if legacy_reader_context(job):
         return True
     # Accept the old experimental digest only for saved reviews. Never issue that instruction.
     if experimental_store(job) and 'writing_rules' in context:
@@ -1057,13 +1089,18 @@ def _context_matches(job, digest):
 
 
 def review_status(job):
-    from film_writing import continuation
-    job = continuation(job) or job
-    result = _review_status(job)
+    from film_writing import continuation, has_reader_quotes
+    clean = continuation(job)
+    job = clean or job
+    result = _review_status(job, resuming=clean is not None and not has_reader_quotes(job))
+    if (clean is None and not refs96.snapshot(job) and result.get('status') == 'blocked'
+            and not has_reader_quotes(job) and legacy_reader_context(job)):
+        result['next_action'] = 'supplement_blind_retelling_source_quotes_then_step_6'
+        result['resume_hint'] = '保留前五步与原独立审稿，补齐开场、破局、结局原文引用后重验第六步。Keep steps 1–5 and the reader report; add the three source quotes and recheck step 6.'
     return refs96.compact(result) if writing96(job) else result
 
 
-def _review_status(job):
+def _review_status(job, *, resuming=False):
     if not silence91(job):
         raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
     missing = []
@@ -1155,7 +1192,7 @@ def _review_status(job):
     bound = not missing
     check_materials(job, report, missing)
     if writing93(job):
-        check_writing_evidence(job, report, missing, failures)
+        check_writing_evidence(job, report, missing, failures, resuming=resuming)
         result['writing_checks_revision'] = '93'
         for key, index, hint in zip(CHECKS93, (0, 0, 0, len(job.get('segments', job.get('clips')))-1),
                                     ('安排顾客开口', '写出真实使用动作', '逐句核对完整性和短句原因', '说出去哪里做什么')):

@@ -140,5 +140,8 @@ class Revision64Tests(unittest.TestCase):
             self.assertIn(',1,4,1,2,42,42,271,', rendered)
             self.assertEqual(rendered.count('Dialogue: 0,'), 2)
             self.assertNotIn(r'\N', rendered)
+            self.assertNotIn(r'\fscx', rendered)
             for cue in cues:
-                self.assertIn(cue['text'], rendered)
+                row = next(line for line in rendered.splitlines() if line.endswith(cue['text']))
+                self.assertEqual(row.split(',')[1:3], [assemble.ass_time(cue[k]) for k in ('start', 'end')])
+                self.assertIn(r'\fs57\b1', row)

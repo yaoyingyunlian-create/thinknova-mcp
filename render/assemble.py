@@ -764,39 +764,53 @@ def pick_font(job, text):
     return cjk if CJK.search(text) else latin
 
 
-def store_script_caption(text, font, bottom=271):
-    """Fit one complete line without inventing timings for pieces of a spoken cue."""
+def store_caption_layout(text, font='Microsoft YaHei', *, measure=None):
+    """Pure single-line check. Optional measure(family, size, bold) returns a width function."""
     line = ass_escape(' '.join(text.splitlines())).strip()
+    if not line:
+        raise ValueError('SUBTITLE_LAYOUT_INVALID: empty store caption')
     latin = not CJK.search(line) and bool(re.search('[A-Za-z]', line))
-    family, size = ('Arial', 37) if latin else (font, 57)
-    measure = store_font_measure(family, size)
+    family = 'Arial' if latin else font
     room = W - 2 * (42 + 4 + 1)
-    if measure:
-        width = measure(line)
-    else:
-        # Conservative em widths when Pillow or the requested font is unavailable.
-        width = size * sum(.35 if c.isspace() else .65 if c.isascii() and c.islower() and c not in 'mw'
-                           else 1.05 for c in line)
-    fitted = size if latin or width <= room else max(49, math.floor(size * room / width))
-    width *= fitted / size
-    scale = min(100, math.floor(100 * room / max(1, width)))
-    if not line or scale < 1 or not 0 <= bottom < H - fitted:
+    for size in ((37,) if latin else range(57, 48, -1)):
+        getlength = measure(family, size, not latin) if measure else None
+        if getlength:
+            width = getlength(line)
+        else:
+            width = size * sum(.35 if c.isspace() else .65 if c.isascii() and c.islower() and c not in 'mw'
+                               else 1 for c in line)
+        if width <= room:
+            return {'text': line, 'font': family, 'size': size, 'bold': not latin}
+    raise ValueError(f'FILM_SUBTITLE_SPLIT_REQUIRED: {family} {size}px 单行超宽，请精简字幕，保留原时间轴')
+
+
+def store_caption_preflight(text, font=None):
+    """Use the renderer's local font metrics without producing ASS or changing the cue."""
+    return store_caption_layout(text, font or store_caption_font(), measure=store_font_measure)
+
+
+def store_script_caption(text, font, bottom=271):
+    layout = store_caption_preflight(text, font)
+    if not 0 <= bottom < H - layout['size']:
         raise ValueError('SUBTITLE_LAYOUT_INVALID: invalid store caption')
-    return rf'{{\q2\fn{family}\fs{fitted}\fscx{scale}}}' + line
+    bold = 1 if layout['bold'] else 0
+    return rf"{{\q2\fn{layout['font']}\fs{layout['size']}\b{bold}}}" + layout['text']
 
 
 @lru_cache(maxsize=8)
-def store_font_path(font):
+def store_font_path(font, bold=True):
     windows_fonts = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts'
     paths = {'Microsoft YaHei': windows_fonts / 'msyhbd.ttc', 'Microsoft JhengHei': windows_fonts / 'msjhbd.ttc',
-             'Arial': windows_fonts / 'arialbd.ttf', 'PingFang SC': Path('/System/Library/Fonts/PingFang.ttc')}
+             'Arial': windows_fonts / ('arialbd.ttf' if bold else 'arial.ttf'),
+             'PingFang SC': Path('/System/Library/Fonts/PingFang.ttc')}
     candidate = paths.get(font)
     if not candidate or not candidate.is_file():
         fontconfig = shutil.which('fc-match')
         if not fontconfig:
             return None
         try:
-            candidate = Path(subprocess.run([fontconfig, '--format', '%{file}', f'{font}:style=Bold'],
+            style = 'Bold' if bold else 'Regular'
+            candidate = Path(subprocess.run([fontconfig, '--format', '%{file}', f'{font}:style={style}'],
                                             capture_output=True, text=True, encoding='utf-8', errors='replace',
                                             check=True, timeout=6).stdout.strip())
         except (OSError, subprocess.SubprocessError):
@@ -804,9 +818,9 @@ def store_font_path(font):
     return candidate
 
 
-@lru_cache(maxsize=8)
-def store_font_measure(font, size=87):
-    candidate = store_font_path(font)
+@lru_cache(maxsize=24)
+def store_font_measure(font, size=87, bold=True):
+    candidate = store_font_path(font, bold)
     if candidate is None:
         return None
     try:
@@ -836,9 +850,9 @@ def write_ass(path, job, cues, card_span, font):
     box = ("Style: %s,{f},%d,%s,%s,&H50141414,&H00000000,-1,0,0,0,100,100,0,0,"
            "3,16,0,2,60,60,%d,1\n")
     if store_film:
-        for label, family, pixels in [('Sub', font, 57), ('Sub2', 'Arial', 37)]:
+        for label, family, pixels, bold in [('Sub', font, 57, -1), ('Sub2', 'Arial', 37, 0)]:
             head += (f'Style: {label},{family},{pixels},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,'
-                     f'-1,0,0,0,100,100,0,0,1,4,1,2,42,42,{bottom},1\n')
+                     f'{bold},0,0,0,100,100,0,0,1,4,1,2,42,42,{bottom},1\n')
     for label, pixels, colour, outline in ([] if store_film else [
             ('Sub', size, '&H00FFFFFF', 7), ('Sub2', size2, '&H008AE0F5', 6)]):
         row = box % (label, pixels, colour, colour, bottom) if boxed else (
@@ -870,7 +884,7 @@ def write_ass(path, job, cues, card_span, font):
                     primary = store_script_caption(cue['text'], font, upper)
                     rows.append(f'Dialogue: 0,{start},{ass_time(primary_end)},Sub,,0,0,{upper},,{primary}')
             except ValueError as exc:
-                raise Stop(f'FILM_SUBTITLE_SPLIT_REQUIRED: cue {index} exceeds safe width', 2) from exc
+                raise Stop(f'{exc} (cue {index})', 2) from exc
             continue
         padding = 16 if boxed else 7
         if cue.get('text2'):
@@ -1431,7 +1445,7 @@ def main():
                 try:
                     store_script_caption(text, pick_font(job, text))
                 except ValueError as exc:
-                    raise Stop(f'FILM_SUBTITLE_SPLIT_REQUIRED: clip {index}, line {cue} exceeds safe width', 2) from exc
+                    raise Stop(f'{exc} (clip {index}, line {cue})', 2) from exc
     verified_srt = bool(job.get('film_rules_revision') == '2.4' and job.get('srt'))
     if store_film and job.get('srt') and not verified_srt:
         raise Stop('FILM_STORE_USE_CLIP_CAPTIONS: use subs/subs2 so captions follow speech edits', 2)

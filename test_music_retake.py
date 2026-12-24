@@ -24,7 +24,7 @@ class MusicRetakeTest(unittest.TestCase):
 
     def test_routes(self):
         notice = self.check_route('quote_id_only')
-        for text in ('第3次', 'charged 43', 'refunded 17', 'pending 60'):
+        for text in ('第3次', '先换拍法', 'Change the shot first', 'charged 43', 'refunded 17', 'pending 60'):
             self.assertIn(text, notice)
         self.quote.pop('quote_id')
         self.assertEqual(self.check_route('requote_same_request'), notice)

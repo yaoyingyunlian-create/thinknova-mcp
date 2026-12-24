@@ -508,10 +508,11 @@ class Writing93Tests(unittest.TestCase):
                        if 'writing_evidence' in e][-1]['review96']
             self.assertEqual(receipt['segments'], list(map(segment_digest, fields)))
             self.assertEqual(receipt['revision'], fields[0]['toolkit_revision'])
-            self.assertEqual(fields[0]['toolkit_version'], '3.1.93')
+            self.assertEqual(fields[0]['toolkit_version'], '3.1.94')
             self.assertNotEqual(receipt['segments'][0], segment_digest(dict(fields[0], dialogue=[])))
         if revision == '96':
             self.check_continuation(read(self.path), fields)
+            self.check_upgrade94(read(self.path), fields)
             self.check_legacy96(read(self.path))
         self.assertTrue(all(f['writing_policy_revision'] == '92' and f['film_segment_count'] == 3
                             and f.get('writing_review_revision') == ('96' if revision == '96' else None)
@@ -557,7 +558,7 @@ class Writing93Tests(unittest.TestCase):
             self.save(original)
         current = q.quote_fields(job, job['film_run_id'])
         self.assertTrue(current[0]['recovery_only'])
-        self.assertEqual(current[1:], fields[1:])
+        self.assertEqual(current[1:], [dict(field, resume_from_task=first['task_no']) for field in fields[1:]])
         with self.assertRaisesRegex(ValueError, 'RECOVERY_ONLY'):
             q.generation_arguments(job, first, {})
         with self.assertRaisesRegex(ValueError, 'RECOVERY_ONLY'):
@@ -570,6 +571,37 @@ class Writing93Tests(unittest.TestCase):
         self.assertEqual(route(job), 'resume')
         with self.assertRaisesRegex(ValueError, 'RECOVERY_ONLY'):
             q.quote_fields(job, job['film_run_id'])
+
+    def check_upgrade94(self, job, fields):
+        from film_writing import material, story_receipt, route
+        from writing_evidence import record_summary
+        from unittest.mock import patch
+        report = job['quality91_review']
+        proof = report['writing_checks']['standards']['blind_retelling']
+        quotes = proof.pop('source_quotes')
+        report['independent_context']['sha256'] = q.sha256(q.review_context(job, legacy_context=True))
+        job['story_receipt'] = story_receipt(job)
+        job['writing_steps'][5] = q.sha256(material(job, 6))
+        pending = q.review_status(job)
+        self.assertEqual(pending['next_action'], 'supplement_blind_retelling_source_quotes_then_step_6')
+        self.assertEqual(len(pending['missing_fields']), 1)
+        corrected = copy.deepcopy(job)
+        corrected['quality91_review']['writing_checks']['standards']['blind_retelling']['source_quotes'] = quotes
+        self.assertEqual(completed(corrected), 5)
+        self.assertEqual(q.review_status(corrected)['status'], 'ready')
+        first = job['segments'][0]
+        first.update(task_no='task_123456789abc', file='first.mp4')
+        self.assertEqual(route(job), 'guided')
+        self.assertEqual(completed(job), 6)
+        self.assertEqual(q.draft_sha256(job), fields[0]['writing_draft_sha256'])
+        current = q.quote_fields(job, job['film_run_id'])
+        self.assertTrue(current[0]['recovery_only'])
+        self.assertEqual(current[1]['resume_from_task'], first['task_no'])
+        with patch('writing_evidence.record_external_event') as emit:
+            record_summary(None, self.path, job, q.draft_sha256(job), {}, reviewed=True)
+            self.assertNotIn('review96', emit.call_args.kwargs['writing_evidence'])
+        report['independent_context']['sha256'] = 'f'*64
+        self.assertEqual(route(job), 'resume')
 
     def check_legacy96(self, saved):
         from film_writing import material, story_receipt

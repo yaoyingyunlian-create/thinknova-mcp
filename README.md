@@ -1,6 +1,6 @@
 # ThinkNova 视频制作工具包
 
-### 3.1.93 首次配置 / First run
+### 3.1.94 首次配置 / First run
 
 从客户工作区执行 `python .thinknova-run.py verify` 和 `python .thinknova-run.py doctor --json`。入口按安装配置检查更新，客户禁止改动时先取得授权。无需阅读源码。缺语音组件或本地模型缓存时先恢复依赖，不要重下视频订单。
 

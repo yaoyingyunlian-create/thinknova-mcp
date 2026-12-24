@@ -182,9 +182,13 @@ workflow/writing93.md 和 workflow/source-review93.md。
 3. 尾声（3–4 秒）：最后一句说完，接 3–4
 秒没人说话的画面，把最后的反转演完（例：邻居听完也拿着碗下楼了）。尾声算在最后一段的时长里（例：最后一段 10 秒 = 6 秒台词 + 4
 秒尾声），不单独成段。不能说完就定格、硬切。
-4. 片尾卡：在尾声上淡入，写店名 + 做什么 + 片区。店名、片区一律用店主资料或 get_content_rules
-里的真实信息。都查不到时不编：最后一句只说做什么（例：「明早七点下来买刚出炉的面包」），片尾卡只写做什么，交付说明第一行写「缺店名/片区」。不叠「私信发
-XX」这类字。
+4. 片尾卡：在尾声上淡入。96 普通剧情稿的顶层 `closing_overlay` 可写三行，依次逐字取自已核实的
+`shop_profile.name`（店名）、`featured_service`（本片真实业务）和片区（`city`、`location` 或
+`viewer_action_spec.mode=visit` 的 `viewer_action_spec.location`）。先用店主资料或 get_content_rules 核对；
+不要从拍摄地、对白或同行资料猜片区，不加门牌、电话、价格或私信口号。资料不全不凑三行，可只放已核实的店名
+`[店名]`，或用 `[]` 不叠字；原来逐字匹配已确认结尾对白的形式也保留。缺项写进交付说明，不编造，不替代末句行动与对白核验。
+   - `closing_overlay` 和每段的 `product_overlays` 都只用于本地后期。不要把叠字、贴图或制作指令写进首帧或视频 prompt、分镜（storyboard）或对白。分镜只写真实可拍的动作和场景。
+   - Post-production only: keep both overlays out of prompts, storyboards and dialogue. Use the verified name, featured service and area verbatim; never infer missing facts.
 5. 最后一句是对不在店里的人说的（例：打电话叫邻居来），尾声里可以拍这个人已经到店门口或进店，让最后一场仍在店里。
 6. 先讲故事（成片约 25 秒，可以完全不出现店），再接一段产品或服务展示（成片约 15
 秒）：店里真实在做这项服务、看得到前后变化，最后同样是一句完整的话 + 尾声 + 片尾卡。两部分各自要能看懂；全片成片仍是 38–42 秒、积分仍在

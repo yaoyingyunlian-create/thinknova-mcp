@@ -58,7 +58,8 @@ def _retake_notice(quote):
     if attempt >= 3 and attempt == previous + 1:
         print(f'音乐片同段第{attempt}次 / Music segment attempt {attempt}: '
               f'已扣 charged {charged}, 已退 refunded {refunded}, 待结算 pending {pending}. '
-              '先核对原片与预算 / Review existing clips and budget before retaking.', file=sys.stderr)
+              '先换拍法（改远景或拆开动作），核对原片与预算，不按原拍法重复下单。'
+              ' / Change the shot first (go wider or split the action). Review existing clips and budget before retaking.', file=sys.stderr)
 
 
 def creation_route(quote):

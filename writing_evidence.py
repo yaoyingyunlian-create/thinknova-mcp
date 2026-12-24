@@ -66,8 +66,10 @@ def record_summary(root, path, job, draft_digest, materials, *, reviewed=False):
     report = summary(job, draft_digest, materials)
     if reviewed:
         from quality91 import quote_fields, _current96
-        if _current96(job):
-            fields = quote_fields(job, job['film_run_id'])
+        from film_writing import continuation, has_reader_quotes
+        clean = continuation(job)
+        if _current96(job) and not (clean and not has_reader_quotes(clean)):
+            fields = quote_fields(clean or job, job['film_run_id'])
             if not fields or fields[0]['writing_draft_sha256'] != draft_digest:
                 raise ValueError('WRITING_REVIEW_OR_RUN_CHANGED')
             report['review96'] = dict(revision=fields[0]['toolkit_revision'], checks='93',
