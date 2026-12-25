@@ -1,5 +1,27 @@
 # 门店剧情短片出片规则（给客户 AI 用 · 详细版 · 2026-12-19）
 
+## 3.1.95 普通门店新稿优先规则
+
+以下优先于旧例，包括普通两段式。已定稿的旧任务按原回执续做；活动、音乐、实验、编号剧情不套用。
+
+1. 第五步前备齐 `story95_references={cast:{角色名:人物资产ID},scene:店面资产ID,limit:模型实际参考图上限}`，
+   含无台词人物，一人一张独立形象，不共用，不换脸。`continuity_asset_id` 固定为其中一个资产。
+   每段 `reference_asset_ids/reference_roles` 一一对应：首帧 first_frame、固定人物 cast/customer/staff/subject、同一店面 scene。
+   首帧可随镜头变，不能顶替人物或店面；不出镜者只作一致性参考。含首帧超过模型或工具上限（9）时明确报所需张数，减角色或重新核准模型，不能丢图。
+2. 全片镜号从 1 起连续计，按原始分镜秒数。前 1/3 必须让店或本店服务参与剧情，随后 5 秒内另一个镜头发生实际变化。
+   三次升级逐镜演出不同动作造成的新后果。两次反转分别写「原以为 → 证据 → 实际」，揭底与立场倒转等机制必须不同。
+   末句一句说全服务、核实过的片区、行动和人物自己的时间，例「周六带旧鞋到河西来补鞋吧」。不得借示例补本店资料。
+3. 只给独立盲审者 review_context 和核准参考资料，不附历史、作者结论。逐项给 pass/fail/unknown、镜号及具体依据。
+   在 `quality91_review.story95` 填 `mechanisms`（按 two_twists 两镜顺序）、`store_shot`、`change_shot`、`area`、`area_source`；
+   原有三级后果、动作、收尾和预算证据仍必填。不知道、看不到参考图时填 unknown，只预览。
+4. 另开独立对比上下文，使用第五步返回的 `story95_history.context` 和当前定稿，按 `story95_history.report_template` 填
+   `quality91_review.story95_history`，不替换原 story_review。核对项目最近七条，缺记录先按授权导入再刷新；
+   不足七条须有覆盖全项目的真实来源（含确证首条），不能把本地空库当零历史。
+   coverage 填 latest_seven（七条）或 complete_project（不足七条），注明 source、reviewer、isolated 和独立来源。
+   current 及每条历史 original 按 cause/relationship/reversal 写起因、人物关系、反转机制，历史逐条附 source。
+   历史和示例逐格给布尔 same 与具体 reason；逐条至少两项不同，换人名、换品类或同义改写不算。缺证或未知只预览，不报价。
+   定稿前调用 `story95.verify_history(path, job)`，再走原 story_gate。只上报汇总与摘要，不上传比较原文。
+
 > 写给第一次接手的 AI。每条规则都写了：是什么意思、具体怎么做、好的例子、坏的例子、写完怎么自己检查。
 > 这份规则配合 ThinkNova 工具包使用：job.json 是工具包为每条片建的工作文件，命令、参考图、首帧、转写怎么调用，看工具包里的
 workflow/writing93.md 和 workflow/source-review93.md。
@@ -190,7 +212,7 @@ workflow/writing93.md 和 workflow/source-review93.md。
    - `closing_overlay` 和每段的 `product_overlays` 都只用于本地后期。不要把叠字、贴图或制作指令写进首帧或视频 prompt、分镜（storyboard）或对白。分镜只写真实可拍的动作和场景。
    - Post-production only: keep both overlays out of prompts, storyboards and dialogue. Use the verified name, featured service and area verbatim; never infer missing facts.
 5. 最后一句是对不在店里的人说的（例：打电话叫邻居来），尾声里可以拍这个人已经到店门口或进店，让最后一场仍在店里。
-6. 先讲故事（成片约 25 秒，可以完全不出现店），再接一段产品或服务展示（成片约 15
+6. 先讲故事（成片约 25 秒，新普通稿仍须前 1/3 引入门店并在随后 5 秒内推动变化），再接一段产品或服务展示（成片约 15
 秒）：店里真实在做这项服务、看得到前后变化，最后同样是一句完整的话 + 尾声 + 片尾卡。两部分各自要能看懂；全片成片仍是 38–42 秒、积分仍在
 200–300。
 

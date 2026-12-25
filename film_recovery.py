@@ -10,6 +10,7 @@ import sys
 import uuid
 
 from file_integrity import sha256
+from film_events import failure_detail
 from local_state import LocalStateBusy, state_lock
 
 TRANSIENT = {'FILM_CHECK_TIMEOUT', 'CONTACT_SHEET_FAILED', 'SPEECH_CHECK_PENDING', 'FILM_PACE_UNAVAILABLE'}
@@ -118,7 +119,7 @@ def _sync_story(job_path, job, event):
 
 def record_external_event(root, job_path, stage, outcome, code, task_no=None, *, segment=None, fingerprint=None,
                           project_key=None, met_count=None, unmet_count=None, unknown_count=None,
-                          writing_evidence=None):
+                          writing_evidence=None, failure_report=None):
     from automation import atomic
     if stage not in STAGES or outcome not in ('started', 'passed', 'failed'):
         raise ValueError('FILM_EVENT_INVALID')
@@ -169,6 +170,8 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
         item = {'event_id': event_id, 'run_id': state['run_id'], 'stage': stage,
                 'outcome': outcome, 'code': code, 'toolkit_version': version, 'rule_version': revision, 'occurred_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
         item.update(counts)
+        if outcome == 'failed' and (diagnosis := failure_detail(code, versioned_job, failure_report)):
+            item['failure_detail'] = diagnosis
         if writing_evidence is not None:
             if (stage, outcome, code) != ('writing', 'passed', 'FILM_WRITING_SUMMARY'):
                 raise ValueError('FILM_EVENT_INVALID')
@@ -216,7 +219,7 @@ def pending_events(job_path, acknowledged=(), *, legacy=False):
             state['events'] = [event for event in state['events'] if event['event_id'] not in acknowledged]
             atomic(state_path, state)
         if legacy:
-            return [{k: v for k, v in e.items() if k not in (*COUNTS, 'project_key', 'film_sha256', 'writing_evidence')}
+            return [{k: v for k, v in e.items() if k not in (*COUNTS, 'project_key', 'film_sha256', 'writing_evidence', 'failure_detail')}
                     for e in state['events'] if e['stage'] not in EXTRA_STAGES][:50]
         return state['events'][:50]
 
@@ -383,6 +386,8 @@ def _render(root, job_path, job, recheck, state_path, atomic):
                         details.update(start_ms=start, end_ms=end)
                 if reason == 'FILM_91_ASR_UNVERIFIED':
                     fault_stage = 'assembly'
+                if code and (diagnosis := failure_detail(reason, job, report)):
+                    details['failure_detail'] = diagnosis
                 event(fault_stage, 'failed' if code else 'passed', reason if code else '', details)
                 if reason == 'FILM_91_ASR_UNVERIFIED':
                     detail = ASR_DETAIL.get(report.get('asr_reason') or diagnostic.get('cause'))

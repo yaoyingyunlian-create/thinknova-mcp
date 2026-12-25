@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+from cli_output95 import emit, poll_hint
 import os
 from pathlib import Path
 import re
@@ -246,10 +247,12 @@ def main(argv=None):
     try:
         result = run(args.root, args.project_key, args.intent)
     except INVALID:
-        print(json.dumps(dict(status='blocked', error='FILM_WORKLIST_UNAVAILABLE',
-                              allow_create=False, allow_charge=False, allow_overwrite=False)))
+        emit(dict(status='blocked', error='FILM_WORKLIST_UNAVAILABLE',
+                  allow_create=False, allow_charge=False, allow_overwrite=False))
         return 2
-    print(json.dumps(result, ensure_ascii=True))
+    if result['next_action'] in ('get_task', 'get_tasks_status'):
+        result['poll_hint'] = poll_hint()
+    emit(result)
     return 0
 
 

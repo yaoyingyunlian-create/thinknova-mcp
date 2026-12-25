@@ -47,8 +47,8 @@ def release_fields():
     return fields
 
 
-def segment_digest(clip):
-    # Same ordered triple and object-key ordering as McpFilmRelease::segment.
+def segment_digest(clip, *, bind_board=False):
+    # Keep the old triple for saved runs. New receipts bind the ordered reference board too.
     def normalize(value):
         if isinstance(value, float) and value.is_integer():
             return int(value)
@@ -57,7 +57,11 @@ def segment_digest(clip):
         if isinstance(value, dict):
             return {k: normalize(v) for k, v in value.items()}
         return value
-    payload = normalize([clip['duration_seconds'], clip['dialogue'], clip['storyboard']])
+    payload = [clip['duration_seconds'], clip['dialogue'], clip['storyboard']]
+    if bind_board:
+        payload.extend([clip.get('reference_asset_ids', []), clip.get('reference_roles', []),
+                        clip.get('continuity_asset_id')])
+    payload = normalize(payload)
     return hashlib.sha256(json.dumps(payload, ensure_ascii=True, sort_keys=True, allow_nan=False,
                                      separators=(',', ':')).encode('ascii')).hexdigest()
 
@@ -72,8 +76,14 @@ def record_summary(root, path, job, draft_digest, materials, *, reviewed=False):
             fields = quote_fields(clean or job, job['film_run_id'])
             if not fields or fields[0]['writing_draft_sha256'] != draft_digest:
                 raise ValueError('WRITING_REVIEW_OR_RUN_CHANGED')
+            import story95
+            reviewed_job = clean or job
+            bind = story95.enabled(reviewed_job)
             report['review96'] = dict(revision=fields[0]['toolkit_revision'], checks='93',
-                                      segments=[segment_digest(field) for field in fields])
+                                      segments=[segment_digest(field, bind_board=bind) for field in fields])
+            if bind:
+                story95.verify_history(path, reviewed_job)
+                report['review96']['story95'] = story95.summary(reviewed_job)
     if not all(re.fullmatch('[0-9a-f]{64}', report[key] or '') for key in ('policy_digest', 'draft_sha256')):
         raise ValueError('FILM_WRITING_DIGEST_MISSING')
     fingerprint = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()

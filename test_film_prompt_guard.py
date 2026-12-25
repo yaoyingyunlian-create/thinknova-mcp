@@ -63,6 +63,17 @@ class FilmPromptGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Segment 2 .*prompt.*先改一次', msg=text):
                 validate_segment(dict(self.args, prompt=text))
 
+    def test_post_graphics_not_physical_actions(self):
+        for text in ('结尾画面叠加一张门店照片', '叠加门店照片', '叠加两张产品图', '浮现一行字：欢迎光临',
+                     '疊加２張產品圖', '浮現一行字：歡迎光臨'):
+            for ordinary in (True, False):
+                with self.assertRaisesRegex(ValueError, 'post-production', msg=text):
+                    validate_segment(dict(self.args, prompt=text), ordinary)
+                with self.assertRaisesRegex(ValueError, 'storyboard', msg=text):
+                    validate_segment(dict(self.args, storyboard=[dict(action=text)]), ordinary)
+        for text in ('照片放上柜子', '把门店照片放上柜子', '椅子叠上', '雾气淡入', '不要叠加两张产品图'):
+            self.assertEqual(validate_segment(dict(self.args, prompt=text)), [], text)
+
     def test_repeated_dialogue(self):
         for _, _, _, line in CASES:
             self.args['dialogue'][0]['text'] = line

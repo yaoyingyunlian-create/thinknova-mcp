@@ -8,7 +8,9 @@ from datetime import date
 from pathlib import Path
 
 from automation import atomic
+from cli_output95 import emit
 from creative_review import normalize, story_gate
+import story95
 from local_state import state_lock
 from quality91 import check_structure, form, preflight, sha256, writing93, writing94, writing96
 from quality_policy import EXP_QUALITY, experimental_store, require_experiment_rules
@@ -34,6 +36,17 @@ def writing_rules(job, *, review_context=False, legacy_context=False):
                 rules[5][5] += (' 店名可用 closing_overlay=[真实店名] 代替口播地点，末句保留服务、时间和行动。'
                                 'The verified name overlay may replace spoken place only. '
                                 'blind_retelling.source_quotes 按麻烦、发现、结局各引用一句原稿。')
+                if story95.enabled(job):
+                    rules[5][5] = (' 末句必须口播服务、真实片区、时间和行动，店名叠字不能替代片区。'
+                                   'Speak service, verified area, time and action in the final line. '
+                                   'blind_retelling.source_quotes 按麻烦、发现、结局各引用一句原稿。')
+                    rules[3][2] += (' 前1/3门店入戏，5秒内改变局面；两次反转用不同机关。'
+                                    'Show the shop in the first third, change within 5s and use two distinct twists.')
+                    rules[4][4] += (' story95_references={cast,scene,limit}：逐人独立授权图和店面图，'
+                                    '每段按首帧、人物、店面绑定 reference_asset_ids/reference_roles。'
+                                    'Keep separate cast and scene assets across segments; never drop references.')
+                    rules[5][5] += (' 另用第5步 story95_history 对照最近7条与6例，起因/关系/反转至少两项不同，'
+                                    '不把对照材料交给盲审。Compare separately from blind review.')
             rules[3][1] += '; film_type, style, absurdity=none/light/medium/heavy, body_service=true/false'
             rules[3][2] += ' ' + rules[3][3]
             rules[4][2] = rules[4][4]
@@ -121,6 +134,9 @@ def material(job, step):
         data['shop_profile'] = {k: shop.get(k) for k in ('name','featured_service','category')}
     if step == 4 and job.get('writing_policy_revision') == '92':
         data['writing_summary'] = job.get('writing_summary')
+    if step == 5 and story95.enabled(job):
+        data.update(story95_revision='95', story95_references=job.get('story95_references'),
+                    continuity_asset_id=job.get('continuity_asset_id'))
     if step == 6 and writing93(job):
         data.update(story_review=job.get('story_review'), story_receipt=job.get('story_receipt'))
     return data
@@ -270,8 +286,11 @@ def ordinary(job):
 
 def initialize_policy(job):
     if ordinary(job):
+        from writing_refs96 import snapshot
         job.update(writing_policy_revision='92', quality_policy_revision='91', script_rules_revision='81',
                    writing_checks_revision='93', writing_review_revision='96')
+        if writing96(job) and not snapshot(job):
+            job.setdefault('story95_revision', '95')
 
 
 def has_reader_quotes(job):
@@ -335,7 +354,10 @@ def story_summary(story, past, job):
                 rewrite_count=int(bool(job.get('writing_revision_requested'))))
 
 
-def advance(path, requested):
+def advance(path, requested, *, _probe=False):
+    # Later steps can diagnose independent errors but cannot advance past a gap.
+    if _probe and requested not in (3, 4, 5):
+        raise ValueError('WRITING_PROBE_INVALID')
     with state_lock(path):
         job = read(path)
         if route(job, path.parent) in ('resume', 'numbered_story'):
@@ -358,7 +380,7 @@ def advance(path, requested):
         n = completed(job)
         if requested is None or (requested <= n):
             return guidance(job, n, rules, path)
-        if requested != n+1:
+        if not _probe and requested != n+1:
             raise ValueError(f'WRITING_STEP_REQUIRED: {n+1} {rules[n][0]}')
         project = job.get('project_key') or '__workspace_default__'
         past = history(path, project)
@@ -453,7 +475,8 @@ def advance(path, requested):
                 summary = story_summary(story, past, job)
                 if summary['warnings'] and not job.get('writing_revision_requested'):
                     job['writing_revision_requested'] = sha256(story)
-                    atomic(path, job)
+                    if not _probe:
+                        atomic(path, job)
                     raise ValueError('WRITING_REVISE_ONCE: ' + ','.join(summary['warnings']))
                 if summary['warnings'] and job.get('writing_revision_requested') == sha256(story):
                     raise ValueError('WRITING_REVISE_ONCE: pending revised story')
@@ -480,6 +503,8 @@ def advance(path, requested):
                     required(shot.get('sound'), 'storyboard.sound')
                 if not current and not experimental_store(job) and str(job.get('speech_language','zh')).lower().startswith('zh') and any(len(normalize(line['text'])) > 16 for line in lines):
                     raise ValueError('dialogue.text: maximum 16 Chinese characters')
+            if _probe:
+                return
             from film_recovery import film_run_id
             job['creative_record'] = dict(work_id=film_run_id(path), date=date.today().isoformat(),
                            locations=[c['location'] for c in clips], customer_type=job['writing_choice']['audience'],
@@ -487,6 +512,16 @@ def advance(path, requested):
         else:
             from writing_refs96 import issue_summary
             report = preflight(job, completing_review=True)
+            if report.get('error') in ('FILM_QUALITY_REVIEW_FAILED', 'FILM_QUALITY_REVIEW_REQUIRED'):
+                from film_recovery import record_external_event
+                from local_state import LocalStateBusy
+                try:
+                    record_external_event(RULES.parent, path, 'preflight', 'failed', report['error'],
+                                          fingerprint=sha256([report.get('draft_sha256'), job.get('quality91_review')]),
+                                          failure_report=report)
+                except (OSError, ValueError, LocalStateBusy):
+                    # Diagnostics must not replace the original review failure.
+                    pass
             rejected = job.get('writing_rejected_drafts', [])
             if report.get('error') == 'FILM_QUALITY_REVIEW_FAILED':
                 digest = report['draft_sha256']
@@ -506,8 +541,12 @@ def advance(path, requested):
                     raise ValueError(issue_summary(report))
                 raise ValueError(str(issues or report['next_action']))
             if writing93(job):
+                if story95.enabled(job):
+                    story95.verify_history(path, job)
                 story_gate(path, job, finalize=True)
                 job['story_receipt'] = story_receipt(job)
+        if _probe:
+            return
         job['writing_steps'] = job.get('writing_steps', [])[:n] + [sha256(material(job, requested))]
         atomic(path, job)
         return guidance(job, requested, rules, path)
@@ -557,6 +596,8 @@ def timing_advice(job, step):
         silent = sum(shot['end_seconds'] - shot['start_seconds'] for clip in clips
                      for shot in clip['storyboard'] if not shot['dialogue_indexes'])
     spoken = dialogue_seconds92(lines, job.get('speech_language'), review96=True)
+    if spoken is None:
+        return dict(advice, timing_hint='暂无法估时，请核对对白语言 / Check the speech language.')
     # Storyboard durations already include pauses and all non-speaking shots.
     raw_seconds = spoken + silent if step == 4 else sum(clip['duration_seconds'] for clip in clips)
     estimate = raw_seconds / 1.25
@@ -581,6 +622,8 @@ def guidance(job, count, rules, path=None):
             result['writing_review_revision'] = job['writing_review_revision']
         if count >= 5 and path is not None:
             result['story_history'] = story_gate(path, job, verify=count == 6)
+            if count == 5 and story95.enabled(job):
+                result['story95_history'] = story95.history_template(path, job)
     if job.get('writing_policy_revision') == '92':
         result.update(writing_policy_revision='92', writing_policy_digest=job.get('writing_policy_digest'))
         from store_storyboard import writing_seconds
@@ -605,11 +648,89 @@ def guidance(job, count, rules, path=None):
     return result
 
 
+def step_context(path, step=None):
+    job = read(path)
+    if not isinstance(job, dict):
+        raise ValueError('FILM_SCRIPT_DRAFT_INVALID')
+    route_name = route(job, path.parent)
+    if route_name in ('resume', 'numbered_story', 'customer_directed'):
+        return dict(status=route_name, next_action='use_original_snapshot' if route_name != 'customer_directed'
+                    else 'follow_customer_direction', allow_create=False)
+    if len(job.get('writing_rejected_drafts', [])) >= 2:
+        return DraftStopped('WRITING_REVIEW_FAILED').result()
+    # Only initialize an unsaved workflow in memory. Never bind or create a run here.
+    if not job.get('writing_version') and 'writing_review_revision' not in job:
+        initialize_policy(job)
+    count = completed(job)
+    current = step or count + 1
+    if current == 7:
+        return dict(status='complete', completed=count, next_action='film-preflight --script-only')
+    rules = writing_rules(job)
+    if form(job) == 'music_brand':
+        from music_brand import steps
+        rules = rules[:3] + steps(job)
+    result = dict(status='writing', completed=count, step=current, next=rules[current-1])
+    if writing96(job):
+        sections = ('1', '2', '3', '4', '4.5–7', '8')
+        result['reference'] = 'workflow/story96.md §' + sections[current-1]
+        if current == 4:
+            result['style_reference'] = 'workflow/styles96.md'
+    return result
+
+
+def step_context_cli(argv):
+    parser = argparse.ArgumentParser(prog='film-step-context', allow_abbrev=False)
+    parser.add_argument('job', type=Path)
+    parser.add_argument('--step', type=int, choices=range(1, 7))
+    args = parser.parse_args(argv)
+    result = step_context(args.job, args.step)
+    emit(result)
+    return 2 if result.get('next_action') == 'stop_this_draft' else 0
+
+
+def batch_check(path):
+    state = advance(path, None)
+    if 'completed' not in state:
+        return state
+    if not state['completed']:
+        raise ValueError('WRITING_STEP_REQUIRED: 1')
+    groups = {}
+    dialogue_timing = {}
+    for step in range(state['completed'] + 1, 6):
+        try:
+            result = advance(path, step, _probe=bool(groups))
+            if result is not None:
+                if 'completed' not in result:
+                    return result
+                state = result
+                if step == 4:
+                    dialogue_timing = {key: state[key] for key in (
+                        'estimated_seconds_at_1_25x', 'duration_target_warning', 'timing_hint',
+                        'long_dialogue_lines', 'silent_seconds_assumed') if key in state}
+        except DraftStopped:
+            raise
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            message = str(exc)
+            cause = message.partition(':')[0]
+            group = groups.setdefault(cause, dict(cause=cause, steps=[], details=[]))
+            group['steps'].append(step)
+            if message not in group['details']:
+                group['details'].append(message)
+    if dialogue_timing:
+        state['step_four_timing'] = dialogue_timing
+    if groups:
+        return dict(status='blocked', completed=state['completed'], step=state['completed'] + 1,
+                    issues=list(groups.values()), next_action='fix_then_repeat_batch',
+                    step_four_timing=dialogue_timing, creates_task=False, reserves_credits=False)
+    return dict(state, status='checked', creates_task=False, reserves_credits=False)
+
+
 def run(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument('job', type=Path)
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--complete', type=int, choices=range(1,7))
+    action.add_argument('--batch', action='store_true', help='Check steps 2-5 after completing step 1')
     action.add_argument('--import-history', type=Path, help='Import authorized local story history for this project')
     args = parser.parse_args(argv)
     if args.import_history:
@@ -627,12 +748,13 @@ def run(argv):
                     or any(row.get('work_id') in (current_run, job.get('film_run_id')) for row in rows)):
                 raise ValueError('STORY_IMPORT_INVALID_OR_SELF')
             added = import_story_history(args.job, project, rows, authorization=payload.get('authorization'))
-        print(json.dumps(dict(status='imported', project_key=project, added=added, creates_task=False,
-                              reserves_credits=False), ensure_ascii=False))
+        emit(dict(status='imported', project_key=project, added=added, creates_task=False,
+                  reserves_credits=False))
         return 0
     try:
-        print(json.dumps(advance(args.job, args.complete), ensure_ascii=False))
+        result = batch_check(args.job) if args.batch else advance(args.job, args.complete)
+        emit(result)
+        return 2 if result.get('status') == 'blocked' else 0
     except DraftStopped as exc:
-        print(json.dumps(exc.result(), ensure_ascii=False))
+        emit(exc.result())
         return 2
-    return 0

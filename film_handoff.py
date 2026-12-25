@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from automation import atomic
+from cli_output95 import emit, poll_hint
 from file_integrity import sha256
 from film_recovery import PROJECT
 from local_state import LocalStateBusy, state_lock
@@ -144,6 +145,18 @@ def fingerprint(path, error):
     return sha256(path)
 
 
+def session_advice(path, binding, stage):
+    focus = {
+        'writing': '按定稿做预检，核预算、授权与报价；先验首段，不重复建单。',
+        'generation': '先查原任务，复用已核原片，缺结果才取件；不自动重拍。',
+        'assembly': '复用原片及验收记录，核字幕、隐私与交付；缺证仅预览，不发布。',
+    }[stage]
+    return dict(suggest_new_session=True, same_session_allowed=True,
+                opening=f'续接{binding["project_key"]}，先按 resume_args 核验交接，不符即停。{focus}',
+                resume_args=['film-resume', str(path), '--project-key', binding['project_key'],
+                             '--run-id', binding['run_id'], '--rules-version', str(binding['rules_version'])])
+
+
 def run(args):
     path = args.job.resolve(strict=True)
     journal_path = path.with_name('.' + path.name + '.film-state.json')
@@ -215,12 +228,17 @@ def run(args):
             atomic(checkpoint, dict(record, checksum=digest(record)))
         action = {'writing': 'film-preflight', 'generation': 'verify_submission',
                   'assembly': 'resume_assembly'}[stage]
-        return dict(status='saved' if saving else 'resumed', stage=stage,
+        result = dict(status='saved' if saving else 'resumed', stage=stage,
                     project_key=binding['project_key'], run_id=binding['run_id'],
                     rules_version=binding['rules_version'], confirmed_script=str(script),
                     task_nos=tasks, assets=list(files), spent_credits=spent,
                     next_action=('get_tasks_status' if len(tasks) > 1 else 'get_task') if tasks else action,
                     allow_create=False)
+        if saving:
+            result['session'] = session_advice(path, binding, stage)
+        if tasks:
+            result['poll_hint'] = poll_hint()
+        return result
 
 
 def main(argv=None):
@@ -259,7 +277,7 @@ def main(argv=None):
             target = args.job.resolve().parent / args.script
             result.update(missing_path=str(target / 'DRAFT.txt' if target.is_dir() else target),
                           next_action='Pass --script path/to/DRAFT.txt relative to JOB. 请传入定稿文件路径。')
-    print(json.dumps(result, separators=(',', ':')))
+    emit(result)
     return 2 if result['status'] == 'blocked' else 0
 
 

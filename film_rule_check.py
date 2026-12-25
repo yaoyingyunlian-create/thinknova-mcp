@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+from cli_output95 import emit
 from pathlib import Path
 import re
 
@@ -202,7 +203,7 @@ def main(argv=None):
                 sub.add_argument('sheet', type=Path)
     args = parser.parse_args(argv)
     try:
-        print(json.dumps(run(args), ensure_ascii=True))
+        emit(run(args))
     except (KeyError, TypeError, ValueError, AttributeError, OSError, LocalStateBusy):
         print('{"error":"LOCAL_RULE_CHECK_UNAVAILABLE","blocks_quote":false}')
         return 2

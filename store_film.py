@@ -169,13 +169,53 @@ class DialogueCapacityError(ValueError):
                          f'target {minimum:.2f}–{maximum:.2f}s of quoted {seconds}s')
 
 
+_LATIN96 = r'[A-Za-zÀ-ÖØ-öø-žƠơƯưẠ-ỹ]'
+_WORD96 = re.compile(rf"{_LATIN96}+(?:['’]{_LATIN96}+)*")
+_HAN96 = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U000323af]')
+_KANA96 = re.compile(r'[\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fc-\u30ff]')
+_THAI96 = re.compile(r'[\u0e01-\u0e30\u0e32-\u0e33\u0e40-\u0e46]')
+_HANGUL96 = re.compile(r'[\u1100-\u11ff\uac00-\ud7a3]')
+_VI96 = re.compile(r'[ÀàÈèÌìÒòÙùĂăĐđƠơƯưẠ-ỹ]')
+
+
+def _speech96(text, chinese):
+    """Mirror McpStoreScriptRules::speech96. Input is one NFKC line."""
+    # A quote may omit the language. Derive rates from the same line at every stage.
+    words = 0
+    letters = 0
+    for match in _WORD96.finditer(text):
+        word = match.group()
+        if len(word) == 1 or word.count(word[0]) == len(word):
+            continue
+        words += 1
+        letters += len(word) - word.count("'") - word.count('’')
+    han = len(_HAN96.findall(text))
+    kana = len(_KANA96.findall(text))
+    thai = len(_THAI96.findall(text))
+    hangul = len(_HANGUL96.findall(text))
+    spelled = sum(ch.isalnum() for ch in text) - letters - han - kana - thai - hangul
+    # Only attach a code-only line to the Chinese spelling budget in a Han passage.
+    chinese_code = chinese and not (words or kana or thai or hangul)
+    return (words / (5 if _VI96.search(text) else 3.5) + han / (6 if kana else 4.5)
+            + kana / 6 + thai / 8 + hangul / 5 + spelled / (4.5 if chinese_code else 5))
+
+
+def _line_seconds96(lines):
+    import unicodedata
+    texts = [unicodedata.normalize('NFKC', line['text']) for line in lines]
+    chinese = any(_HAN96.search(t) and not _KANA96.search(t) for t in texts)
+    return [_speech96(t, chinese) + 0.25 for t in texts]
+
+
 def dialogue_seconds92(lines, language, *, review96=False):
     import unicodedata
-    text = unicodedata.normalize('NFKC', ' '.join(line['text'] for line in lines))
+    if review96:
+        return sum(_line_seconds96(lines))
     lang = (language or '').lower().replace('_', '-').split('-')[0]
-    if review96 or lang == 'zh' or (not lang and re.search(r'[\u3400-\u9fff]', text)):
+    text = unicodedata.normalize('NFKC', ' '.join(line['text'] for line in lines))
+    if lang == 'zh' or (not lang and re.search(r'[\u3400-\u9fff]', text)):
         units = sum(ch.isalnum() for ch in text)
-        return units / 4.5 + (len(lines) if review96 else max(0, len(lines) - 1)) * 0.25
+        return units / 4.5 + max(0, len(lines) - 1) * 0.25
     # Preserve word-based estimates for English; do not time other scripts as Chinese.
     cjk = len(re.findall(r'[\u3400-\u9fff]', text))
     if lang not in ('', 'en') and not cjk:
@@ -206,15 +246,21 @@ def check_dialogue_capacity(segment, index, language=None, duration=None, revisi
                 return
         shots = segment.get('storyboard')
         if new and isinstance(shots, list):
-            seconds -= sum(s['end_seconds'] - s['start_seconds'] for s in shots if s.get('dialogue_indexes') == [])
+            silent = sum(s['end_seconds'] - s['start_seconds'] for s in shots if s.get('dialogue_indexes') == [])
+            seconds = round(max(0, seconds - silent), 6)
         elif isinstance(shots, list) and shots:
             last = next((s for s in reversed(shots) if isinstance(s, dict) and s.get('dialogue_indexes')), None)
             if last and type(last.get('end_seconds')) in (int, float):
                 seconds = min(seconds, last['end_seconds'])
-        required = dialogue_seconds92(lines, language, review96=new)
+        timings = _line_seconds96(lines) if new else None
+        required = sum(timings) if new else dialogue_seconds92(lines, language)
         if required is not None and required > seconds + 1e-9:
-            first = next(n for n in range(1, len(lines) + 1)
-                         if (dialogue_seconds92(lines[:n], language, review96=new) or 0) > seconds + 1e-9)
+            if new:
+                from itertools import accumulate
+                first = next(n for n, end in enumerate(accumulate(timings), 1) if end > seconds + 1e-9)
+            else:
+                first = next(n for n in range(1, len(lines) + 1)
+                             if (dialogue_seconds92(lines[:n], language) or 0) > seconds + 1e-9)
             raise ValueError(f'FILM_DIALOGUE_OVER_CAPACITY: segment {index}, line {first}, '
                              f'needs {required:.3f}s, available {seconds}s, over {required-seconds:.3f}s')
         return

@@ -1,6 +1,6 @@
 ## 新稿逐条核验 / Script evidence and progress
 
-3.1.94：先用 `film-worklist . --project-key KEY --intent continue` 选稿；明确另写用 `--intent new`，新建独立目录。普通剧情片先读 [写稿检查](writing93.md) 和 [原片复核](source-review93.md)。本地检查 93 与新稿独立审稿 96 不替代服务端策略 92。MCP_RULES_UNAVAILABLE 或 MCP_RULES_STORAGE_UNAVAILABLE 时，保留支持编号，以 preflight/failed 和原错误码上报 support_reference，不带 task_no，联系支持，不虚构规则或继续报价。
+3.1.95：先用 `film-worklist . --project-key KEY --intent continue` 选稿；明确另写用 `--intent new`，新建独立目录。普通剧情片按阶段查阅 [写稿检查](writing93.md) 和 [原片复核](source-review93.md)。本地检查 93 与新稿独立审稿 96 不替代服务端策略 92。MCP_RULES_UNAVAILABLE 或 MCP_RULES_STORAGE_UNAVAILABLE 时，保留支持编号，以 preflight/failed 和原错误码上报 support_reference，不带 task_no，联系支持，不虚构规则或继续报价。
 For ordinary new stories follow writing93.md and source-review93.md. Keep server policy 92. On rule storage failure report only the support reference and preflight error code without a task number; stop before quoting.
 
 普通新稿：get_content_rules 传项目 project_key 和 film_run_id（下方 run_id）；仅客户明确指定本次拍法时传 request_direction，不传隐私。核对 writing_policy_revision=92、writing_policy_digest 和 writing_policy 原文。无项目的单账号省略 project_key。先按第 1 步存快照，再进入 film-writing；缺摘要先核实服务版本，不自造摘要。见 workflow/materials.md。
@@ -14,7 +14,11 @@ New standard drafts: send the current project and film_run_id to get_content_rul
 
 ## 新稿起点 / Start new drafts here
 
-新稿和内部样片统一从出片技能的 `film-writing JOB.json` 开始，每次只执行返回的一个步骤，六步完成后做本地预检。Start with the guided writing command for every new script. Use the earlier instructions below only to resume an existing versioned draft.
+新稿和内部样片从 `film-writing JOB.json` 开始。经工作区启动器执行 `film-step-context JOB.json` 查看下一步；可用 `--step 4` 单看指定步，不写 JOB、不补证。只读对应章节，不用重复加载全库。
+
+按原流程 `film-writing JOB.json --complete 1` 后，可继续逐步执行，或填好第 2–5 步后运行一次 `film-writing JOB.json --batch`。按 issues 中的原因、步号及明细一起修正再跑。只保存连续通过的步骤，后续排查不算通过。第 4 步按 JOB 的 speech_language 和真实对白估时。核对选题、开场及分镜后，第 6 步仍须独立盲读和审稿，完成后再预检。旧稿按原快照续做。
+
+Use film-step-context for the current rule only. After step 1, use --batch for steps 2–5 or keep --complete N. Fix grouped issues together. Never skip independent review or preflight. Resume existing work under its original snapshot.
 
 新门店稿先从本地资料取事实、品牌、许可和客户原话。旧模板的片型和版本不决定新片流程。手动、定时及巡检都执行 `python .thinknova-run.py film-preflight JOB.json --script-only`。返回 writing 时由助理按 next 填当前步并续跑，不把缺步骤交给店主。独立复核必须有真实证据。ready 后执行 python .thinknova-run.py film-preflight JOB.json --quote-segment 1 --quote-input shot1.json（逐段换编号）。shot1.json 只补缺的 prompt、reference_asset_ids（首帧第一）、全片同一 continuity_asset_id 和已有 client_request_id。原样用输出的 get_balance 值调用 MCP。保存回执后原命令加 --quote-response reply.json，拿到 quote_check 再核预算。不得手拼 video_quote_fields 或改片型。图片报价不带视频字段。已有报价、任务或原片用原记录接续。
 For new store films use local facts, permissions and confirmed preferences. Run film-preflight JOB.json --script-only for manual, scheduled and recovery work. Complete the returned writing step from local sources and resume. Run film-preflight JOB.json --quote-segment 1 --quote-input shot1.json per segment. Supply missing prompt, reference_asset_ids (first frame first), continuity_asset_id and existing client_request_id. Send the get_balance object unchanged. Repeat with --quote-response reply.json and require quote_check before checking the budget. Keep the selected film form. Preserve existing quotes, tasks and media.

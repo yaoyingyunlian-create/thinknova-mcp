@@ -8,6 +8,7 @@ from quality_policy import experimental_store, require_experiment_rules, silence
 from story_plan import effective_line, validate_story_plan, check_story_segments
 from store_storyboard import quoted92, validate_film, validate_overlays, writing_seconds
 import writing_refs96 as refs96
+import story95
 
 
 CHECKS = ('single_selling_card', 'specific_opening_trouble', 'segment_density',
@@ -43,6 +44,8 @@ def bind_policy(job, *, rules=None):
             rules is not job and rules.get('film_run_id', job.get('film_run_id')) != job.get('film_run_id')
             and job.get('film_run_id')):
         raise ValueError('WRITING_POLICY_CHANGED: review current project rules')
+    if writing96(job) and not job.get('writing_steps') and not refs96.snapshot(job):
+        job.setdefault('story95_revision', '95')
 
 
 def writing93(job):
@@ -73,6 +76,7 @@ def draft_sha256(job):
                     if job.get('writing_policy_revision') == '92' else ()),
                   *(('writing_checks_revision', 'film_run_id', 'material_analysis') if writing93(job) else ()),
                   *(('writing_review_revision',) if writing94(job) else ()),
+                  *(('story95_revision', 'story95_references') if story95.enabled(job) else ()),
                   'writing_choice', 'opening_type', 'story_structure', 'writing_story',
                   *(('music', 'music_license', 'music_db', 'event_promo') if music(job) else ())) if key in job})
 
@@ -349,7 +353,8 @@ def checks(job):
             'first_second_visible_trouble', 'three_escalations_product_solution_final_twist',
             'two_or_three_benefit_replies_with_visible_actions', 'actual_usage_result_or_sourced_fallback',
             'natural_two_person_dialogue_no_exaggerated_health_claims') + (CHECKS93 if writing93(job) else ()) + (
-            CHECKS95 if writing95(job) else ()) + (tuple(refs96.SEMANTICS) if _current96(job) else ())
+            CHECKS95 if writing95(job) else ()) + (tuple(refs96.SEMANTICS) if _current96(job) else ()) + (
+            tuple(story95.SEMANTICS) if story95.enabled(job) else ())
     if experimental_store(job):
         return tuple(key for key in CHECKS if key not in (
             'specific_opening_trouble', 'selling_point_once_in_reply', 'opponent_and_two_reversals')) + (
@@ -425,6 +430,14 @@ def review_context(job, *, legacy_context=False):
     if _current96(job):
         context['semantic_checks'] = dict(refs96.SEMANTICS)
         context['opening_three_lines'] = [line['text'] for clip in draft for line in clip['dialogue']][:3]
+        if story95.enabled(job):
+            context['semantic_checks'].update(story95.SEMANTICS)
+            refs = job.get('story95_references')
+            context['story95_references'] = {k: refs[k] for k in ('cast', 'scene', 'limit')
+                                              if isinstance(refs, dict) and k in refs}
+            for row, clip in zip(draft, segments):
+                row.update({k: clip[k] for k in ('reference_asset_ids', 'reference_roles') if k in clip})
+            context['shop_facts'].update({k: shop[k] for k in ('city', 'location') if k in shop})
     return context
 
 
@@ -792,6 +805,7 @@ def check_writing_evidence(job, report, missing, failures=None, *, resuming=Fals
 def review_template(job):
     report = dict(version=1, quality_policy_revision=job.get('quality_policy_revision', '91'), draft_sha256=draft_sha256(job), attempt=0,
                 reviewer='', provenance='independent', fact_evidence=[],
+                **(dict(story95=story95.template()) if story95.enabled(job) else {}),
                 **(dict(writing_checks=writing_evidence_template(job)) if writing93(job) else {}),
                 action_evidence=dict(text='', source='', confirmed=False, closing_lines=[],
                                      **(dict(location='', location_source='') if experimental_store(job) else {})),
@@ -948,6 +962,8 @@ def check_materials(job, report, missing):
 def check_structure(job):
     experimental = experimental_store(job)
     new = writing96(job)
+    if new and 'story95_revision' in job and not story95.enabled(job):
+        raise ValueError('STORY95_REVISION_INVALID')
     if job.get('writing_review_revision') == '96' and not new:
         raise ValueError('WRITING_REVIEW_REVISION_INVALID')
     current = job.get('writing_policy_revision') == '92'
@@ -1193,6 +1209,8 @@ def _review_status(job, *, resuming=False):
     check_materials(job, report, missing)
     if writing93(job):
         check_writing_evidence(job, report, missing, failures, resuming=resuming)
+        if story95.enabled(job):
+            story95.validate(job, report, missing, failures)
         result['writing_checks_revision'] = '93'
         for key, index, hint in zip(CHECKS93, (0, 0, 0, len(job.get('segments', job.get('clips')))-1),
                                     ('安排顾客开口', '写出真实使用动作', '逐句核对完整性和短句原因', '说出去哪里做什么')):

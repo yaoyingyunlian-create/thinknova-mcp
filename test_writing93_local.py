@@ -22,6 +22,7 @@ class Writing93Tests(unittest.TestCase):
         # This suite exercises the saved 94 contract, not new draft defaults.
         prior = dict(self.initial, material_analysis=analysis())
         initialize_policy(prior)
+        prior.pop('story95_revision', None)
         prior['writing_review_revision'] = '94'
         # Reconstruct historical reports using their original writer, not the new admission gate.
         self.legacy_writer = patch('film_writing.ordinary', return_value=False)
@@ -257,6 +258,11 @@ class Writing93Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'WRITING_REVIEW_FAILED: revise once'):
                 advance(self.path, 6)
         self.assertEqual(read(self.path)['writing_rejected_drafts'], [q.draft_sha256(self.job)])
+        from film_recovery import pending_events
+        failed = [e for e in pending_events(self.path) if e['code'] == 'FILM_QUALITY_REVIEW_FAILED']
+        self.assertEqual(len(failed), 1)
+        self.assertIn('customer_speaks', [x['clause'] for x in failed[0]['failure_detail']['issues']])
+        self.assertNotIn('无消费行为', str(failed))
         report['attempt'] = 1
         self.assertEqual(q.review_status(self.job)['next_action'], 'stop_quote')
         self.job['segments'][0]['location'] += '旁'
@@ -405,6 +411,13 @@ class Writing93Tests(unittest.TestCase):
         job.update(writing_review_revision=revision)
         clips = job['segments']
         if revision == '96':
+            fresh['shop_profile']['city'] = '河西'
+            fresh['continuity_asset_id'] = 'asset_cast'
+            fresh['story95_references'] = dict(cast={'顾客':'asset_cast','师傅':'asset_staff'}, scene='asset_shop', limit=4)
+            for i, clip in enumerate(clips):
+                clip.update(reference_asset_ids=[f'asset_frame{i}', 'asset_cast', 'asset_staff', 'asset_shop'],
+                            reference_roles=['first_frame', 'customer', 'staff', 'scene'])
+            clips[1]['storyboard'][1]['action'] = '鞋底挪到乘客身后排队'
             job['writing_story'].update(film_type='生活短剧', style='反差喜剧', absurdity='light', body_service=False)
             for i, j, text, reason in (
                     (1, 0, '鞋底还要买车票？', '顾客质疑鞋底另收费'),
@@ -426,7 +439,7 @@ class Writing93Tests(unittest.TestCase):
         clips[0]['storyboard'][0]['framing'] = '特写'
         last = clips[-1]
         last['dialogue'][0]['text'] = '鞋底已经合上啦！'
-        closing = '今天带旧鞋来榆木修鞋店修鞋。'
+        closing = '今天带旧鞋来河西榆木修鞋店修鞋。' if revision == '96' else '今天带旧鞋来榆木修鞋店修鞋。'
         last['dialogue'][-1]['text'] = closing
         for i, shot in enumerate(last['storyboard']):
             shot.update(start_seconds=i*3, end_seconds=(i+1)*3)
@@ -490,10 +503,23 @@ class Writing93Tests(unittest.TestCase):
         self.save(dict(read(self.path), writing_story=job['writing_story']))
         advance(self.path, 4)
         self.save(dict(read(self.path), segments=clips, reversals=job['reversals']))
-        self.assertEqual(advance(self.path, 5)['writing_review_revision'], revision)
+        fifth = advance(self.path, 5)
+        self.assertEqual(fifth['writing_review_revision'], revision)
         actual = bind(read(self.path))
         current = actual['quality91_review']
         current['checks'] = report['checks']
+        if revision == '96':
+            import story95
+            history = fifth['story95_history']['report_template']
+            history.update(source='fixture inventory', coverage='complete_project', reviewer='fixture',
+                           isolated=True, current=dict(cause='开胶', relationship='师徒', reversal='鞋底买票'))
+            for row in history['examples'].values():
+                for key, item in row.items():
+                    item.update(same=False, reason='fixture comparison '+key)
+            current['story95_history'] = history
+            current['story95'] = dict(mechanisms=['物品拟人','身份揭示'], store_shot=1, change_shot=2,
+                                      area='河西', area_source='fixture')
+            current['checks'].update({k:dict(status='pass', evidence=['fixture evidence '+k]) for k in story95.SEMANTICS})
         current['writing_checks'] = dict(proof, draft_sha256=current['draft_sha256'])
         self.save(actual)
         advance(self.path, 6)
@@ -506,10 +532,13 @@ class Writing93Tests(unittest.TestCase):
                            fields[0]['writing_draft_sha256'], {}, reviewed=True)
             receipt = [e['writing_evidence'] for e in pending_events(self.path)
                        if 'writing_evidence' in e][-1]['review96']
-            self.assertEqual(receipt['segments'], list(map(segment_digest, fields)))
+            self.assertEqual(receipt['segments'], [segment_digest(f, bind_board=True) for f in fields])
+            self.assertEqual(receipt['story95']['example_count'], 6)
             self.assertEqual(receipt['revision'], fields[0]['toolkit_revision'])
-            self.assertEqual(fields[0]['toolkit_version'], '3.1.94')
-            self.assertNotEqual(receipt['segments'][0], segment_digest(dict(fields[0], dialogue=[])))
+            self.assertEqual(fields[0]['toolkit_version'], '3.1.95')
+            for changed in (dict(dialogue=[]), dict(reference_asset_ids=[]), dict(reference_roles=[]),
+                            dict(continuity_asset_id='asset_changed')):
+                self.assertNotEqual(receipt['segments'][0], segment_digest(dict(fields[0], **changed), bind_board=True))
         if revision == '96':
             self.check_continuation(read(self.path), fields)
             self.check_upgrade94(read(self.path), fields)
@@ -564,7 +593,7 @@ class Writing93Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'RECOVERY_ONLY'):
             q.video_request(job, current[0], {})
         self.assertEqual(q.generation_arguments(job, second, {})['film_segment_number'], 2)
-        request = q.video_request(job, current[1], dict(prompt='Repair', reference_asset_ids=['asset_first'],
+        request = q.video_request(job, current[1], dict(prompt='Repair', reference_asset_ids=current[1]['reference_asset_ids'],
                                                         continuity_asset_id='asset_cast'))
         self.assertEqual(request['quote_request']['arguments']['film_segment_number'], 2)
         second['dialogue'][0]['text'] += '改动'
@@ -605,8 +634,16 @@ class Writing93Tests(unittest.TestCase):
 
     def check_legacy96(self, saved):
         from film_writing import material, story_receipt
+        import story95
         saved['task_no'] = 'task_123456789abc'
         report = saved['quality91_review']
+        # Reconstruct a pre-3.1.95 receipt without the new reference board or story evidence.
+        del saved['story95_revision'], saved['story95_references']
+        del report['story95'], report['story95_history']
+        for key in story95.SEMANTICS:
+            del report['checks'][key]
+        report['writing_checks']['draft_sha256'] = report['draft_sha256'] = q.draft_sha256(saved)
+        saved['writing_steps'][4] = q.sha256(material(saved, 5))
         context = q.review_context(saved)
         context.pop('opening_three_lines')
         context.pop('semantic_checks')

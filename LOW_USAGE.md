@@ -1,6 +1,9 @@
-# 低消耗制作 / Low-usage workflow · 3.1.94
+# 低消耗制作 / Low-usage workflow · 3.1.95
 
-**3.1.94 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
+**3.1.95 普通剧情新稿**：先 film-worklist 确认项目，已交接才 film-resume。用 film-step-context 只看当前步，按需读返回的章节，不扫描源码、历史示例或整个素材库。第 1 步完成后可一次批检第 2–5 步；第 6 步仍须独立审稿。
+
+写稿、生成、拼片三个阶段建议分会话，也可原会话继续。交接只带 session.opening 和 session.resume_args，后者通过工作区启动器执行，不传整段聊天、凭据或全库。只批查未完成任务；成功且缺结果时取一次，已核原片直接复用，发布前实时隐私核验除外。
+Use one step at a time or batch steps 2–5 after step 1. Keep independent review separate. A fresh session is optional at each handoff. Pass only the opener and resume arguments; reuse verified files without skipping live publication checks.
 
 规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺证仅预览，发布单独确认并用 Ego Lite。
 
@@ -33,6 +36,9 @@ Reasoning levels are suggestions, not configuration. Keep the verified workspace
 python .thinknova-run.py film-events job.json --compact
 python .thinknova-run.py film-index library --query 红茶 --limit 4 --metrics-file daily.jsonl
 python .thinknova-run.py film-writing job.json --metrics-file daily.jsonl
+python .thinknova-run.py film-step-context job.json
+python .thinknova-run.py film-writing job.json --complete 1
+python .thinknova-run.py film-writing job.json --batch
 python .thinknova-run.py film-preflight job.json --script-only --compact --metrics-file daily.jsonl
 python .thinknova-run.py film-handoff job.json --stage writing --script approved.txt --spent-credits 0
 python .thinknova-run.py film-resume job.json --project-key tea --rules-version 7

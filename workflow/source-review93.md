@@ -4,7 +4,7 @@
 
 ## 取证
 
-3.1.94：在客户工作目录运行 `python .thinknova-run.py film-source-review job.json --transcribe`。读取 contact_sheet_paths 的每一张图；精简输出需从 details 回读完整报告，读取受限则用普通输出。若旧目录不可读，使用原 JOB 和原片重新取证，不修改权限、不重建任务。新目录只继承工作区权限，不要把私有素材放入公共目录。
+3.1.95：在客户工作目录运行 `python .thinknova-run.py film-source-review job.json --transcribe`。读取 contact_sheet_paths 的每一张图；精简输出需从 details 回读完整报告，读取受限则用普通输出。若旧目录不可读，使用原 JOB 和原片重新取证，不修改权限、不重建任务。新目录只继承工作区权限，不要把私有素材放入公共目录。
 
 退出 0 且 review_required 表示取证成功，不表示通过。按 review_steps 核对人物、商品、嘴形及逐句转写，按下文补证，将完整 source_review93 放回原 JOB，再执行 `python .thinknova-run.py film job.json --recheck`。blocked 时根据 stage、error 和 next_action 修复；只有转写失败才用 asr_reason。权限错误先检查工作区读写及看图工具授权，不放宽整个磁盘权限。
 

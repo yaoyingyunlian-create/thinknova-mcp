@@ -13,6 +13,7 @@ import importlib.util
 import re
 from datetime import datetime
 from pathlib import Path
+from cli_output95 import emit, utf8_stdout
 from local_state import LocalStateBusy, state_lock
 from file_integrity import manifest_mismatches
 from quality_policy import EXP_SCRIPT, experimental_store, silence91
@@ -124,7 +125,7 @@ def doctor() -> int:
 
 def install_schedule() -> int:
     from delivery_boundary import handoff, SCHEDULING_MOVED
-    print(json.dumps(handoff(SCHEDULING_MOVED),ensure_ascii=False))
+    emit(handoff(SCHEDULING_MOVED))
     return 2
 
 
@@ -389,32 +390,34 @@ def main(oauth_get_result=None) -> int:
         try:
             return import_module(local_tools[command]).main(arguments)
         except (ValueError, OSError, RuntimeError) as error:
-            print(json.dumps({'status': 'blocked', 'error': str(error)}, ensure_ascii=False))
+            emit({'status': 'blocked', 'error': str(error)})
             return 2
-    if sys.argv[1:2] == ['film-writing']:
-        from film_writing import run
+    if sys.argv[1:2] in (['film-writing'], ['film-step-context']):
+        from film_writing import run, step_context_cli
         try:
+            if sys.argv[1] == 'film-step-context':
+                return step_context_cli(sys.argv[2:])
             return run(sys.argv[2:])
         except (OSError, ValueError, RuntimeError, TypeError, AttributeError) as error:
-            print(json.dumps({'status':'blocked', 'detail':str(error)}, ensure_ascii=False))
+            emit({'status':'blocked', 'detail':str(error)})
             return 2
     if sys.argv[1:2] == ['social-profile']:
         from social_profile import run
         try:
             return run(sys.argv[2:])
         except (OSError, ValueError, RuntimeError) as error:
-            print(json.dumps({'status':'error','message':str(error)}, ensure_ascii=False))
+            emit({'status':'error','message':str(error)})
             return 2
     if sys.argv[1:2] == ['publication-receipt']:
         from browser_receipt import main as receipt_main
         return receipt_main(sys.argv[2:])
     if sys.argv[1:2] == ['enable-production']:
         from automation import assistant_schedule
-        print(json.dumps(assistant_schedule(), ensure_ascii=False))
+        emit(assistant_schedule())
         return 0
     if len(sys.argv)>1 and (sys.argv[1] in ('install-schedule','enable-youtube') or '--install-schedules' in sys.argv):
         from delivery_boundary import handoff, SCHEDULING_MOVED
-        print(json.dumps(handoff(SCHEDULING_MOVED if sys.argv[1] != 'enable-youtube' else 'PUBLICATION_MOVED_TO_ASSISTANT_EGO'),ensure_ascii=False))
+        emit(handoff(SCHEDULING_MOVED if sys.argv[1] != 'enable-youtube' else 'PUBLICATION_MOVED_TO_ASSISTANT_EGO'))
         return 2
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -503,16 +506,16 @@ def main(oauth_get_result=None) -> int:
         except (OSError, ValueError, LocalStateBusy):
             print('{"status":"unavailable","error":"EDITORIAL_CONFIRMATION_UNAVAILABLE","blocks_quote":false}')
             return 2
-        print(json.dumps(result, ensure_ascii=False))
+        emit(result)
         return 0
     if args.command == 'film-topics':
         from store_storyboard import select_topics
         try:
             payload = json.loads(args.input.read_text(encoding='utf-8-sig'))
-            print(json.dumps(select_topics(payload), ensure_ascii=False))
+            emit(select_topics(payload))
             return 0
         except (OSError, ValueError) as exc:
-            print(json.dumps({'status': 'invalid_topic_input', 'detail': str(exc)}, ensure_ascii=False))
+            emit({'status': 'invalid_topic_input', 'detail': str(exc)})
             return 2
     if args.command == 'film-audience-context':
         from film_review_audit import audience_context
@@ -520,32 +523,31 @@ def main(oauth_get_result=None) -> int:
             job = json.loads(args.job.read_text(encoding='utf-8-sig'))
             if not isinstance(job, dict):
                 raise ValueError('FILM_AUDIENCE_JOB_INVALID')
-            print(json.dumps(audience_context(job), ensure_ascii=False))
+            emit(audience_context(job))
             return 0
         except (OSError, ValueError) as exc:
             reason = str(exc) if str(exc).startswith('FILM_AUDIENCE_') else 'FILM_AUDIENCE_JOB_INVALID'
-            print(json.dumps(dict(error=reason, next_action='check_job_and_storyboard')))
+            emit(dict(error=reason, next_action='check_job_and_storyboard'))
             return 2
     if args.command in ('film-review-template', 'film-review-context'):
         try:
             draft = json.loads(args.job.read_text(encoding='utf-8-sig'))
         except (OSError, ValueError) as error:
-            print(json.dumps(dict(status='blocked', error='FILM_SCRIPT_DRAFT_INVALID',
-                                  missing_fields=['job: readable JSON object required'], detail=str(error))))
+            emit(dict(status='blocked', error='FILM_SCRIPT_DRAFT_INVALID',
+                                  missing_fields=['job: readable JSON object required'], detail=str(error)))
             return 2
         if not isinstance(draft, dict):
-            print(json.dumps(dict(status='blocked', error='FILM_SCRIPT_DRAFT_INVALID',
-                                  missing_fields=['job: JSON object required'])))
+            emit(dict(status='blocked', error='FILM_SCRIPT_DRAFT_INVALID',
+                                  missing_fields=['job: JSON object required']))
             return 2
         if silence91(draft):
             from quality91 import review_template, review_context
         else:
             from quality90 import review_template
         if args.command == 'film-review-context' and not silence91(draft):
-            print(json.dumps(dict(status='blocked', error='FILM_QUALITY_POLICY_REVISION_INVALID')))
+            emit(dict(status='blocked', error='FILM_QUALITY_POLICY_REVISION_INVALID'))
             return 2
-        print(json.dumps(review_context(draft) if args.command == 'film-review-context' else review_template(draft),
-                         ensure_ascii=True, indent=2))
+        emit(review_context(draft) if args.command == 'film-review-context' else review_template(draft))
         return 0
     if args.command == 'publication-preflight':
         from quality91 import publication_preflight
@@ -556,7 +558,7 @@ def main(oauth_get_result=None) -> int:
             result = publication_preflight(package, args.platform)
         except (OSError, ValueError) as exc:
             result = dict(status='blocked', error='FILM_PUBLICATION_INPUT_REQUIRED', detail=str(exc))
-        print(json.dumps(result, ensure_ascii=False))
+        emit(result)
         return 0 if result['status'] == 'ready_for_handoff' else 2
     if args.command == "film-preflight":
         from render.preflight import film_preflight
@@ -586,7 +588,7 @@ def main(oauth_get_result=None) -> int:
                     if guided:
                         pending = prepare(job_path)
                         if pending:
-                            print(json.dumps(pending, ensure_ascii=False))
+                            emit(pending)
                             return 2
                         draft = json.loads(job_path.read_text(encoding='utf-8-sig'))
                     from store_storyboard import use_quoted_revision
@@ -757,9 +759,10 @@ def main(oauth_get_result=None) -> int:
                         from hashlib import sha256
                         source = job_path.read_bytes() if job_path.is_file() else b''
                         record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'],
-                                              fingerprint=sha256(source + result['error'].encode('ascii')).hexdigest())
+                                              fingerprint=sha256(source + result['error'].encode('ascii')).hexdigest(),
+                                              failure_report=result)
                     else:
-                        record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'])
+                        record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'], failure_report=result)
                 result['diagnostic_events'] = pending_events(job_path)
             except (OSError, ValueError, LocalStateBusy):
                 result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'
@@ -826,7 +829,7 @@ def main(oauth_get_result=None) -> int:
             except (ValueError, RuntimeError, OSError) as exc:
                 result.update(status='blocked', error='FILM_QUOTE_FILE_INVALID' if isinstance(exc, OSError)
                               else str(exc), segment=args.quote_segment)
-        print(json.dumps(result, ensure_ascii=False))
+        emit(result)
         return 0 if result["status"] == "ready" else 2
     if args.command == "prepare-reference":
         try:
@@ -836,7 +839,7 @@ def main(oauth_get_result=None) -> int:
             detail = str(exc)
             result = {'status': 'blocked', 'error': detail if re.fullmatch(r'[A-Z0-9_]+', detail)
                       else 'REFERENCE_IMAGE_PREPARATION_FAILED'}
-        print(json.dumps(result, ensure_ascii=False))
+        emit(result)
         return 0 if result['status'] == 'ready' else 2
     if args.command == "film-replacement":
         from browser_receipt import read
@@ -846,7 +849,7 @@ def main(oauth_get_result=None) -> int:
         except (OSError, ValueError, KeyError, TypeError, LocalStateBusy):
             print('{"status":"blocked","error":"FILM_REPLACEMENT_UNAVAILABLE"}')
             return 2
-        print(json.dumps(result, ensure_ascii=False))
+        emit(result)
         return 0
     if args.command == "publication-handoff":
         from publication_handoff import PublicationInputError, read_input, reserve, schedule_requests
@@ -858,12 +861,12 @@ def main(oauth_get_result=None) -> int:
                     from quality91 import publication_preflight
                     checked = publication_preflight(package, args.platform)
                     if checked['status'] != 'ready_for_handoff':
-                        print(json.dumps(checked, ensure_ascii=False))
+                        emit(checked)
                         return 2
                     from quality91 import publication_privacy_recheck
                     privacy_checked = publication_privacy_recheck(package, oauth_get_result)
                     if privacy_checked is not None and privacy_checked['status'] != 'ready':
-                        print(json.dumps(privacy_checked, ensure_ascii=False))
+                        emit(privacy_checked)
                         return 2
             result = (reserve(args.workspace.resolve(), args.package.resolve(), plan, args.platform,
                               args.observed_account, args.verified_absent) if args.package
@@ -875,7 +878,7 @@ def main(oauth_get_result=None) -> int:
             action = ('prepare_plan_from_confirmed_targets' if str(error) == 'PUBLICATION_PLAN_MISSING'
                       else 'use_existing_review_package' if str(error) == 'PUBLICATION_PACKAGE_MISSING'
                       else 'check_handoff_input')
-            print(json.dumps({'status': 'blocked', 'error': str(error), 'field': error.field, 'next_action': action}))
+            emit({'status': 'blocked', 'error': str(error), 'field': error.field, 'next_action': action})
             return 2
         except LocalStateBusy:
             print('{"status":"blocked","error":"PUBLICATION_HANDOFF_BUSY","next_action":"retry_handoff"}')
@@ -883,20 +886,20 @@ def main(oauth_get_result=None) -> int:
         except (OSError, ValueError, KeyError, TypeError) as error:
             code = str(error)
             safe_code = code if re.fullmatch(r'BROWSER_PUBLICATION_[A-Z_]+', code) else 'PUBLICATION_HANDOFF_UNAVAILABLE'
-            print(json.dumps({'status': 'blocked', 'error': safe_code}))
+            emit({'status': 'blocked', 'error': safe_code})
             return 2
-        print(json.dumps(result, ensure_ascii=False))
+        emit(result)
         return 0
     if args.command == "film-events":
         from film_recovery import film_run_id, pending_events, record_external_event
         try:
             if not args.job.parent.is_dir():
-                print(json.dumps(dict(error='FILM_JOB_DIRECTORY_MISSING', missing_path=str(args.job.parent),
-                                      next_action='create_directory_then_retry'), ensure_ascii=False))
+                emit(dict(error='FILM_JOB_DIRECTORY_MISSING', missing_path=str(args.job.parent),
+                                      next_action='create_directory_then_retry'))
                 return 2
             if args.job.exists() and not args.job.is_file():
-                print(json.dumps(dict(error='FILM_JOB_NOT_FILE', missing_path=str(args.job),
-                                      next_action='choose_job_file'), ensure_ascii=False))
+                emit(dict(error='FILM_JOB_NOT_FILE', missing_path=str(args.job),
+                                      next_action='choose_job_file'))
                 return 2
             digest = None
             if args.request_context:
@@ -921,13 +924,13 @@ def main(oauth_get_result=None) -> int:
             if digest:
                 from film_recovery import denied_request
                 result['skip_authorization_request'] = denied_request(args.job.resolve(), digest)
-            print(json.dumps(result, ensure_ascii=False))
+            emit(result)
             return 0
         except (OSError, ValueError, LocalStateBusy):
             failure = dict(error='FILM_EVENTS_UNAVAILABLE')
             if not args.job.parent.is_dir():
                 failure.update(missing_path=str(args.job.parent), next_action='verify_or_create_job_directory')
-            print(json.dumps(failure, ensure_ascii=False))
+            emit(failure)
             return 2
     if args.command == "film":
         try:
@@ -957,26 +960,26 @@ def main(oauth_get_result=None) -> int:
             result['diagnostic_events'] = pending_events(job_path)
         except (OSError, ValueError, LocalStateBusy):
             result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'
-        print(json.dumps(result, ensure_ascii=False))
+        emit(result)
         return 0 if result['status'] == 'awaiting_review' else 2
     if args.command == "assistant-schedule":
         from automation import assistant_schedule
-        print(json.dumps(assistant_schedule(), ensure_ascii=False))
+        emit(assistant_schedule())
         return 0
     if args.command == "authorization":
         from delivery_boundary import handoff
         result = handoff()
         result.update(device_pairing_required=False, next_action='verify_target_and_existing_consent_in_ego_lite')
-        print(json.dumps(result, ensure_ascii=False))
+        emit(result)
         return 0
     if args.command == "platform-capabilities":
         from publish.dispatch import PLATFORMS
-        print(json.dumps({platform: {
+        emit({platform: {
             'publisher_available': False,
             'unattended': 'external_ai_assistant_ego_lite',
             'scheduled': 'customer_ai_assistant',
             'receipt_verification': 'external_platform_readback'
-        } for platform in PLATFORMS}))
+        } for platform in PLATFORMS})
         return 0
     if args.command == "validate-week":
         from store_editorial import validate_rotation, validate_plan_copy
@@ -986,33 +989,33 @@ def main(oauth_get_result=None) -> int:
             validate_plan_copy(value)
             for row in value['rows']:
                 validate_plan_copy(row, targets=value.get('platforms', ()))
-            print(json.dumps({'status': 'valid', 'days': len(value['rows'])}))
+            emit({'status': 'valid', 'days': len(value['rows'])})
             return 0
         except (ValueError, KeyError, OSError, TypeError) as exc:
-            print(json.dumps({'status': 'invalid', 'error': str(exc)}, ensure_ascii=False))
+            emit({'status': 'invalid', 'error': str(exc)})
             return 2
     if args.command == "daily-film":
         from automation import assistant_schedule, daily_film
         try:
             result = daily_film(args.project, args.date, args.work_slot)
-            print(json.dumps(result, ensure_ascii=False))
+            emit(result)
             return 0 if result.get('status') in ('awaiting_review', 'ready_to_publish', 'not_due') else 2
         except (ValueError, RuntimeError, OSError, KeyError) as exc:
             result = {'status': 'failed', 'error': str(exc)}
             if str(exc) == 'AUTOMATION_AUTHORIZATION_REQUIRED':
                 result.update(status='migration_required', production=assistant_schedule()['production'])
-            print(json.dumps(result, ensure_ascii=False))
+            emit(result)
             return 2
     if args.command == "run-day":
         from automation import assistant_schedule, run_day
         try:
-            print(json.dumps(run_day(args.plan, args.max_credits), ensure_ascii=False))
+            emit(run_day(args.plan, args.max_credits))
             return 0
         except (ValueError, RuntimeError, OSError, KeyError) as exc:
             result = {'status': 'failed', 'error': str(exc)}
             if str(exc) == 'AUTOMATION_AUTHORIZATION_REQUIRED':
                 result.update(status='migration_required', production=assistant_schedule()['production'])
-            print(json.dumps(result, ensure_ascii=False))
+            emit(result)
             return 2
     if args.command == "init": return init()
     if args.command == "verify": return verify()
@@ -1028,12 +1031,14 @@ def main(oauth_get_result=None) -> int:
 
 
 if __name__ == "__main__":
+    utf8_stdout()
     workspace_commands = {
         'film', 'film-writing', 'film-preflight', 'film-review-template', 'film-review-context', 'publication-preflight', 'film-events', 'film-replacement', 'editorial-confirmation',
         'prepare-reference', 'social-profile', 'publication-handoff', 'publication-receipt', 'validate-week',
     }
     workspace_commands.update(local_tools)
     workspace_commands.add('film-audience-context')
+    workspace_commands.add('film-step-context')
     dispatched = os.environ.pop('THINKNOVA_DISPATCHED_TOOLKIT', None)
     if (len(sys.argv) > 1 and sys.argv[1] in workspace_commands
             and not {'-h', '--help'}.intersection(sys.argv[2:])
