@@ -152,6 +152,54 @@ class SourceReview(unittest.TestCase):
                 row['checks']['audio_video_sync']['method'] = 'listened'
         return report
 
+    def test_bound_missing_history_warns_only(self):
+        raw = self.job['film_history']
+        raw.update(history_status='unknown', previous=None, history_reason='other_video_without_delivery')
+        report = self.job['source_review93'] = review.preview(self.job, self.base)
+        checks = report['clips'][0]['checks']
+        self.assertEqual(checks['previous_similarity']['status'], 'not_compared')
+        with self.assertRaisesRegex(ValueError, 'product_use'):
+            review.verify(self.job, self.base)
+        for key, check in checks.items():
+            if key != 'previous_similarity':
+                check.update(status='pass', evidence='observed')
+        checks['audio_video_sync']['method'] = 'listened'
+        self.assertTrue(review.verify(self.job, self.base))
+        checks['previous_similarity']['status'] = 'first_film'
+        with self.assertRaisesRegex(ValueError, 'previous_similarity'):
+            review.verify(self.job, self.base)
+        for change in [dict(error='timeout'), dict(ok=False), dict(history_reason='service_error'),
+                       dict(film_run_id='wrong'), dict(project_key='wrong'), dict(previous={}),
+                       dict(history_reason='delivery_binding_invalid'), dict(history_reason='video_scope_conflict')]:
+            job = dict(self.job, film_history=dict(raw, **change))
+            self.assertEqual(review._history(job, self.base)[0]['decision'], 'conflict')
+
+    def test_missing_word_timestamps_blocks_draft(self):
+        from types import SimpleNamespace
+        report = review.preview(self.job, self.base)
+        with patch('render.speech_review.recognize', return_value=([SimpleNamespace(words=None)], None)) as worker:
+            draft, = review.transcript_drafts(self.job, report, self.base, self.base)
+        self.assertEqual(worker.call_count, 1)
+        self.assertEqual((draft['status'], draft['asr_reason']), ('blocked', 'no_speech'))
+        self.assertNotIn('transcript_file', draft)
+
+    def test_reviewed_storyboard_defaults(self):
+        clip = self.job['clips'][0]
+        segment = dict(task_id='t1', duration_seconds=10, dialogue=[dict(speaker='A', text='hello')],
+                       storyboard=[dict(start_seconds=0, end_seconds=10, dialogue_indexes=[1],
+                                        framing='wide', action='wave', sound='voice')])
+        self.job['segments'] = [segment]
+        self.approve()
+        self.assertTrue(review.verify(self.job, self.base))
+        restored, = quality91.reviewed_render_clips(self.job)
+        from store_storyboard import validate_segment
+        validate_segment(restored, 1, 'en', duration=10)
+        self.assertEqual(restored['task_id'], 't1')
+        self.assertNotIn('dialogue', clip)
+        for change in [dict(task_id='wrong'), dict(planned_seconds=9), dict(dialogue=[])]:
+            with self.assertRaises(ValueError):
+                quality91.reviewed_render_clips(dict(self.job, clips=[dict(clip, **change)]))
+
     def test_history_and_contact_sheet(self):
         self.job['film_history']['history_status'] = 'unknown'
         self.job['first_film93'] = True

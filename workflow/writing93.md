@@ -2,6 +2,9 @@
 
 ## 新稿 96：先读 [详细规则](story96.md) 和 [片型与风格库](styles96.md)，再使用下列命令
 
+普通新稿先按 [写稿入口](writing.md) 由客户 AI 调用 MCP `claim_film_idea(project_key, film_run_id)`，将 idea 对象或 null 存入 JOB.film_idea。同一轮不重领。
+For new ordinary work, the client AI claims once per project/run and saves the returned idea or null. Never treat a failed request as empty inventory.
+
 1. 先确认谁、在哪里、怎么用、使用前后变化。填服务、特色、痛点、期望行动；缺事实就问。新店 get_content_rules 返回 MCP_PROJECT_NOT_FOUND 时用返回的 rules_version 作 expected_version，merge 只传要改的规则，replace 仅用于确认整份替换。两者都不带 authorization_reference；素材授权单独 register_assets。冲突重读，不盲目覆盖。保存失败只留本地草稿并报告字段；没取得有效规则快照不报价。
 2. 新稿按详细规则执行。选片型、风格、荒诞档；动笔前算预算，超 300 或店主上限需另行确认。把 `film-audience-context job.json` 的输出交给独立 AI 盲读；不把质量审稿清单或结论传给它。
 3. 用真实授权素材，六层首帧写法见详细规则第 9 步。接镜用上一段品牌前末帧。
@@ -69,8 +72,9 @@ rows 按旧到新排列，一次导入一批更早的档案，整批插在已有
 
 1. **取料**：填店名 name、featured_service、confirmed_facts、已确认观众行动、来源 writing_sources 和 material_analysis。按 [素材指引](materials.md) 选择 product 或 service，逐项填 facts 与 fact_sources。无依据不编效果；改素材会使第 1 步和审稿摘要失效。
 2. **提卡**：knowledge_cards 每张卡填 id、fact、fact_reference（group 和从 0 起的 index）、source、audience、situation、pain、visible_action、visible_result 和 limitations。fact 与确认事实一致。读取自动选择的 selected_card_id。
-3. **选题**：写三个 writing_candidates，每个含 grid、audience、scene、pain、opening_image、reason。topic_hook_check 记录 source、used；不用写 reason，使用则写 card_id、valid_until。核对返回的 choice、opening_type 和 structure。
-4. **定故事**：writing_story 填 synopsis、mode、至少三项不同 escalations、product_resolution、final_twist。absurd 填 absurd_element；misunderstanding 填 misunderstanding 和 alternative_reason。按提示改稿，不伪造事实。角色、麻烦、场所从选中候选的 audience、pain、scene 提取，另两格来自解决与反转，必须与实际剧本一致。
+3. **选题**：有点子按 cast、trouble、scene 定角色、麻烦、场所，按 escalation、resolution、twist 写一稿，不抽题、不填候选。仅 null 写三个 writing_candidates（grid、audience、scene、pain、opening_image、reason），topic_hook_check 填 source、used；不用时填 reason，使用时填 card_id、valid_until。
+4. **定故事**：writing_story 填 synopsis、mode、至少三项不同 escalations、product_resolution、final_twist。absurd 填 absurd_element；misunderstanding 填 misunderstanding 和 alternative_reason。仅用事实卡核实的实际业务破局，不把点子当授权。
+   Write one story using the claimed cast, trouble, scene, escalation, resolution and twist. Only null requires three candidates and a topical check. Verify the service against the selected fact card.
 5. **逐镜写稿**：96 新稿 3–12 段，旧稿按快照，按真实模型能力选 6/7/8/9/10/15 秒。每段 location、duration_seconds、dialogue、storyboard；一句一镜，dialogue_indexes 从 1 起。镜头写时间、景别、动作、声音，reversals 按全片镜号列四处变化。至少两人，顾客开口，清晰标注角色；真实使用镜头写入卖点卡 visible_action 原文。按每秒 4.5 个字母或数字（含汉字）、换句另留 0.25 秒预算，不按固定句数或 16 字截断，短于 8 个汉字逐句说明理由。末段说真实店名和具体行动。保留第 5 步输出的 story_history。
 6. **独立核对后定稿**：完成下节两份不同用途的审查，写回 JOB，再运行 `python .thinknova-run.py film-writing job.json --complete 6`。定稿即入历史，不等交付。最后运行 `python .thinknova-run.py film-preflight job.json --script-only`；只有 ready 才沿原授权、报价、预算和幂等流程继续。不能用本地通过替代平台报价或成片审核。
 
@@ -118,13 +122,14 @@ usage_segment、usage_shot 从 1 起，usage_action 与镜头动作完全相同�
 - 使用镜头含卖点卡 visible_action 和 visible_result，引用其中对象和结果并解释因果。收尾从 closing_lines 引用真实店名和具体行动，说明去哪里做什么。
 - 明确不合格写 checks 对应项 fail 和定位证据，查看 writing_fixes 及 missing_fields。已绑定的明确拒稿返回 FILM_QUALITY_REVIEW_FAILED，计入一次改稿；仅缺证或摘要失配返回 FILM_QUALITY_REVIEW_REQUIRED，不消耗改稿次数。
 
-**故事去重**：单独使用第 5 步 story_history.context 与 report_template，不与上面的质量审稿混用。无模板时不填 story_review；unverified 表示没有可比历史或存在缺五格的旧档，不等于确认原创。对最近最多七条同项目历史逐篇逐格判断语义，不按字面替换词判不同。保留 context_sha256，填写独立 reviewer 和真实 isolated 状态，每个 work_id 的五个字段均填布尔 same 及具体 reason，例如：
+**故事去重**：单独使用第 5 步 story_history.context 与 report_template，不与上面的质量审稿混用。无模板时不填 story_review；unverified 表示没有可比历史或存在缺五格的旧档，不等于确认原创。对近五个自然日（不足按模板回看最近记录）的同项目历史逐篇逐格判断语义，不按字面替换词判不同。保留 context_sha256，填写独立 reviewer 和真实 isolated 状态，每个 work_id 的五个字段均填布尔 same 及具体 reason，例如：
 
 ```json
 {"same": true, "reason": "虽然从赶火车改成赶大巴，两稿角色都是赶车的乘客"}
 ```
 
-将完整报告存到 JOB.story_review。任一篇有三格或更多同义必须重写，不跨篇累计。不同作品不得复用报告。历史变化、摘要失配时重新运行 film-writing 读取模板；不能只改被拒稿的判断。历史和报告只留本机，不放进报价、生成提示或对外消息。工具核对绑定和结构，不认证审稿人或代替语义判断。
+将完整报告存到 JOB.story_review。同篇三格或更多同义或历史不足只提醒，不免除独立审稿和事实、授权、预算检查。不同作品不得复用报告。历史变化、摘要失配时重新运行 film-writing 读取模板；不能虚填结论。历史和报告只留本机，不放进报价、生成提示或对外消息。工具核对绑定和结构，不认证审稿人或代替语义判断。
+For 3.1.96 compare the five-day project history separately from blind review. Similarity and insufficient history only warn. Preserve evidence, authorization and budget checks.
 
 ## 5. 按真实进度更新
 

@@ -534,8 +534,11 @@ class Writing93Tests(unittest.TestCase):
                        if 'writing_evidence' in e][-1]['review96']
             self.assertEqual(receipt['segments'], [segment_digest(f, bind_board=True) for f in fields])
             self.assertEqual(receipt['story95']['example_count'], 6)
+            reviewed = read(self.path)
+            with patch.dict(reviewed['quality91_review']['writing_checks']['standards']['closing_service_place_time'], place='', time=''):
+                self.assertEqual(q.review_status(reviewed)['status'], 'ready')
             self.assertEqual(receipt['revision'], fields[0]['toolkit_revision'])
-            self.assertEqual(fields[0]['toolkit_version'], '3.1.95')
+            self.assertEqual(fields[0]['toolkit_version'], '3.1.96')
             for changed in (dict(dialogue=[]), dict(reference_asset_ids=[]), dict(reference_roles=[]),
                             dict(continuity_asset_id='asset_changed')):
                 self.assertNotEqual(receipt['segments'][0], segment_digest(dict(fields[0], **changed), bind_board=True))

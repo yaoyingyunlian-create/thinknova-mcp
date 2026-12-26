@@ -32,6 +32,113 @@ def segment(speaker):
                             'action': 'Opens the box', 'sound': 'Paper', 'dialogue_indexes': [1]}]}
 
 
+class OriginalJobRecovery(unittest.TestCase):
+    def setUp(self):
+        self.job = dict(script_rules_revision='81', quality_policy_revision='91',
+                        writing_policy_revision='92', writing_checks_revision='93',
+                        writing_review_revision='96', writing_policy_digest='a' * 64,
+                        film_run_id='b' * 32, project_key='shop', out='result.mp4', speech_language='en',
+                        film_form='genre', featured_service='Shoes', clips=[],
+                        reversals=[dict(shot=i, result='Turn') for i in range(1, 5)])
+        for i in range(1, 4):
+            quote = dict(script_rules_revision='81', quality_policy_revision='91', writing_policy_revision='92',
+                         writing_policy_digest='a' * 64, film_segment_number=i, duration_seconds=6)
+            self.job['clips'].append(dict(file=f'{i}.mp4', task_no=f'task_{i:012x}', asset_id=f'asset_{i:012x}',
+                duration_seconds=6, generation_quote=quote,
+                dialogue=[dict(speaker=s, text=t) for s, t in [('Guest', 'Try it.'), ('Staff', 'Yes.')]],
+                storyboard=[dict(start_seconds=k*3, end_seconds=(k+1)*3, framing='wide',
+                                 action='Open box', sound='Paper', dialogue_indexes=[k+1]) for k in range(2)]))
+
+    def test_only_render_accepts_missing_receipt_fields(self):
+        import copy
+        from store_storyboard import resolve_film_profile
+        for key in ('writing_review_revision', 'film_segment_count'):
+            job = copy.deepcopy(self.job)
+            for clip in job['clips']:
+                clip['generation_quote'][key] = self.job[key] if key in self.job else 3
+            original = copy.deepcopy(job)
+            resolve_film_profile(job)
+            self.assertEqual(job['clips'], original['clips'])
+            with self.assertRaisesRegex(ValueError, 'QUOTE_REVISION'):
+                use_quoted_revision(job)
+        for field, value in [('film_segment_count', 4), ('film_segment_count', '3'),
+                             ('writing_review_revision', None), ('writing_review_revision', '95'),
+                             ('project_key', 'other'), ('film_run_id', 'wrong'), ('film_segment_number', 3),
+                             ('duration_seconds', 10), ('writing_policy_digest', 'wrong'),
+                             ('script_rules_revision', '65'), ('task_no', 'other')]:
+            job = copy.deepcopy(self.job)
+            job['clips'][0]['generation_quote'][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                resolve_film_profile(job)
+        for field, value in [('file', ''), ('task_no', ''), ('task_id', 'other'), ('task_no', 'task_000000000002')]:
+            job = copy.deepcopy(self.job)
+            job['clips'][0][field] = value
+            with self.assertRaises(ValueError):
+                resolve_film_profile(job)
+        for change in [dict(task_no='other'), dict(asset_id='other'), dict(dialogue=[]),
+                       dict(generation_quote=dict(film_segment_count=2)), dict(planned_seconds=8)]:
+            job = copy.deepcopy(self.job)
+            job['segments'] = [change, {}, {}]
+            with self.assertRaises(ValueError):
+                resolve_film_profile(job)
+        job = copy.deepcopy(self.job)
+        job['clips'][0]['generation_quote']['writing_draft_sha256'] = 'a' * 64
+        job['clips'][1]['generation_quote']['writing_draft_sha256'] = 'b' * 64
+        with self.assertRaises(ValueError):
+            resolve_film_profile(job)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'Local media tools unavailable')
+    def test_local_recheck(self):
+        import json
+        import sys
+        import source_review93
+        from film_recovery import film_run_id
+        from file_integrity import sha256
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            base = Path(directory)
+            path = base / 'job.json'
+            run = self.job['film_run_id'] = film_run_id(path)
+            self.job['film_history'] = dict(history_status='unknown', history_reason='other_video_without_delivery',
+                                            project_key='shop', film_run_id=run, previous=None)
+            for i, clip in enumerate(self.job['clips'], 1):
+                subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+                                'testsrc2=size=180x320:rate=24', '-f', 'lavfi', '-i',
+                                f'sine=frequency={400+i*100}:sample_rate=48000', '-t', '6',
+                                '-c:v', 'libx264', '-c:a', 'aac', str(base / clip['file'])], check=True)
+            report = self.job['source_review93'] = source_review93.preview(self.job, base)
+            for row, clip in zip(report['clips'], self.job['clips']):
+                for key, check in row['checks'].items():
+                    if key != 'previous_similarity':
+                        check.update(status='pass', evidence='synthetic test fixture')
+                transcript = base / f"{row['segment']}.json"
+                lines = [dict(line, start=k*3+.25, end=k*3+2.75, no_speech_prob=.01,
+                              words=[dict(word=line['text'], start=k*3+.4, end=k*3+2.5, probability=.99)])
+                         for k, line in enumerate(clip['dialogue'])]
+                transcript.write_text(json.dumps(dict(engine='offline-fixture', segment=row['segment'],
+                    source_sha256=row['source_sha256'], lines=lines)), encoding='utf-8')
+                row['checks']['audio_video_sync'].update(method='local_transcript', transcript_file=transcript.name,
+                    transcript_sha256=sha256(transcript), mouth_checks=[dict(status='pass', evidence='fixture',
+                        frames=[f['name'] for f in row['frames'] if line['start'] <= f['at'] < line['end']])
+                        for line in lines])
+            path.write_text(json.dumps(self.job), encoding='utf-8')
+            original = sha256(path)
+            command = [sys.executable, '-B', '-X', 'utf8', '-c',
+                       'import toolkit; raise SystemExit(toolkit.main())', 'film', str(path), '--recheck']
+            for attempt in range(2):
+                result = subprocess.run(command, capture_output=True, encoding='utf-8', timeout=240)
+                self.assertEqual(result.returncode, 0, result.stdout[:1200] + result.stderr[-600:])
+                package = json.loads(result.stdout)
+                self.assertEqual(package['run_id'], run)
+                self.assertEqual(package['delivery_status'], 'delivered')
+                self.assertEqual(sha256(path), original)
+                self.assertEqual([c['task_id'] for c in package['source_clips']], [c['task_no'] for c in self.job['clips']])
+                self.assertEqual([c['source_sha256'] for c in package['source_clips']], [r['source_sha256'] for r in report['clips']])
+                self.assertFalse(any(e['stage'] == 'generation' for e in package['diagnostic_events']))
+                if attempt:
+                    self.assertEqual(package['sha256'], first)
+                first = package['sha256']
+
+
 class StoryboardTests(unittest.TestCase):
     def test_external_export_cannot_pass_revision_81_by_duration(self):
         from quality_policy import check_playback_receipt

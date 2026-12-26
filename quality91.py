@@ -258,6 +258,44 @@ def generation_arguments(job, segment, args, *, segment_index=None):
     return result
 
 
+def reviewed_render_clips(job):
+    """Mirror preflight defaults on verified originals without changing the saved JOB."""
+    clips = job['clips']
+    segments = job.get('segments')
+    result = []
+    for index, clip in enumerate(clips):
+        current = dict(clip)
+        task = clip.get('task_id', clip.get('task_no'))
+        if not filled(task) or clip.get('task_no', task) != task:
+            raise ValueError('FILM_SOURCE_REVIEW_93_REQUIRED: task mismatch')
+        current['task_id'] = task
+        if 'dialogue' not in current or 'storyboard' not in current:
+            segment = segments[index] if isinstance(segments, list) and len(segments) == len(clips) else None
+            if (not isinstance(segment, dict) or segment.get('task_id', task) != task
+                    or segment.get('task_no', task) != task
+                    or segment.get('asset_id', clip.get('asset_id')) != clip.get('asset_id')
+                    or 'dialogue' in current and current['dialogue'] != segment.get('dialogue')):
+                raise ValueError(f'FILM_81_STORYBOARD_INVALID: segment {index + 1}')
+            for key in ('dialogue', 'storyboard', 'duration_seconds', 'planned_seconds'):
+                if key in segment:
+                    if key in current and current[key] != segment[key]:
+                        raise ValueError(f'FILM_81_STORYBOARD_INVALID: segment {index + 1}')
+                    current.setdefault(key, segment[key])
+        current.setdefault('writing_policy_revision', '92')
+        if current['writing_policy_revision'] != '92':
+            raise ValueError('WRITING_POLICY_REVISION_INVALID')
+        if writing96(job):
+            current.setdefault('writing_review_revision', '96')
+            if current['writing_review_revision'] != '96':
+                raise ValueError('WRITING_REVIEW_REVISION_INVALID')
+        if 'duration_seconds' in current:
+            current.setdefault('planned_seconds', current['duration_seconds'])
+            if type(current['planned_seconds']) is not int or current['planned_seconds'] != current['duration_seconds']:
+                raise ValueError(f'FILM_81_DURATION_INVALID: segment {index + 1}')
+        result.append(current)
+    return result
+
+
 def source_clips(job, base):
     from pathlib import Path
     from file_integrity import sha256 as file_sha256
@@ -381,7 +419,7 @@ def form(job):
     return 'event_promo' if category == 'event_promo' else job.get('film_form', 'genre')
 
 
-def review_context(job, *, legacy_context=False):
+def review_context(job, *, legacy_context=False, archived95=False):
     """Allowlist only. Never send the job wholesale or attach creation history."""
     shop = job.get('shop_profile') or {}
     shop = shop if isinstance(shop, dict) else {}
@@ -415,7 +453,8 @@ def review_context(job, *, legacy_context=False):
         context['shop_facts']['location'] = shop['location']
     if job.get('writing_version') == '0.2':
         from film_writing import writing_rules
-        context['writing_rules'] = writing_rules(job, review_context=True, legacy_context=legacy_context)
+        context['writing_rules'] = writing_rules(job, review_context=True, legacy_context=legacy_context,
+                                                 archived95=archived95)
         if job.get('writing_policy_revision') == '92':
             context['draft'].update(writing_policy_revision='92', writing_policy_digest=job.get('writing_policy_digest'))
         if music(job):
@@ -432,6 +471,11 @@ def review_context(job, *, legacy_context=False):
         context['opening_three_lines'] = [line['text'] for clip in draft for line in clip['dialogue']][:3]
         if story95.enabled(job):
             context['semantic_checks'].update(story95.SEMANTICS)
+            if archived95:
+                context['semantic_checks'].update(
+                    early_store_change='指出门店或本店服务首次真实入戏及随后五秒内改变局面的动作，不算口播贴牌。',
+                    service_area_action_time='核实末句服务、真实片区、具体行动和时间，店名不代替片区。',
+                    cast_store_continuity='逐段核对人物、无台词角色及店面与参考图；一人一形象，不能用首帧替代。')
             refs = job.get('story95_references')
             context['story95_references'] = {k: refs[k] for k in ('cast', 'scene', 'limit')
                                               if isinstance(refs, dict) and k in refs}
@@ -659,14 +703,19 @@ def _check95(job, proof, clips, missing, failures, *, resuming=False):
     parts = [item.get(key) for key in ('service', 'place', 'time')]
     destination = proof.get('closing_destination')
     overlay = _name_overlay(job, destination)
+    # Older reports still bind all three fields. A current story may leave out
+    # the area/time, but supplied evidence must still point to actual copy.
+    parts = [(i, p) for i, p in enumerate(parts)
+             if not story95.enabled(job) or i == 0 or p not in (None, '')]
     require('closing_service_place_time', item.get('line') == last
-            and all(filled(p) and effective_line(p) and (p in last or i == 1 and overlay and p == destination)
-                    for i, p in enumerate(parts))
-            and len(set(parts)) == 3 and filled(destination)
+            and all(filled(p) and effective_line(p) and (p in last or i == 1 and overlay
+                    and (p == destination or story95.enabled(job) and p in job.get('closing_overlay', [])))
+                    for i, p in parts)
+            and len({p for _, p in parts}) == len(parts) and filled(destination)
             and (destination in last or overlay) and filled(proof.get('closing_action'))
             and proof['closing_action'] in last)
     if re.search(r'[。！？!?]+[”」"]?\s*[^。！？!?\s”」"]|(?<!\d)\.\s+\w', last):
-        failures.append(f'segments[{len(clips)-1}].dialogue[-1]: 服务、地点、时间须在完整的一句话内')
+        failures.append(f'segments[{len(clips)-1}].dialogue[-1]: 结尾行动须用完整的一句话表达')
     tail = offset - ends[dialogue[-1][0]-1]
     item = evidence('silent_epilogue', shots[-1]['action'])
     require('silent_epilogue', item.get('action') == shots[-1]['action'])
@@ -1093,6 +1142,10 @@ def legacy_reader_context(job):
 def _context_matches(job, digest):
     context = review_context(job)
     if digest == sha256(context):
+        return True
+    # Reconstruct 3.1.95 only for a saved reader report. Never issue obsolete instructions.
+    if (story95.enabled(job) and 'film_idea' not in job and refs96.snapshot(job)
+            and digest == sha256(review_context(job, archived95=True))):
         return True
     if legacy_reader_context(job):
         return True

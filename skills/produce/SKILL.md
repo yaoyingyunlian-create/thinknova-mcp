@@ -5,9 +5,9 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
-**3.1.95 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
+**3.1.96 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
 
-规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺证仅预览，发布单独确认并用 Ego Lite。
+规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺原片或授权证据仅预览，已成功查询但缺历史仅提醒，发布单独确认并用 Ego Lite。
 
 New ordinary stories: use only the current stage and CLI next action, not source code. Protect facts, privacy, consent, owner instructions and spending limits. Apply platform standards over legacy templates, then server project, local preferences, account and defaults. Do not overwrite local files. Use three handoffs; only a clean viewer context sees film-audience-context. No automatic posting.
 
@@ -27,9 +27,9 @@ Use materials placed in the current project's knowledge and asset libraries dire
 
 ## 新稿按步骤写 / Guided writing
 
-3.1.95 新会话先用 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue` 查看本项目，先回查在制单，再接定稿，同级多稿让用户选择；停稿不挡路。明确另写用 `--intent new`，换新目录。Check the project worklist first; never restart paid work.
+3.1.96 新会话先用 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue` 查看本项目，先回查在制单，再接定稿，同级多稿让用户选择；停稿不挡路。明确另写用 `--intent new`，换新目录。Check the project worklist first; never restart paid work.
 
-新门店剧情片在策略 92 上应用本地检查 93 和独立审稿 96。先按 workflow/materials.md 分析资料；按 workflow/writing93.md 对照最近七条定稿（含失败），三格同义必须改稿，不以字面不同放行；按 workflow/source-review93.md 复核每段原片，未过不发布。以下三条由头检查只是初筛。
+新门店剧情片在策略 92 上应用本地检查 93 和独立审稿 96。先按 workflow/materials.md 分析资料；按 workflow/writing93.md 对照店铺当地含今天的五天，少于五条补看最近五条；缺历史或重复仅提醒，不拦稿；按 workflow/source-review93.md 复核每段原片，未过不发布。以下三条由头检查只是初筛。
 New standard stories: follow workflow/materials.md, workflow/writing93.md and workflow/source-review93.md. Compare seven finalized stories including failed ones. Exact text checks alone are insufficient.
 
 普通门店新稿使用 `rules/writing-v03.json`（编剧 92、质量 91、分镜 81）。先建只有资料与项目标识的 JOB，不套用旧稿的 segments、writing_version 或回执。用本次运行号调用 get_content_rules(project_key,film_run_id)，执行 python film_rule_check.py snapshot JOB.json RULES.json --project-key KEY；核对返回的 writing_policy_revision="92" 和 writing_policy_digest。缺失或变更时停在规则复核，不自行补摘要或退回旧报价。已开写旧稿、活动、实验和音乐沿用原规则。

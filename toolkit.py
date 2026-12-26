@@ -443,6 +443,8 @@ def main(oauth_get_result=None) -> int:
         from film_recovery import STAGES, COUNTS
         film_events_parser.add_argument("--record-stage", choices=[stage for stage in STAGES if stage != "delivery"])
         film_events_parser.add_argument("--project-key")
+        film_events_parser.add_argument("--checkpoint", choices=("startup", "update", "rules", "quote"),
+                                        help="Queue a client observation for this JOB, never a delivery receipt")
         for field in COUNTS:
             film_events_parser.add_argument("--" + field.replace("_", "-"), type=int)
         film_events_parser.add_argument("--legacy", action="store_true", help="List only legacy-compatible events; keep new stages queued")
@@ -908,9 +910,19 @@ def main(oauth_get_result=None) -> int:
                 if not isinstance(context, dict) or not context:
                     raise ValueError('FILM_REQUEST_CONTEXT_INVALID')
                 digest = sha256(json.dumps(context, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+            if args.checkpoint:
+                if (not args.project_key or not args.outcome or args.record_stage or args.task_no or args.ack
+                        or args.request_context or args.code or args.segment is not None or args.legacy
+                        or any(getattr(args, key) is not None for key in COUNTS)):
+                    raise ValueError('FILM_CHECKPOINT_INVALID')
+                args.record_stage = 'rule_check' if args.checkpoint == 'rules' else 'preflight'
+                args.code = 'FILM_' + args.checkpoint.upper() + '_' + args.outcome.upper()
+                from hashlib import sha256
+                checkpoint_id = sha256(args.code.encode('ascii')).hexdigest()
             if args.record_stage:
                 record_external_event(ROOT, args.job.resolve(), args.record_stage, args.outcome,
-                                      args.code, args.task_no, segment=args.segment, fingerprint=digest,
+                                      args.code, args.task_no, segment=args.segment,
+                                      fingerprint=checkpoint_id if args.checkpoint else digest,
                                       project_key=args.project_key, **{key: getattr(args, key) for key in COUNTS})
             events = pending_events(args.job.resolve(), set(args.ack), legacy=args.legacy)
             from social_profile import patrol_events, patrol_instructions

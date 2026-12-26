@@ -4,7 +4,7 @@
 
 ## 取证
 
-3.1.95：在客户工作目录运行 `python .thinknova-run.py film-source-review job.json --transcribe`。读取 contact_sheet_paths 的每一张图；精简输出需从 details 回读完整报告，读取受限则用普通输出。若旧目录不可读，使用原 JOB 和原片重新取证，不修改权限、不重建任务。新目录只继承工作区权限，不要把私有素材放入公共目录。
+3.1.96：在客户工作目录运行 `python .thinknova-run.py film-source-review job.json --transcribe`。读取 contact_sheet_paths 的每一张图；精简输出需从 details 回读完整报告，读取受限则用普通输出。若旧目录不可读，使用原 JOB 和原片重新取证，不修改权限、不重建任务。新目录只继承工作区权限，不要把私有素材放入公共目录。
 
 退出 0 且 review_required 表示取证成功，不表示通过。按 review_steps 核对人物、商品、嘴形及逐句转写，按下文补证，将完整 source_review93 放回原 JOB，再执行 `python .thinknova-run.py film job.json --recheck`。blocked 时根据 stage、error 和 next_action 修复；只有转写失败才用 asr_reason。权限错误先检查工作区读写及看图工具授权，不放宽整个磁盘权限。
 
@@ -30,7 +30,7 @@ job.film_history 原样使用服务端结果，project_key 和 film_run_id 必�
 
 - has_history：previous.run_id 必须是另一轮，previous.film_sha256 必须匹配本地 previous_video93 指向的上一条成片。实际对照两片开场、镜头、动作。
 - first_film：不得同时提供上条。服务端返回 current_video_only 且绑定本轮时，工具包自动填写 previous_similarity，保留其证据，不等店主确认；其他检查仍须实看。Only the previous-film check is prefilled for a matching server-confirmed first film. Conflicting records still block delivery.
-- unknown 或无结果：先查 get_film_history；若为 video_scope_conflict 或 delivery_binding_invalid，必须先核实归属，不可用人工首条覆盖。其余历史不足时提供本地 previous_video93，或者取得店主明确确认后填 owner_first_film93，包含 confirmed: true、project_key 和非空 evidence（核实依据摘要）。不得同时提供两种结论。
+- 先查 get_film_history。查询成功且 decision=unavailable 时保留工具生成的 previous_similarity 提醒，不得改成首条或通过；无需补历史。unknown、conflict、查询失败和绑定异常必须核实后重新取证。
 - history.decision 为 unknown 或 conflict 时不得放行。补齐或纠正历史后重新取证，不能手改 decision。
 
 ## 逐段复核
@@ -54,4 +54,4 @@ job.film_history 原样使用服务端结果，project_key 和 film_run_id 必�
 
 把完整 source_review93 放回原 job，保留原片、上条、本地证据和回执。verify 重算任务、段序、时段、原片、抽帧、联系表与历史绑定；换片须重审。缺证按 segment 和 check 定位。旧版回执仅对原成片、匹配摘要和原审查记录走 verify_delivery，不得用于新拼片。未通过不交付、不发布、不自动补拍。所有画面、声音、转写和核实依据仅留本机，记录脱敏摘要，不上传、不写入公开文案。通过仍须另做隐私核验、平台标记和发布授权。
 
-Preview only: review contact sheets across clips and check the original audio and video. Unknown history permits sampling, not delivery. Use a verified previous film or explicit owner confirmation with evidence when history is unknown. Local transcription alone is insufficient: compare dialogue, speaking intervals and mouth frames, or request human review. Keep evidence private. Existing receipts apply only to their original deliveries.
+Preview only: review contact sheets across clips and check the original audio and video. A verified unavailable history is advisory; keep the original warning. An unresolved or conflicting query permits sampling only. Use a verified previous film or explicit owner confirmation with evidence when history is unknown. Local transcription alone is insufficient: compare dialogue, speaking intervals and mouth frames, or request human review. Keep evidence private. Existing receipts apply only to their original deliveries.

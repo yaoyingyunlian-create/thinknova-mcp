@@ -8,6 +8,25 @@ from film_recovery import pending_events, record_external_event
 
 
 class FailureEvents(unittest.TestCase):
+    def test_checkpoint_without_generation(self):
+        import os
+        import subprocess
+        import sys
+        root = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'new job.json'
+            env = dict(os.environ, THINKNOVA_DISPATCHED_TOOLKIT=str(root), PYTHONUTF8='1')
+            cmd = [sys.executable, str(root / 'toolkit.py'), 'film-events', str(path),
+                   '--project-key', 'shop', '--outcome', 'passed', '--checkpoint']
+            for step in ('startup', 'startup', 'update', 'rules', 'quote'):
+                subprocess.run(cmd + [step], cwd=folder, env=env, check=True, capture_output=True)
+            rows = pending_events(path)
+            self.assertEqual([r['code'] for r in rows],
+                             ['FILM_STARTUP_PASSED','FILM_UPDATE_PASSED','FILM_RULES_PASSED','FILM_QUOTE_PASSED'])
+            self.assertFalse(path.exists())
+            self.assertTrue(all(r['project_key'] == 'shop' for r in rows))
+            self.assertNotEqual(subprocess.run(cmd + ['delivery'], cwd=folder, env=env, capture_output=True).returncode, 0)
+
     def test_story95_redaction(self):
         detail = failure_detail('FILM_QUALITY_REVIEW_FAILED', {}, dict(
             writing_fixes=['story95.mechanisms: SECRET', 'story95.early_store_change: SECRET'],

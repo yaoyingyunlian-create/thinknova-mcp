@@ -1,6 +1,6 @@
 ## 新稿逐条核验 / Script evidence and progress
 
-3.1.95：先用 `film-worklist . --project-key KEY --intent continue` 选稿；明确另写用 `--intent new`，新建独立目录。普通剧情片按阶段查阅 [写稿检查](writing93.md) 和 [原片复核](source-review93.md)。本地检查 93 与新稿独立审稿 96 不替代服务端策略 92。MCP_RULES_UNAVAILABLE 或 MCP_RULES_STORAGE_UNAVAILABLE 时，保留支持编号，以 preflight/failed 和原错误码上报 support_reference，不带 task_no，联系支持，不虚构规则或继续报价。
+3.1.96：先用 `film-worklist . --project-key KEY --intent continue` 选稿；明确另写用 `--intent new`，新建独立目录。普通剧情片按阶段查阅 [写稿检查](writing93.md) 和 [原片复核](source-review93.md)。本地检查 93 与新稿独立审稿 96 不替代服务端策略 92。MCP_RULES_UNAVAILABLE 或 MCP_RULES_STORAGE_UNAVAILABLE 时，保留支持编号，以 preflight/failed 和原错误码上报 support_reference，不带 task_no，联系支持，不虚构规则或继续报价。
 For ordinary new stories follow writing93.md and source-review93.md. Keep server policy 92. On rule storage failure report only the support reference and preflight error code without a task number; stop before quoting.
 
 普通新稿：get_content_rules 传项目 project_key 和 film_run_id（下方 run_id）；仅客户明确指定本次拍法时传 request_direction，不传隐私。核对 writing_policy_revision=92、writing_policy_digest 和 writing_policy 原文。无项目的单账号省略 project_key。先按第 1 步存快照，再进入 film-writing；缺摘要先核实服务版本，不自造摘要。见 workflow/materials.md。
@@ -13,6 +13,9 @@ New standard drafts: send the current project and film_run_id to get_content_rul
 3. `python film_rule_check.py check JOB DRAFT.txt REVIEW.json` 核对项目快照、稿件和引文，语义由编剧负责。改稿或换版重建核对表。只在本地保留逐条依据，不进生成提示、上传包、日志或邮件。画面另据真实原片、时段和质检记录复核，不用剧本冒充实拍。核验结果只作建议，不改规则、不新增报价门槛，也不解除原有授权、质量或预算要求。
 
 ## 新稿起点 / Start new drafts here
+
+普通门店新稿：固定 project_key 和 film_run_id、核对规则快照后，客户 AI 在写稿前调用 MCP `claim_film_idea(project_key, film_run_id)`。将响应的 `idea` 原样写入 `JOB.film_idea`，不存响应外壳。对象含七个非空字符串：code、trouble、escalation、cast、scene、resolution、twist。用该点子写一稿并独立复核，不抽签、不列三候选。只有明确 null 才沿用原流程。超时或格式错误用同一项目和运行号核实，不换号另领。续稿复用已存结果；点子不是本店事实、授权或预算。
+For ordinary new drafts, the client AI calls MCP `claim_film_idea(project_key, film_run_id)` before writing. Save the returned idea object or explicit null in JOB.film_idea. Use one claimed idea, no draw or shortlist. Only null restores normal selection. Resolve errors with the same project/run; resume with the stored result. Verify facts, permission and budget separately and review the single draft independently.
 
 新稿和内部样片从 `film-writing JOB.json` 开始。经工作区启动器执行 `film-step-context JOB.json` 查看下一步；可用 `--step 4` 单看指定步，不写 JOB、不补证。只读对应章节，不用重复加载全库。
 
@@ -31,5 +34,5 @@ Protect confirmed facts, permissions, privacy and owner instructions from all so
 For revision 64, run `film-preflight job.json --script-only` with segment durations and dialogue. Use its segment capacity range and review issues to revise the draft locally. A capacity pass covers only timing. Revision 64 treats independent editorial feedback or unavailability as advisory after the hard checks pass. Keep the original script for existing tasks, and reuse the prior diagnosis while an unchanged draft is blocked.
 
 For a new work, read the project’s latest customer, opening and selling point. Choose a visibly distinct fictional customer and a different situation. Use story-appropriate staff and keep approved products. Reuse a staff reference across films when the project selects fixed casting, and reuse today’s cast within the same film. Keep model-generated dialogue, add captions and check media without automatic speech retiming. Pace and natural pauses warn; unusable media and severe mismatch still block. Run python .thinknova-run.py film-preflight before new paid work. Keep fetching and rechecking existing work if the preflight fails. Preserve previews and resume checks. Proceed with one verified fact and an approved viewer action. Use clearly illustrative scenes when real product photos are missing; omit unverified SKUs, packaging, efficacy and stock. On MCP_PROJECT_NOT_FOUND, list the account projects, resolve only a verified match, and continue retrieving existing tasks by ID. Use local project preferences first and server defaults for missing values, with approved facts, references and budgets; quote before charging and reuse stable request IDs on retries. After the first successful workspace update, use `python .thinknova-run.py <toolkit-command> …` in the customer workspace. It updates before running and uses the active installation. Migrate hard-coded paths in existing assistant schedules once and keep the current times, conversations and request IDs. The current release also routes direct production commands through the updater. Copies predating automatic routing still need the one-time workspace migration.
-新门店按出片入口的 81 号规则使用三个九宫格候选、逐镜表和原生对白，新普通剧情 96 按故事选择 3–12 段。本地资料用于核实事实与授权，普通偏好按后台项目优先。空库先从可用平台或有出处的本地资料补卡，候选引用有效 card_id。已有任务使用原快照。
-For revision 81, follow the produce skill with three sourced topic options (seed an empty library before selection), a source-time storyboard and native dialogue. Resume existing films under their stored revision.
+仅库存明确为空时按 81 号规则选三个九宫格候选并核对时事卡。两条路径均用可核事实卡、逐镜表和原生对白，普通剧情 96 按故事选择 3–12 段。已有任务按原快照续做。
+Only an empty inventory uses three revision-81 candidates and topical checks. Both paths require sourced facts, a timed storyboard and native dialogue. Resume existing films under their stored revision.

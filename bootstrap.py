@@ -269,7 +269,11 @@ def workspace_update(workspace):
     import contextlib
     try:
         with contextlib.redirect_stdout(sys.stderr):
-            remote = update(quiet=True)
+            try:
+                remote = update(quiet=True)
+            except RemoteUnavailable:
+                # Only the read-only branch lookup failed. Never replay a merge or install.
+                remote = update(quiet=True)
         verified = verified_manifest(ROOT, remote['latest_commit'])
         if not supported(verified['active_version']):
             return {**recovery_report(workspace, offline=True), 'status': 'blocked',

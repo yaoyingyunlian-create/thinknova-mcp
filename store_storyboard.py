@@ -74,8 +74,84 @@ def use_quoted_revision(job):
     job['script_rules_revision'] = versions[0]
 
 
+def render_validation_clips(job):
+    """Local render only. Never persist these defaults or feed them into a quote request."""
+    clips = job.get('clips')
+    if (job.get('writing_review_revision') != '96' or not isinstance(clips, list)
+            or not any(isinstance(c, dict) and isinstance(q := c.get('generation_quote'), dict)
+                       and q and not {'writing_review_revision', 'film_segment_count'} <= q.keys() for c in clips)):
+        return clips
+    from quality91 import writing96
+    if (not writing96(job) or job.get('script_rules_revision') not in ('81', 81)
+            or job.get('quality_policy_revision') != '91' or not 3 <= len(clips) <= 12
+            or not job.get('project_key') or not job.get('film_run_id')):
+        _error('quote_revision')
+    segments = job.get('segments', clips)
+    if not isinstance(segments, list) or len(segments) != len(clips):
+        _error('quote_revision')
+    result, tasks = [], set()
+    draft = job.get('writing_draft_sha256')
+    for i, clip in enumerate(clips, 1):
+        segment = segments[i - 1]
+        if not isinstance(clip, dict) or not isinstance(segment, dict):
+            _error('quote_revision', i)
+        task = clip.get('task_id', clip.get('task_no'))
+        quote = clip.get('generation_quote', segment.get('generation_quote', {}))
+        seconds = clip.get('duration_seconds', clip.get('planned_seconds',
+                           segment.get('duration_seconds', segment.get('planned_seconds'))))
+        if (not isinstance(task, str) or not task.strip() or task in tasks
+                or not isinstance(clip.get('file'), str) or not clip['file'].strip()
+                or type(seconds) is not int or seconds not in WRITING_SECONDS
+                or not isinstance(quote, dict) or quote and not quoted92(
+                    dict(generation_quote=quote, duration_seconds=seconds))):
+            _error('quote_revision', i)
+        tasks.add(task)
+        saved = segment.get('generation_quote', {})
+        if not isinstance(saved, dict) or any(saved[k] != quote[k] or type(saved[k]) is not type(quote[k])
+                                              for k in saved.keys() & quote.keys()):
+            _error('quote_revision', i)
+        expected = dict(task_id=task, task_no=task, project_key=job['project_key'], film_run_id=job['film_run_id'],
+                        script_rules_revision='81', quality_policy_revision='91', writing_policy_revision='92',
+                        writing_policy_digest=job.get('writing_policy_digest'), writing_review_revision='96',
+                        film_segment_number=i, film_segment_count=len(clips),
+                        duration_seconds=seconds, planned_seconds=seconds)
+        if 'film_form' in job:
+            expected['film_form'] = job['film_form']
+        for key in ('asset_id', 'quote_fingerprint', 'dialogue', 'storyboard'):
+            if key in clip:
+                expected[key] = clip[key]
+        for source in (clip, quote, segment, saved):
+            if 'writing_draft_sha256' in source:
+                if draft is None:
+                    draft = source['writing_draft_sha256']
+                if not isinstance(draft, str) or not draft or draft != source['writing_draft_sha256']:
+                    _error('quote_revision', i)
+            for key in ('configured_video_specification', 'specification'):
+                if key in source:
+                    spec = source[key]
+                    if (not isinstance(spec, dict) or 'duration_seconds' in spec and (
+                            type(spec['duration_seconds']) is not int or spec['duration_seconds'] != seconds)):
+                        _error('quote_revision', i)
+            for key, value in expected.items():
+                if key in source and (type(source[key]) is not type(value) or source[key] != value):
+                    _error('quote_revision', i)
+        if quote:
+            quote = dict(quote)
+            quote.setdefault('writing_review_revision', '96')
+            quote.setdefault('film_segment_count', len(clips))
+            clip = dict(clip, generation_quote=quote)
+        result.append(clip)
+    return result
+
+
 def resolve_film_profile(job):
-    use_quoted_revision(job)
+    clips = render_validation_clips(job)
+    if clips is job.get('clips'):
+        use_quoted_revision(job)
+    else:
+        validation = dict(job, clips=clips)
+        use_quoted_revision(validation)
+        job['script_rules_revision'] = validation['script_rules_revision']
     if job.get('script_rules_revision') in ('81', EXP_SCRIPT):
         if job.get('film_profile', 'store_v2') != 'store_v2':
             raise ValueError('FILM_81_PROFILE_CONFLICT: use store_v2 for the quoted revision')

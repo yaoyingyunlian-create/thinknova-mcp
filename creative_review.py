@@ -1,5 +1,6 @@
 """Project-local production review and successful delivery history."""
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import hashlib
 import json
 from pathlib import Path
@@ -51,6 +52,36 @@ def _cells(values):
     return {k: values[k] for k in STORY_FIELDS}
 
 
+def shop_day(job):
+    profile = job.get('shop_profile') or {}
+    name = profile.get('timezone') if isinstance(profile, dict) else None
+    if isinstance(name, str) and name:
+        try:
+            return datetime.now(ZoneInfo(name)).date()
+        except (ZoneInfoNotFoundError, ValueError):
+            # Windows may not have an IANA database.
+            if name in ('Asia/Singapore', 'Asia/Kuala_Lumpur', 'Asia/Shanghai'):
+                return datetime.now(timezone(timedelta(hours=8))).date()
+    return date.today()
+
+
+def _recent(rows, today=None):
+    """Local calendar days, not a rolling 120 hours. Undated archives retain input order."""
+    today = today or date.today()
+    start = today - timedelta(days=4)
+    dated, undated = [], []
+    for row in rows:
+        if not row.get('date'):
+            undated.append(row)
+            continue
+        day = date.fromisoformat(row['date'])
+        if day <= today:
+            dated.append((day, row))
+    dated.sort(key=lambda pair: pair[0])
+    size = max(5, sum(day >= start for day, _ in dated))
+    return (undated + [row for _, row in dated])[-size:]
+
+
 def import_story_history(job_path, project, rows, *, authorization):
     """Explicit local import only. Caller verifies permission and supplies oldest first."""
     from quality91 import sha256
@@ -67,6 +98,11 @@ def import_story_history(job_path, project, rows, *, authorization):
                 raise ValueError('STORY_IMPORT_SOURCE_OR_PROJECT_INVALID')
             entry = dict(work_id=row['work_id'], cells=_cells(row.get('cells')), source=row['source'],
                          authorization=authorization, status='imported', project_key=project)
+            if 'date' in row:
+                try:
+                    entry['date'] = date.fromisoformat(row['date']).isoformat()
+                except (ValueError, TypeError) as exc:
+                    raise ValueError('STORY_IMPORT_DATE_INVALID') from exc
             entry['record_sha256'] = sha256(entry)
             if entry['work_id'] in known:
                 if known[entry['work_id']] != entry:
@@ -100,12 +136,23 @@ def story_gate(job_path, job, *, finalize=False, verify=False):
                     or existing['quality_sha256'] != sha256(job.get('quality91_review'))
                     or sha256(existing['context']) != existing['context_sha256']):
                 raise ValueError('STORY_REPORT_CHANGED')
-            return dict(status=existing['status'], history_status=existing['history_status'])
+            return dict(status=existing['status'], history_status=existing['history_status'],
+                        warnings=existing.get('warnings', []))
         if verify:
             raise ValueError('STORY_FINALIZATION_REQUIRED')
-        past = [dict(work_id=r['work_id'], cells=r['cells']) for r in records if r['work_id'] != work][-7:]
-        unknown = [r['work_id'] for r in state.get('history', []) if r['work_id'] != work
-                   and not any(s['work_id'] == r['work_id'] for s in records)]
+        from story95 import enabled
+        advisory = enabled(job)
+        candidates = [r for r in records if r['work_id'] != work]
+        deliveries = [r for r in state.get('history', []) if r['work_id'] != work]
+        if advisory:
+            today = shop_day(job)
+            candidates = _recent(candidates, today)
+            deliveries = _recent(deliveries, today)
+        else:
+            candidates = candidates[-7:]
+        past = [dict(work_id=r['work_id'], cells=r['cells']) for r in candidates]
+        unknown = [r['work_id'] for r in deliveries
+                   if not any(s['work_id'] == r['work_id'] for s in records)]
         status = 'unverified' if unknown or not past else 'recorded'
         context = dict(project_key=project, work_id=work, draft_sha256=digest, cells=cells, recent=past)
         binding = sha256(context)
@@ -115,6 +162,17 @@ def story_gate(job_path, job, *, finalize=False, verify=False):
             return dict(history_status=status, unverified_work_ids=unknown, context=context,
                         report_template=template if past else None)
         report = job.get('story_review')
+        warnings = []
+        if advisory:
+            from story95 import _compare
+            quality = job['quality91_review']
+            compared, _ = _compare(job, quality, warnings)
+            if quality['story95_history']['recent'] != past:
+                raise ValueError('STORY95_HISTORY_CHANGED')
+            if compared < len(past):
+                status = 'unverified'
+            if status == 'unverified':
+                warnings.append(dict(code='history_unverified', work_ids=unknown))
         if past:
             if (not isinstance(report, dict) or report.get('context_sha256') != binding
                     or report.get('provenance') != 'independent' or report.get('isolated') is not True
@@ -132,26 +190,31 @@ def story_gate(job_path, job, *, finalize=False, verify=False):
                         raise ValueError('STORY_VERDICT_EVIDENCE_REQUIRED: ' + key)
                     if item['same'] or normalize(cells[key]) == normalize(old['cells'][key]):
                         matches.append(key)
-                if len(matches) >= 3:
+                if len(matches) >= 3 or advisory and 'trouble' in matches:
+                    if advisory:
+                        warnings.append(dict(work_id=old['work_id'], matches=matches))
+                        continue
                     rejected = state.setdefault('story_rejections', {})
                     rejected.setdefault(digest, dict(context=context, report=report, matches=matches))
                     atomic(path, state)
                     raise ValueError('STORY_REWRITE_REQUIRED: ' + old['work_id'] + ' ' + ','.join(matches))
         elif report is not None:
             raise ValueError('STORY_REVIEW_STALE')
-        if any(r['context']['work_id'] == work and r['context']['cells'] == cells
+        if not advisory and any(r['context']['work_id'] == work and r['context']['cells'] == cells
                for r in state.get('story_rejections', {}).values()):
             raise ValueError('STORY_REWRITE_REQUIRED: 已拒稿，不得仅修改审查报告')
         if existing:
             records.remove(existing)
             state.setdefault('story_archive', []).append(existing)
-        records.append(dict(work_id=work, status='finalized', cells=cells, draft_sha256=digest, project_key=project,
+        records.append(dict(work_id=work, date=shop_day(job).isoformat(), status='finalized', cells=cells, draft_sha256=digest, project_key=project,
                             context=context, context_sha256=binding, history_status=status, report=report,
                             quality_sha256=sha256(job['quality91_review'])))
+        if advisory:
+            records[-1]['warnings'] = warnings
         records[-1]['story_receipt'] = sha256([digest, report, job['quality91_review']])
         records[-1]['record_sha256'] = sha256(records[-1])
         atomic(path, state)
-        return dict(status='finalized', history_status=status)
+        return dict(status='finalized', history_status=status, warnings=warnings)
 
 
 def update_story_status(job_path, job, event):
@@ -259,7 +322,10 @@ def review(job_path, job, version, report=None, delivered=False):
         record = {k: record[k] for k in ('date','work_id','locations','customer_type','opening_line')}
     with state_lock(path):
         state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
-        history = state.get('history', [])
+        from story95 import enabled
+        advisory = enabled(job)
+        archive = state.get('history', [])
+        history = _recent(archive, shop_day(job)) if advisory else archive[-7:]
         update_report = False
         if report is not None:
             if (not isinstance(report, dict) or report.get('fingerprint') != fingerprint
@@ -320,8 +386,11 @@ def review(job_path, job, version, report=None, delivered=False):
                              story_structure=job['story_structure'], grid=choice['grid'],
                              scene=choice['scene'], opening_image=choice['opening_image'],
                              audience=choice.get('audience'), pain=choice.get('pain'))
-            history = sorted([*history, saved], key=lambda row: row['date'])[-7:]
-            state['history'] = history
+            archive = sorted([*archive, saved], key=lambda row: row['date'])
+            window = _recent(archive, shop_day(job))
+            keep = {r['work_id'] for r in window}
+            state['history'] = [r for r in archive[:-7] if r['work_id'] in keep] + archive[-7:]
+            history = window if advisory else archive[-7:]
             atomic(path, state)
         elif update_report:
             atomic(path, state)

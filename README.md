@@ -1,6 +1,10 @@
 # ThinkNova 视频制作工具包
 
-### 3.1.95 首次配置 / First run
+### 3.1.96 首次配置 / First run
+
+普通门店新稿先用 film-events JOB --project-key KEY --checkpoint startup --outcome passed 取得并同步运行号，读取 get_content_rules 后调用 claim_film_idea。已有片段不重领、不重下单。仅用 Ego Lite 发布。
+
+For new store stories sync startup and project rules, then call claim_film_idea. Save idea or null in JOB.film_idea. On empty stock use normal ideation. Resume existing paid clips without reordering. Publish with Ego Lite only.
 
 从客户工作区执行 `python .thinknova-run.py verify` 和 `python .thinknova-run.py doctor --json`。入口按安装配置检查更新，客户禁止改动时先取得授权。无需阅读源码。缺语音组件或本地模型缓存时先恢复依赖，不要重下视频订单。
 

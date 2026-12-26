@@ -1380,7 +1380,11 @@ def main():
         overlay_report = []
         try:
             if not music_brand:
-                validate_film(job.get('clips'), job.get('speech_language'), job.get('reversals'),
+                if review93:
+                    from quality91 import reviewed_render_clips
+                    job['clips'] = reviewed_render_clips(job)
+                from store_storyboard import render_validation_clips
+                validate_film(render_validation_clips(job), job.get('speech_language'), job.get('reversals'),
                               experimental=quality_policy.experimental_store(job))
             add_event_logo(job, overlay_report)
             validate_overlays(job['clips'])

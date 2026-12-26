@@ -1,26 +1,23 @@
 # 门店剧情短片出片规则（给客户 AI 用 · 详细版 · 2026-12-19）
 
-## 3.1.95 普通门店新稿优先规则
+## 3.1.96 普通门店新稿 / Ordinary new store stories
 
-以下优先于旧例，包括普通两段式。已定稿的旧任务按原回执续做；活动、音乐、实验、编号剧情不套用。
+以下优先于旧例，包括普通两段式。已有任务按原回执续做；活动、音乐、实验、编号剧情不套用。
+These rules override examples, including two-part stories. Resume saved work as recorded. Exclude events, music, experiments and numbered stories.
 
-1. 第五步前备齐 `story95_references={cast:{角色名:人物资产ID},scene:店面资产ID,limit:模型实际参考图上限}`，
-   含无台词人物，一人一张独立形象，不共用，不换脸。`continuity_asset_id` 固定为其中一个资产。
-   每段 `reference_asset_ids/reference_roles` 一一对应：首帧 first_frame、固定人物 cast/customer/staff/subject、同一店面 scene。
-   首帧可随镜头变，不能顶替人物或店面；不出镜者只作一致性参考。含首帧超过模型或工具上限（9）时明确报所需张数，减角色或重新核准模型，不能丢图。
-2. 全片镜号从 1 起连续计，按原始分镜秒数。前 1/3 必须让店或本店服务参与剧情，随后 5 秒内另一个镜头发生实际变化。
-   三次升级逐镜演出不同动作造成的新后果。两次反转分别写「原以为 → 证据 → 实际」，揭底与立场倒转等机制必须不同。
-   末句一句说全服务、核实过的片区、行动和人物自己的时间，例「周六带旧鞋到河西来补鞋吧」。不得借示例补本店资料。
-3. 只给独立盲审者 review_context 和核准参考资料，不附历史、作者结论。逐项给 pass/fail/unknown、镜号及具体依据。
-   在 `quality91_review.story95` 填 `mechanisms`（按 two_twists 两镜顺序）、`store_shot`、`change_shot`、`area`、`area_source`；
-   原有三级后果、动作、收尾和预算证据仍必填。不知道、看不到参考图时填 unknown，只预览。
-4. 另开独立对比上下文，使用第五步返回的 `story95_history.context` 和当前定稿，按 `story95_history.report_template` 填
-   `quality91_review.story95_history`，不替换原 story_review。核对项目最近七条，缺记录先按授权导入再刷新；
-   不足七条须有覆盖全项目的真实来源（含确证首条），不能把本地空库当零历史。
-   coverage 填 latest_seven（七条）或 complete_project（不足七条），注明 source、reviewer、isolated 和独立来源。
-   current 及每条历史 original 按 cause/relationship/reversal 写起因、人物关系、反转机制，历史逐条附 source。
-   历史和示例逐格给布尔 same 与具体 reason；逐条至少两项不同，换人名、换品类或同义改写不算。缺证或未知只预览，不报价。
-   定稿前调用 `story95.verify_history(path, job)`，再走原 story_gate。只上报汇总与摘要，不上传比较原文。
+1. 客户 AI 固定项目和本轮编号后先调用 MCP `claim_film_idea(project_key, film_run_id)`，把返回的 `idea` 原样写入 `JOB.film_idea`。
+   非空时用 code、trouble、escalation、cast、scene、resolution、twist 七个字符串写一稿，不随机、不列三候选。仅明确 null 走原选题。见 [写稿入口](writing.md)。
+   The client AI claims an idea for this project/run and saves the returned idea, not its envelope. Write one draft without a draw or shortlist. Only explicit null uses the old selection flow.
+2. `story95_references={cast,scene,limit}` 保存授权角色表、店面和模型上限。每段填 `appearing_cast`（含出镜但无台词者），
+   `reference_asset_ids/reference_roles` 对应首帧、实际出镜人物和场景。复现角色沿用原图，不为未出镜者占位；超限先调整，不丢授权或必需图。
+   Bind the first frame, visible cast including silent roles, and scene per clip. Reuse identities and honor reference limits.
+3. 逐镜写三次升级，服务实际破局，两次反转机制不同。按故事节奏安排门店出现和变化。末句说服务和具体行动；地区、时间可省，写了须有据。
+   Show three escalations, a real service resolution and two distinct twists. Let the plot set timing. Close with service and action; area and time are optional and must be sourced.
+4. 只给独立盲审者 review_context 和核准资料，不附历史、点子原文或作者结论。按模板填 quality91_review.story95，核对镜号、动作、授权与预算。
+   Review the one draft independently without the idea or history. Verify shots, actions, rights and budget.
+5. 另用第 5 步 story_history、story95_history 模板分别填 story_review 和 quality91_review.story95_history。按项目近五个自然日比较，不足时按模板补看最近记录。
+   按起因、关系、反转逐格写 same 和理由，历史注明出处；coverage 不明填 unknown。重复或历史不足只提醒，不自证首条，不跳过审稿。
+   Compare separately against five calendar days and examples using both templates. Record sources and reasons; mark unknown coverage honestly. Similarity and sparse history only warn, not waive review.
 
 > 写给第一次接手的 AI。每条规则都写了：是什么意思、具体怎么做、好的例子、坏的例子、写完怎么自己检查。
 > 这份规则配合 ThinkNova 工具包使用：job.json 是工具包为每条片建的工作文件，命令、参考图、首帧、转写怎么调用，看工具包里的
@@ -111,7 +108,7 @@ workflow/writing93.md 和 workflow/source-review93.md。
 ⑥ 收尾
 -
 意思：再反转一次：结尾再发生一件观众没想到、但回头想又合理的事。最常用的两种：原来怀疑、反对的人自己也成了客人；人物的位置对调（例：原来骂老公不回家的阿珍，最后自己也在店里不回家、反过来叫邻居下来）。
-- 怎么做：地点回到店里或产品正在被用；人物用一句完整的话说清做什么、去哪里、什么时候来。详见第 7 步。
+- 怎么做：地点回到店里或产品正在被用；人物用一句完整的话说清服务和具体行动。详见第 7 步。
 - 自查：遮住片尾的字，观众仍知道去哪、做什么；只是「旁人被说服了」不算反转。
 
 「闹大三次」的例子（片《一碗汤喝了三天》）：
@@ -185,7 +182,7 @@ workflow/writing93.md 和 workflow/source-review93.md。
 - 麻烦解决以后，前面喊麻烦的话不能再出现。逐句问：说这句的时候，画面里这件事还是真的吗？
 - 用片中人平时说话的词，新马说法优先（「好几次」不说「好几回」）。不念参数、不念流程、不说「官网、资料上说」。
 - 中间的台词里，店名只在回答别人时自然说出；说着不顺，就只放在片尾卡上。最后一句（第 7
-步）是例外：真实店说清「片区 + 做什么」和一个行动，店名可只放片尾卡。
+步）是例外：说清服务和具体行动，店名可只放片尾卡。
 - 怎么数字：一个汉字算 1；英文名或英文词按读出来的音节算（Mochi = 2，Auntie = 2）；标点不算；阿拉伯数字按读出来的字数算（「1
 小时」= 3）。
 - 长度怎么算（这一条为准，句数只是参考）：一个视频段里，全部台词字数 ÷ 4.5 + 每一句（包括第一句）加 0.25 秒 +
@@ -200,7 +197,7 @@ workflow/writing93.md 和 workflow/source-review93.md。
 
 1. 最后一场：拍在店里，或拍到产品正在被用。
 2.
-最后一句台词：由片中人物说一句完整的话，说清做什么服务、在哪里（真实店说清位置，店名可只放片尾卡；虚构店只说到片区，如「大巴窑中心」）、什么时候可以来。「什么时候」用说话人自己的时间（「今天下午」「下班后」「这个周末」），不说营业时间；真实店资料里有营业时间才可以说。不编门牌、价格、年份、电话。有活动先说活动。不要说「评论区问我们在哪」。
+最后一句台词：由片中人物自然说清服务和具体行动，例如「带旧鞋来补鞋吧」。地区和时间可选；不编门牌、营业时间、价格、年份或电话。活动仍须核实活动信息。
 3. 尾声（3–4 秒）：最后一句说完，接 3–4
 秒没人说话的画面，把最后的反转演完（例：邻居听完也拿着碗下楼了）。尾声算在最后一段的时长里（例：最后一段 10 秒 = 6 秒台词 + 4
 秒尾声），不单独成段。不能说完就定格、硬切。
@@ -212,7 +209,7 @@ workflow/writing93.md 和 workflow/source-review93.md。
    - `closing_overlay` 和每段的 `product_overlays` 都只用于本地后期。不要把叠字、贴图或制作指令写进首帧或视频 prompt、分镜（storyboard）或对白。分镜只写真实可拍的动作和场景。
    - Post-production only: keep both overlays out of prompts, storyboards and dialogue. Use the verified name, featured service and area verbatim; never infer missing facts.
 5. 最后一句是对不在店里的人说的（例：打电话叫邻居来），尾声里可以拍这个人已经到店门口或进店，让最后一场仍在店里。
-6. 先讲故事（成片约 25 秒，新普通稿仍须前 1/3 引入门店并在随后 5 秒内推动变化），再接一段产品或服务展示（成片约 15
+6. 先讲故事（成片约 25 秒），再接一段产品或服务展示（成片约 15
 秒）：店里真实在做这项服务、看得到前后变化，最后同样是一句完整的话 + 尾声 + 片尾卡。两部分各自要能看懂；全片成片仍是 38–42 秒、积分仍在
 200–300。
 

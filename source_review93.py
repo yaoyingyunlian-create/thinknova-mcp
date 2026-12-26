@@ -57,7 +57,15 @@ def _history(job, base):
     conflict = bool(raw and (not filled(run) or raw.get('film_run_id') != run
                              or raw.get('project_key') != project or 'history_status' not in raw))
     ref = raw.get('previous')
-    if raw.get('history_reason') in ('video_scope_conflict', 'delivery_binding_invalid'):
+    reason = raw.get('history_reason')
+    unavailable = ('other_video_without_delivery', 'publication_without_delivery',
+                   'delivery_unresolved', 'current_video_missing', 'video_scope_missing')
+    if (raw.get('error') or raw.get('isError') or raw.get('ok', True) is not True
+            or raw.get('success', True) is not True or raw.get('status', 'success') not in ('success', 'ok', 'succeeded')
+            or reason is not None and reason not in {
+                'unknown': unavailable, 'first_film': ('current_video_only',),
+                'has_history': ('previous_delivery',)
+            }.get(status, ())):
         conflict = True
     if status == 'has_history':
         conflict |= (not isinstance(ref, dict) or not filled(ref.get('run_id'))
@@ -71,7 +79,8 @@ def _history(job, base):
                      or owner.get('confirmed') is not True or not filled(owner.get('evidence'))
                      or owner.get('project_key') != project)
     decision = ('conflict' if conflict else 'compare' if prior else 'first_film'
-                if status == 'first_film' or owner is not None else 'unknown')
+                if status == 'first_film' or owner is not None else
+                'unavailable' if status == 'unknown' and reason in unavailable and 'previous' in raw else 'unknown')
     return dict(history_status=status, decision=decision, binding_sha256=digest([raw, owner])), prior
 
 
@@ -134,6 +143,9 @@ def _sample(job, base, folder):
         row['checks'] = {k: dict(status='pending', evidence='') for k in CHECKS}
         row['checks']['audio_video_sync']['method'] = 'pending'
         raw = job.get('film_history') or {}
+        if history['decision'] == 'unavailable':
+            row['checks']['previous_similarity'] = dict(
+                status='not_compared', evidence='get_film_history:' + raw['history_reason'] + ':' + history['binding_sha256'])
         if (history['decision'] == 'first_film' and history['history_status'] == 'first_film'
                 and raw.get('history_reason') == 'current_video_only'
                 and not job.get('owner_first_film93')):
@@ -220,7 +232,7 @@ def verify_delivery(job, base, receipt, video):
         return verify(job, base)
     if 'film_history' in job or 'owner_first_film93' in job:
         history, prior = _history(job, base)
-        require(history['decision'] in ('unknown', 'compare' if prior else 'first_film'),
+        require(history['decision'] in ('unknown', 'unavailable', 'compare' if prior else 'first_film'),
                 'segment=all check=previous_similarity history conflict')
     try:
         return _verify(job, base, legacy=True)
@@ -275,7 +287,7 @@ def _verify(job, base, legacy=False):
     require(isinstance(report, dict), 'segment=all check=source_review93 missing report')
     expected = _legacy_sample(job, base) if legacy else sample(job, base)
     if not legacy:
-        require(expected['history']['decision'] in ('first_film', 'compare'),
+        require(expected['history']['decision'] in ('first_film', 'compare', 'unavailable'),
                 'segment=all check=previous_similarity history unresolved or conflicting')
     rows = report.get('clips')
     require(isinstance(rows, list), 'segment=all check=source_review93 missing clips')
@@ -288,6 +300,9 @@ def _verify(job, base, legacy=False):
             check = checks.get(key) if isinstance(checks, dict) else None
             status = 'first_film' if key == 'previous_similarity' and not expected['previous'] else 'pass'
             require(isinstance(check, dict), reason + ' missing check')
+            if not legacy and key == 'previous_similarity' and expected['history']['decision'] == 'unavailable':
+                require(check == target['checks'][key], reason + ' invalid history warning')
+                continue
             require(check.get('status') == status, reason + ' expected ' + status)
             require(filled(check.get('evidence')), reason + ' missing evidence')
             if not legacy and key == 'audio_video_sync':
@@ -333,6 +348,8 @@ def transcript_drafts(job, report, base, folder):
                 start = row['start']
                 segments, _ = recognize(source, 'small', job.get('speech_language') or None,
                                         audio_window=[start, row['end'] - start], beam_size=5, word_timestamps=True)
+                if any(not s.words for s in segments):
+                    raise ValueError('empty word timestamps')
                 lines = [dict(start=start + s.start, end=start + s.end, text=s.text,
                               no_speech_prob=s.no_speech_prob,
                               words=[dict(word=w.word, start=start + w.start, end=start + w.end,
@@ -421,11 +438,14 @@ def main(argv):
                       'conflict': 'resolve_history_conflict', 'unknown': 'provide_previous_or_owner_confirmation'}
     if not job.get('film_history'):
         history_action['unknown'] = 'get_film_history'
+    history_action['unavailable'] = 'continue_without_previous_comparison'
     if report['clips'][0]['checks']['previous_similarity']['status'] == 'first_film':
         history_action['first_film'] = 'first_film_confirmed'
     failure = next((d for d in drafts if d['status'] == 'blocked'), None)
     state = dict(status='review_required', stage='contact_sheets', next_action='review_contact_sheets',
                  message='联系表待审：请跨段对照人物，并逐段核验原片与声音。仅供预览，不可交付或发布。')
+    if history['decision'] == 'unavailable':
+        state.update(warning='FILM_HISTORY_NOT_COMPARED')
     if failure:
         state.update(status='blocked', stage='transcription', error='FILM_TRANSCRIPT_FAILED',
                      asr_reason=failure['asr_reason'], next_action=failure['next_action'],

@@ -16,9 +16,15 @@ from quality91 import check_structure, form, preflight, sha256, writing93, writi
 from quality_policy import EXP_QUALITY, experimental_store, require_experiment_rules
 
 RULES = Path(__file__).parent / 'rules'
+IDEA_FIELDS = ('code', 'trouble', 'escalation', 'cast', 'scene', 'resolution', 'twist')
 
 
-def writing_rules(job, *, review_context=False, legacy_context=False):
+def idea_path(job):
+    return (writing96(job) and job.get('film_idea') is not None
+            and form(job) in ('genre', 'shop') and not experimental_store(job) and not job.get('event_promo'))
+
+
+def writing_rules(job, *, review_context=False, legacy_context=False, archived95=False):
     if job.get('writing_policy_revision') == '92':
         rules = read(RULES/'writing-v03.json')
         # Retain the exact original review context for saved drafts.
@@ -36,7 +42,9 @@ def writing_rules(job, *, review_context=False, legacy_context=False):
                 rules[5][5] += (' 店名可用 closing_overlay=[真实店名] 代替口播地点，末句保留服务、时间和行动。'
                                 'The verified name overlay may replace spoken place only. '
                                 'blind_retelling.source_quotes 按麻烦、发现、结局各引用一句原稿。')
-                if story95.enabled(job):
+                # Pre-claim JOBs may already have a signed reader context before any quote.
+                # A new empty-inventory response is explicitly null, not an absent key.
+                if story95.enabled(job) and review_context and archived95:
                     rules[5][5] = (' 末句必须口播服务、真实片区、时间和行动，店名叠字不能替代片区。'
                                    'Speak service, verified area, time and action in the final line. '
                                    'blind_retelling.source_quotes 按麻烦、发现、结局各引用一句原稿。')
@@ -47,6 +55,26 @@ def writing_rules(job, *, review_context=False, legacy_context=False):
                                     'Keep separate cast and scene assets across segments; never drop references.')
                     rules[5][5] += (' 另用第5步 story95_history 对照最近7条与6例，起因/关系/反转至少两项不同，'
                                     '不把对照材料交给盲审。Compare separately from blind review.')
+                elif story95.enabled(job):
+                    rules[3][2] += ' 两次反转用不同机关。Use two distinct twists.'
+                    rules[4][4] += (' story95_references={cast,scene,limit}；每段按 appearing_cast 绑定实际出镜者、首帧和场景。'
+                                    'Bind authorized references for the visible cast, first frame and scene per clip.')
+                    rules[5][3] = ('独立核对顾客对白、实际使用、三级后果、破局特写、反转、无声尾声与原稿证据。'
+                                   '末句说服务和行动，片区和时间可省。blind_retelling.source_quotes 引麻烦、发现、结局。'
+                                   'Review speech, use, escalations, reveal, twist and silent ending independently. '
+                                   'Close with service and action; area and time optional. Cite trouble, discovery and ending. '
+                                   + rules[5][4])
+                    rules[5][5] = (' 另用 story_review 和 story95_history 独立对照近5天及示例，重复或历史不足只提醒。'
+                                   'Compare separately over five days; repetition and sparse history are advisory.')
+                    rules[2][2] = ('九宫格选三题，核对时事卡来源与期限。第一秒展示麻烦。'
+                                   'Choose three topics, verify topical sources and open on visible trouble.')
+                    if not review_context and 'film_idea' not in job and not job.get('writing_version'):
+                        rules[0][2] += (' 客户 AI 先调用 MCP claim_film_idea(project_key, film_run_id)，'
+                                        '将 idea 对象或 null 存入 JOB.film_idea。'
+                                        'Client AI: claim once before writing and save the idea or null.')
+                    if idea_path(job):
+                        rules[2] = ['点子 / Idea', 'film_idea: ' + ', '.join(IDEA_FIELDS),
+                                    '按已领点子写一稿，核实事实和授权，不抽题。Use one claimed idea, verified facts and permissions.']
             rules[3][1] += '; film_type, style, absurdity=none/light/medium/heavy, body_service=true/false'
             rules[3][2] += ' ' + rules[3][3]
             rules[4][2] = rules[4][4]
@@ -111,6 +139,8 @@ def material(job, step):
         ('quality91_review',),
     )
     data = {k: job.get(k) for k in fields[step-1]}
+    if step == 3 and idea_path(job):
+        data = {k: job.get(k) for k in ('film_idea', 'writing_choice', 'opening_type', 'story_structure')}
     if form(job) == 'music_brand' and step == 4:
         from music_brand import concept
         if concept(job):
@@ -206,11 +236,15 @@ def story_receipt(job):
     return sha256([draft_sha256(job), job.get('story_review'), job.get('quality91_review')])
 
 
-def history(path, project):
+def history(path, project, *, five_days=False):
     import hashlib
     root = next((p for p in path.resolve().parents if (p/'.thinknova-toolkit.json').is_file()), path.parent)
     file = root/'.thinknova'/'creative-review'/(hashlib.sha256(project.encode()).hexdigest()+'.json')
-    return read(file).get('history', [])[-7:] if file.is_file() else []
+    rows = read(file).get('history', []) if file.is_file() else []
+    if five_days:
+        from creative_review import _recent
+        return _recent(rows)
+    return rows[-7:]
 
 
 def route(job, base=None):
@@ -340,8 +374,11 @@ def story_summary(story, past, job):
     warnings = []
     if not isinstance(premise, str) or normalize(premise) in ('', 'none', '无'):
         warnings.append('WRITING_PREMISE_MISSING')
-    elif any(normalize(premise) == normalize(row.get('premise', '')) for row in past[-3:]):
-        raise ValueError('WRITING_RECENT_PREMISE_REPEATED')
+    elif any(normalize(premise) == normalize(row.get('premise', ''))
+             for row in (past if story95.enabled(job) else past[-3:])):
+        if not story95.enabled(job):
+            raise ValueError('WRITING_RECENT_PREMISE_REPEATED')
+        warnings.append('WRITING_RECENT_PREMISE_REPEATED')
     if mode == 'misunderstanding' and (not isinstance(story.get('alternative_reason'), str)
                                      or not story['alternative_reason'].strip()):
         warnings.append('WRITING_ALTERNATIVE_REASON_MISSING')
@@ -383,11 +420,10 @@ def advance(path, requested, *, _probe=False):
         if not _probe and requested != n+1:
             raise ValueError(f'WRITING_STEP_REQUIRED: {n+1} {rules[n][0]}')
         project = job.get('project_key') or '__workspace_default__'
-        past = history(path, project)
+        past = history(path, project, five_days=story95.enabled(job))
         if writing93(job):
             past = [r for r in past if r.get('work_id') != job.get('film_run_id')]
         previous = past[-1] if past else {}
-        catalog = read(RULES/'writing-openings.json')
         music = form(job) == 'music_brand'
         event = form(job) == 'event_promo' or (job.get('shop_profile') or {}).get('category') == 'event_promo'
         if requested == 1:
@@ -424,7 +460,19 @@ def advance(path, requested, *, _probe=False):
             # Exhausted small catalogues rotate least recently used confirmed facts.
             job['selected_card_id'] = eligible[0] if eligible else min(ids, key=lambda i: max(n for n,x in enumerate(seen) if x==i))
             job['selection_reason'] = 'First unused or least recently delivered sourced selling card.'
+        elif requested == 3 and idea_path(job):
+            idea = job['film_idea']
+            if not isinstance(idea, dict):
+                raise ValueError('film_idea: expected an object or null')
+            for field in IDEA_FIELDS:
+                required(idea.get(field), 'film_idea.' + field)
+            # Keep the ledger shape without inventing a grid draw. The review digest includes writing_choice.
+            job['writing_choice'] = dict(grid=None, audience=idea['cast'], scene=idea['scene'],
+                                         pain=idea['trouble'], opening_image=idea['trouble'],
+                                         reason=idea['code'], idea_sha256=sha256(idea))
+            job.update(opening_type='film_idea', story_structure='film_idea')
         elif requested == 3:
+            catalog = read(RULES/'writing-openings.json')
             candidates = items(job.get('writing_candidates'), 'writing_candidates')
             if len(candidates) != 3:
                 raise ValueError('writing_candidates: supply three')
@@ -449,7 +497,9 @@ def advance(path, requested, *, _probe=False):
             choice = next((c for c in ranked if c['grid'] != previous.get('grid')
                            and all(normalize(c[f]) != normalize(previous.get(f,'')) for f in ('scene','opening_image'))), None)
             if not choice:
-                raise ValueError('writing_candidates: change the grid, scene and opening image')
+                if not story95.enabled(job):
+                    raise ValueError('writing_candidates: change the grid, scene and opening image')
+                choice = ranked[0]
             job['writing_choice'] = choice
             pool = catalog['event' if event else 'ordinary']
             if music:
@@ -473,12 +523,13 @@ def advance(path, requested, *, _probe=False):
                 raise ValueError('writing_story.absurd_element: events use none')
             elif current:
                 summary = story_summary(story, past, job)
-                if summary['warnings'] and not job.get('writing_revision_requested'):
+                revise = [w for w in summary['warnings'] if w != 'WRITING_RECENT_PREMISE_REPEATED']
+                if revise and not job.get('writing_revision_requested'):
                     job['writing_revision_requested'] = sha256(story)
                     if not _probe:
                         atomic(path, job)
                     raise ValueError('WRITING_REVISE_ONCE: ' + ','.join(summary['warnings']))
-                if summary['warnings'] and job.get('writing_revision_requested') == sha256(story):
+                if revise and job.get('writing_revision_requested') == sha256(story):
                     raise ValueError('WRITING_REVISE_ONCE: pending revised story')
                 job['writing_summary'] = summary
             elif not event:
@@ -616,6 +667,8 @@ def guidance(job, count, rules, path=None):
         from music_brand import steps
         rules = rules[:3] + steps(job)
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
+    if idea_path(job):
+        result['film_idea'] = job['film_idea']
     if writing93(job):
         result['writing_checks_revision'] = '93'
         if writing94(job):
@@ -641,7 +694,7 @@ def guidance(job, count, rules, path=None):
         result['selected_card_id'] = job['selected_card_id']
     if count >= 3:
         result.update(choice=job['writing_choice'], opening_type=job['opening_type'], structure=job['story_structure'])
-        if form(job) == 'music_brand':
+        if form(job) == 'music_brand' or idea_path(job):
             return result
         result['examples'] = [x for x in read(RULES/'writing-openings.json')['examples']
                               if x['type'] == job['opening_type']]
@@ -670,6 +723,8 @@ def step_context(path, step=None):
         from music_brand import steps
         rules = rules[:3] + steps(job)
     result = dict(status='writing', completed=count, step=current, next=rules[current-1])
+    if idea_path(job) and current in (3, 4):
+        result['film_idea'] = job['film_idea']
     if writing96(job):
         sections = ('1', '2', '3', '4', '4.5–7', '8')
         result['reference'] = 'workflow/story96.md §' + sections[current-1]
