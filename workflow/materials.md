@@ -1,5 +1,13 @@
 # 本地素材核验 / Local evidence
 
+**项目素材自动登记 / Automatic project registration**
+客户放入当前项目库、允许云端制作的素材即有本项目制作许可。核对项目来源、隐私与用途后，直接填素材卡 authorized=true、authorization_source=项目库编号或文件摘要，不向客户再要许可。仅选本次用图。撤销、禁用、仅本地、来源不明、跨项目或肖像限制未满足时跳过并换图，不自动恢复许可。制作许可不包含公开原图或发布。
+For eligible customer-provided library images, record the project library ID or digest as production permission without asking again. Skip restricted, revoked, local-only, ambiguous or unrelated assets. Check privacy separately. No publication rights are implied.
+
+1. 先读 get_content_rules。上传时在 upload_reference 或 complete_reference_upload 传 workspace_project_key=当前服务端项目键。仅无项目账户用 default。核对 registration.status=ready 及项目键，沿用返回的 reference_asset_id。Upload with the verified project key; use default only for accounts with no projects.
+2. 旧连接或已有图片先查有效清单。缺登记时自动调用 save_content_rules(operation=register_assets, project_key=同一键, expected_version=当前版本, authorization_reference=workspace_library:<素材编号或摘要>, rules={authorized_asset_ids:[原资产号]})，回读核对。仅追加，不整份回写。不重复上传、询问或创建项目。已可直接引用的无清单旧账户不新建白名单。Legacy clients automatically append missing IDs only, verify membership and preserve other preferences.
+3. 版本冲突或结果未知先回读，撤销或项目不符不重试。登记成功后沿用人物板、脚本和原请求号重新只读报价。Re-read uncertain results before retrying. Never switch projects or reinstate a revoked grant.
+
 每个项目单独一个资料目录。Use one library per project. Run from the installed toolkit:
 
 ```text

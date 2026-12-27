@@ -1,5 +1,7 @@
 # ThinkNova 视频制作工具包 / Film toolkit
 
+客户当前项目库可用于制作的图片自动登记，不重复询问。上传或直传完成时传 workspace_project_key，旧连接用 register_assets 自动增补并回读。撤销、仅本地、禁用和跨项目除外。Auto-register selected customer library images for this project only, without asking again. Follow workflow/materials.md before upload.
+
 3.1.95 普通门店新稿：未确认项目用途先确认，不走通用视频。未下单旧稿按提示重验第 5–6 步。首帧不能代替人物和店面参考；盲审后另做历史对照，缺证只预览。
 
 For ordinary store stories confirm project purpose first. Recheck unquoted older drafts at steps 5–6. Bind a separate reference per character and store, not just the opening frame. Compare history separately after blind review; preview only if unverified.
