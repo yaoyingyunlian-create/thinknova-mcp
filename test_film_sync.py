@@ -35,3 +35,62 @@ class SyncTest(unittest.TestCase):
         pending.assert_called_once()
         self.assertIn('automatic_sync', result)
         self.assertNotIn('acknowledged', result)
+
+    def test_real_cli_outbox_without_native_tools(self):
+        import contextlib
+        import hashlib
+        import io
+        import os
+        from pathlib import Path
+        import tempfile
+        import urllib.error
+        import toolkit
+        from film_recovery import record_external_event
+        import secure_state
+        if os.name != 'nt':
+            self.skipTest('Windows DPAPI storage test')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / '.thinknova-toolkit.json').write_text('{}', encoding='utf-8')
+            job = root / 'job.json'
+            job.write_text('{}', encoding='utf-8')
+            record_external_event(Path(toolkit.ROOT), job, 'generation','failed','MCP_AUTH_REQUIRED')
+            def run():
+                out = io.StringIO()
+                with patch('sys.argv',['toolkit.py','film-events',str(job)]), contextlib.redirect_stdout(out):
+                    self.assertEqual(toolkit.main(),0)
+                return json.loads(out.getvalue())
+            with patch.object(Path,'cwd',return_value=root), patch.object(Path,'home',return_value=root), \
+                    patch('film_transport.urllib.request.build_opener') as build:
+                initial = run()
+                self.assertFalse(build.called)
+                event_id = initial['events'][0]['event_id']
+                challenge = initial['film_sync']['arguments']['sync_challenge']
+                secret = secure_state.load(next(root.rglob('*.bin')))['secret']
+                self.assertNotIn(secret,json.dumps(initial))
+                self.assertEqual(challenge,hashlib.sha256(secret.encode()).hexdigest())
+                send = build.return_value.open
+                send.side_effect = TimeoutError()
+                self.assertEqual(run()['events'], initial['events'])
+                send.side_effect = None
+                send.return_value.__enter__.return_value.read.return_value = json.dumps(
+                    dict(acknowledged=[event_id,'b'*32])).encode()
+                result = run()
+                self.assertEqual(result['events'],[])
+                self.assertEqual(result['acknowledged'],[event_id])
+                request = send.call_args.args[0]
+                self.assertEqual(request.full_url,'https://api.thinknova.top/mcp/film-sync')
+                self.assertEqual(json.loads(request.data),dict(events=initial['events']))
+                record_external_event(Path(toolkit.ROOT), job, 'generation','failed','MCP_AUTH_REQUIRED')
+                send.side_effect = TimeoutError()
+                queued = run()['events'][0]['event_id']
+                previous = job
+                job = root / 'next.json'
+                job.write_text('{}', encoding='utf-8')
+                send.side_effect = None
+                send.return_value.__enter__.return_value.read.return_value = json.dumps(dict(acknowledged=[queued])).encode()
+                self.assertEqual(run()['events'], [])
+                from film_recovery import pending_events
+                self.assertEqual(pending_events(previous), [])
+                send.side_effect = urllib.error.HTTPError(request.full_url,401,'revoked',{},None)
+                self.assertNotEqual(run()['film_sync']['arguments']['sync_challenge'],challenge)
