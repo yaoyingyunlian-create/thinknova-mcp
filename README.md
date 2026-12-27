@@ -2,9 +2,12 @@
 
 ### 3.1.96 首次配置 / First run
 
-普通门店新稿先用 film-events JOB --project-key KEY --checkpoint startup --outcome passed 取得并同步运行号，读取 get_content_rules 后调用 claim_film_idea。已有片段不重领、不重下单。仅用 Ego Lite 发布。
+普通门店新稿先用 film-events JOB --project-key KEY --checkpoint startup --outcome passed 取得并同步运行号，读取 get_content_rules 后默认自主选题。题材库可选。已有片段不重领、不重下单。仅用 Ego Lite 发布。
 
-For new store stories sync startup and project rules, then call claim_film_idea. Save idea or null in JOB.film_idea. On empty stock use normal ideation. Resume existing paid clips without reordering. Publish with Ego Lite only.
+Sync startup and project rules. Choose topics independently by default; claiming an idea is optional. Resume existing paid clips without reordering. Publish with Ego Lite only.
+
+没有出片先用 `python toolkit.py film-diagnose "JOB.json"` 只读检查。未同步事件不等于完整历史；交付标记和非空文件不代表成片通过。无记录先查客户机最近执行时间、更新与登录，再对照后台。不要把缺记录当作重下单许可。
+Run the command above in the toolkit directory with the original JOB path. It does not update, acknowledge events or order clips. Pending events are partial; confirm delivery separately. Check the schedule, update and login if no local evidence exists.
 
 从客户工作区执行 `python .thinknova-run.py verify` 和 `python .thinknova-run.py doctor --json`。入口按安装配置检查更新，客户禁止改动时先取得授权。无需阅读源码。缺语音组件或本地模型缓存时先恢复依赖，不要重下视频订单。
 

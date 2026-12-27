@@ -184,8 +184,11 @@ class Quality90Tests(unittest.TestCase):
                 plan['beats'].reverse()
             else:
                 plan['beats'][-1]['line'] = 2
-            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'INVALID'):
+            if change in ('duplicate', 'missing', 'early_action'):
                 validate_story_plan(plan)
+            else:
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'INVALID'):
+                    validate_story_plan(plan)
 
     def test_cli_blocked_stays_blocked_no_media_or_network(self):
         import toolkit

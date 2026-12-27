@@ -375,7 +375,7 @@ local_tools = {
 }
 
 
-def main(oauth_get_result=None) -> int:
+def main(oauth_get_result=None, oauth_host=None) -> int:
     if os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
         git_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/mingit/cmd'
         if (git_bin / 'git.exe').is_file():
@@ -434,6 +434,7 @@ def main(oauth_get_result=None) -> int:
     reference_parser.add_argument("--video-tail", action="store_true", help="Extract the original video’s last frame as a 9:16 JPEG")
     reference_parser.add_argument("--min-edge", type=int, default=256)
     reference_parser.add_argument("--max-edge", type=int, default=5760)
+    sub.add_parser("film-diagnose", help="Read local JOB evidence without resubmission").add_argument("job", type=Path)
     film_events_parser = sub.add_parser("film-events", help="List pending film diagnostics or acknowledge delivered events")
     film_events_parser.add_argument("job", type=Path)
     film_events_parser.add_argument("--ack", action="append", default=[])
@@ -501,6 +502,15 @@ def main(oauth_get_result=None) -> int:
     week_parser = sub.add_parser("validate-week", description="Validate weekly rotation, opening and supplied platform copy. JSON: {schema_version: 3, rows: [...], history: [...], shop_profile: {...}, platforms: {...}}. Exit 2 if invalid.")
     week_parser.add_argument("input", type=Path)
     args = parser.parse_args()
+    if args.command == "film-diagnose":
+        from film_recovery import diagnose
+        try:
+            result = diagnose(args.job.resolve())
+        except (OSError, ValueError, TypeError, RuntimeError):
+            emit(dict(status='unknown', error='FILM_EVIDENCE_UNREADABLE', creates_task=False))
+            return 2
+        emit(result)
+        return 0
     if args.command == "editorial-confirmation":
         from store_editorial import claim_prohibition_confirmation
         try:
@@ -588,7 +598,7 @@ def main(oauth_get_result=None) -> int:
                     from film_writing import prepare, route
                     guided = route(draft, job_path.parent) == 'guided'
                     if guided:
-                        pending = prepare(job_path)
+                        pending = prepare(job_path, advice=script_report)
                         if pending:
                             emit(pending)
                             return 2
@@ -614,18 +624,19 @@ def main(oauth_get_result=None) -> int:
                     from unicodedata import normalize
                     seen_turns = set()
                     repeated_shots = []
-                    for turn in draft['reversals']:
+                    turns = draft.get('reversals')
+                    turns = [t for t in turns if isinstance(t, dict) and type(t.get('shot')) is int
+                             and isinstance(t.get('result'), str)] if isinstance(turns, list) else []
+                    for turn in turns:
                         key = ''.join(ch for ch in normalize('NFKC', turn['result']).casefold() if ch.isalnum())
                         if not key or key in seen_turns:
                             repeated_shots.append(turn['shot'])
                         seen_turns.add(key)
                     script_report['story_review'] = {
-                        'mode': 'event_promo' if event else 'store', 'revise_repeated_results_at_shots': repeated_shots,
-                        'inspect_before_quote': (
-                            ['visible dilemma', 'decision to enter', 'event-day climax']
-                            if event else ['everyday problem', 'visible intervention in store', 'result back in everyday life']),
-                        'segment_count': len(clips), 'reversal_shots': [turn['shot'] for turn in draft['reversals']],
-                        'next_action': 'Check that each reversal changes the situation. Revise only weak shots before quoting.',
+                        'mode': 'event_promo' if event else 'store',
+                        'segment_count': len(clips), 'reversal_shots': [turn['shot'] for turn in turns],
+                        'advisory_only': not experimental_store(draft),
+                        'repeated_result_shots': repeated_shots,
                     }
                     if experimental_store(draft):
                         script_report['story_review'].update(
@@ -725,7 +736,7 @@ def main(oauth_get_result=None) -> int:
                 version = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))['version']
                 checked = creative_review(job_path, draft, version, review_report)
                 result['creative_review'] = checked
-                if checked.get('repeated'):
+                if checked.get('repeated') and draft.get('film_form', 'shop') not in ('shop', 'genre'):
                     result.update(status='blocked', error='FILM_CREATIVE_REPEAT',
                                   next_action='revise_new_draft_before_quote')
                 if (draft.get('quality_policy_revision') == '90' or silence91(draft)) and checked.get('conflicts'):
@@ -924,10 +935,10 @@ def main(oauth_get_result=None) -> int:
                                       args.code, args.task_no, segment=args.segment,
                                       fingerprint=checkpoint_id if args.checkpoint else digest,
                                       project_key=args.project_key, **{key: getattr(args, key) for key in COUNTS})
-            events = pending_events(args.job.resolve(), set(args.ack), legacy=args.legacy)
-            from social_profile import patrol_events, patrol_instructions
-            events.extend(patrol_events(args.ack, 50 - len(events)))
-            result = {'run_id': film_run_id(args.job.resolve()), 'events': events}
+            from social_profile import patrol_instructions
+            from film_sync import sync
+            result = sync(args.job.resolve(), args.ack, args.legacy, oauth_host)
+            result['run_id'] = film_run_id(args.job.resolve())
             # A new project can request its run ID before the first JOB is written.
             if not args.job.exists():
                 result.update(warning='FILM_JOB_MISSING', missing_path=str(args.job),

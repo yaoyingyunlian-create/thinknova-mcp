@@ -8,6 +8,26 @@ from film_recovery import pending_events, record_external_event
 
 
 class FailureEvents(unittest.TestCase):
+    def test_diagnose_without_handoff_or_new_run(self):
+        from film_recovery import diagnose
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / '旧稿 1.json'
+            self.assertEqual(diagnose(path)['status'], 'unknown')
+            self.assertFalse(list(root.iterdir()))
+            path.write_text(json.dumps(dict(clips=[dict(file='1.mp4', task_no='task_123456789abc'),
+                                                   dict(file='2.mp4')], prompt='SECRET')), encoding='utf-8')
+            (root / '1.mp4').write_bytes(b'not proof of integrity')
+            record_external_event(Path(__file__).parent, path, 'quality', 'failed', 'FILM_SOURCE_REVIEW_93_REQUIRED')
+            before = {p.name:p.read_bytes() for p in root.iterdir()}
+            report = diagnose(path)
+            self.assertEqual(report['local_nonempty_segments'], [1])
+            self.assertEqual(report['task_refs']['1'], 'task_123456789abc')
+            self.assertEqual(report['last_pending_failure']['code'], 'FILM_SOURCE_REVIEW_93_REQUIRED')
+            self.assertFalse(report['allow_delivery'])
+            self.assertNotIn('SECRET', json.dumps(report))
+            self.assertEqual(before, {p.name:p.read_bytes() for p in root.iterdir()})
+
     def test_checkpoint_without_generation(self):
         import os
         import subprocess

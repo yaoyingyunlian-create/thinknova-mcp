@@ -27,6 +27,53 @@ def rule_version(job):
     return value if re.fullmatch(r'[A-Za-z0-9_.-]{1,32}', value) else 'default'
 
 
+def diagnose(path):
+    """Inspect local evidence only. Do not create a run, acknowledge events or authorize a retry."""
+    journal = path.with_name('.' + path.name + '.film-state.json')
+    job = json.loads(path.read_text(encoding='utf-8-sig')) if path.exists() else {}
+    state = json.loads(journal.read_text(encoding='utf-8-sig')) if journal.exists() else {}
+    if not isinstance(job, dict) or not isinstance(state, dict):
+        raise ValueError('invalid evidence')
+    run = state.get('run_id') or job.get('film_run_id')
+    if run and (not re.fullmatch('[0-9a-f]{32}', run) or job.get('film_run_id') not in (None, '', run)):
+        raise ValueError('run conflict')
+    rows = state.get('events', [])
+    if not isinstance(rows, list) or any(not isinstance(e, dict) or not run or e.get('run_id') != run for e in rows):
+        raise ValueError('invalid events')
+    def summary(e):
+        fields = {}
+        if e.get('stage') in STAGES:
+            fields['stage'] = e['stage']
+        if e.get('outcome') in ('passed', 'failed', 'started', 'skipped'):
+            fields['outcome'] = e['outcome']
+        if re.fullmatch(r'(?:MCP|FILM|TOOLKIT|CLIENT|WRITING)_[A-Z0-9_]{1,85}', e.get('code', '')):
+            fields['code'] = e['code']
+        if re.fullmatch(r'[0-9T:+.Z-]{19,35}', e.get('occurred_at', '')):
+            fields['occurred_at'] = e['occurred_at']
+        return fields
+    clips = job.get('clips') or job.get('segments', [])
+    if not isinstance(clips, list) or not all(isinstance(c, dict) for c in clips):
+        raise ValueError('invalid clips')
+    local, tasks = [], {}
+    for i, clip in enumerate(clips, 1):
+        task = clip.get('task_no') or clip.get('task_id')
+        if isinstance(task, str) and re.fullmatch('task_[a-f0-9]{12}', task):
+            tasks[str(i)] = task
+        if clip.get('file'):
+            file = (path.parent / clip['file']).resolve()
+            if path.parent in file.parents and file.is_file() and file.stat().st_size > 0:
+                local.append(i)
+    # Acknowledged events leave the queue. Absence is not proof of inactivity.
+    return dict(status='observed' if rows or clips else 'unknown', run_id=run, job_present=path.is_file(),
+                segment_count=len(clips), local_nonempty_segments=local, task_refs=tasks,
+                last_pending=summary(rows[-1]) if rows else None,
+                last_pending_failure=next((summary(e) for e in reversed(rows) if e.get('outcome') == 'failed'), None),
+                delivery_marker_present=bool(state.get('last_delivery_event_id')),
+                next_action=('verify_original_tasks_and_review_sources' if tasks or local
+                             else 'check_scheduler_update_login_and_server_history'),
+                creates_task=False, reserves_credits=False, allow_delivery=False)
+
+
 def clip_task(job, segment):
     clips = job.get('clips')
     if isinstance(clips, list) and type(segment) is int and 1 <= segment <= len(clips):

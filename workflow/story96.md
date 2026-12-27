@@ -5,14 +5,14 @@
 以下优先于旧例，包括普通两段式。已有任务按原回执续做；活动、音乐、实验、编号剧情不套用。
 These rules override examples, including two-part stories. Resume saved work as recorded. Exclude events, music, experiments and numbered stories.
 
-1. 客户 AI 固定项目和本轮编号后先调用 MCP `claim_film_idea(project_key, film_run_id)`，把返回的 `idea` 原样写入 `JOB.film_idea`。
-   非空时用 code、trouble、escalation、cast、scene、resolution、twist 七个字符串写一稿，不随机、不列三候选。仅明确 null 走原选题。见 [写稿入口](writing.md)。
-   The client AI claims an idea for this project/run and saves the returned idea, not its envelope. Write one draft without a draw or shortlist. Only explicit null uses the old selection flow.
+1. 默认自主选题。仅使用题材库时调用 `claim_film_idea(project_key, film_run_id)`，把返回的 idea 保存到 JOB.film_idea。
+   未使用题材库或空库时自行选题，已领则按原点子写一稿。下文所有讲故事的方式仅供参考，不要求重写，提醒合并一次。事实、隐私、授权、预算、台词容量、参考图及文件完整性仍强制检查。
+   Self-select by default. Library optional. All narrative patterns below are examples only; combine suggestions once, never force a rewrite. Verify facts, rights, privacy, cost, speech fit, references and file integrity.
 2. `story95_references={cast,scene,limit}` 保存授权角色表、店面和模型上限。每段填 `appearing_cast`（含出镜但无台词者），
    `reference_asset_ids/reference_roles` 对应首帧、实际出镜人物和场景。复现角色沿用原图，不为未出镜者占位；超限先调整，不丢授权或必需图。
    Bind the first frame, visible cast including silent roles, and scene per clip. Reuse identities and honor reference limits.
-3. 逐镜写三次升级，服务实际破局，两次反转机制不同。按故事节奏安排门店出现和变化。末句说服务和具体行动；地区、时间可省，写了须有据。
-   Show three escalations, a real service resolution and two distinct twists. Let the plot set timing. Close with service and action; area and time are optional and must be sourced.
+3. 升级次数、反转、服务镜头时长、顾客请求、短句和省略号、结尾地点与对白、静默秒数均由故事决定。
+   No required twist count, customer request, closing action, final location or pause length.
 4. 只给独立盲审者 review_context 和核准资料，不附历史、点子原文或作者结论。按模板填 quality91_review.story95，核对镜号、动作、授权与预算。
    Review the one draft independently without the idea or history. Verify shots, actions, rights and budget.
 5. 另用第 5 步 story_history、story95_history 模板分别填 story_review 和 quality91_review.story95_history。按项目近五个自然日比较，不足时按模板补看最近记录。
@@ -119,7 +119,7 @@ workflow/writing93.md 和 workflow/source-review93.md。
 坏例子：三次升级只是桌上多摆几样东西——场面没换、后果没变，不算。
 
 其他硬要求：
-- 全片至少两次反转：④揭开是第一次（观众以为的原因被推翻），⑥收尾是第二次。只有一次不算过。
+- 反转按剧情需要安排，零次或一次也可，不凑数量。
 - 开头 3 秒：观众就知道是谁、在哪、为什么急；第 1 秒画面已经在动、看得见麻烦。之后每 3–5
 秒要有一个看点（一句好笑的话、一个意外动作、一个人物反应都算）。
 -
@@ -195,17 +195,17 @@ workflow/writing93.md 和 workflow/source-review93.md。
 
 ## 第 7 步 · 结尾和结尾之后的延展
 
-1. 最后一场：拍在店里，或拍到产品正在被用。
-2.
-最后一句台词：由片中人物自然说清服务和具体行动，例如「带旧鞋来补鞋吧」。地区和时间可选；不编门牌、营业时间、价格、年份或电话。活动仍须核实活动信息。
-3. 尾声（3–4 秒）：最后一句说完，接 3–4
-秒没人说话的画面，把最后的反转演完（例：邻居听完也拿着碗下楼了）。尾声算在最后一段的时长里（例：最后一段 10 秒 = 6 秒台词 + 4
-秒尾声），不单独成段。不能说完就定格、硬切。
+1. 最后一场可以留在故事现场，也可以回到店内或展示使用过程。
+2. 最后一句可以是笑点、开放式问题或自然打断，不强制口播服务和行动。
+   若写地区、时间、门牌、价格、联系方式或活动，必须有真实依据。
+3. 尾声按故事需要安排，无固定静默秒数。
+   无对白动作使用空 dialogue_indexes，计入片段总时长。
+   不用空白、定格或循环填时长。
 4. 片尾卡：在尾声上淡入。96 普通剧情稿的顶层 `closing_overlay` 可写三行，依次逐字取自已核实的
 `shop_profile.name`（店名）、`featured_service`（本片真实业务）和片区（`city`、`location` 或
 `viewer_action_spec.mode=visit` 的 `viewer_action_spec.location`）。先用店主资料或 get_content_rules 核对；
 不要从拍摄地、对白或同行资料猜片区，不加门牌、电话、价格或私信口号。资料不全不凑三行，可只放已核实的店名
-`[店名]`，或用 `[]` 不叠字；原来逐字匹配已确认结尾对白的形式也保留。缺项写进交付说明，不编造，不替代末句行动与对白核验。
+`[店名]`，或用 `[]` 不叠字；原来逐字匹配已确认结尾对白的形式也保留。缺项不编造。
    - `closing_overlay` 和每段的 `product_overlays` 都只用于本地后期。不要把叠字、贴图或制作指令写进首帧或视频 prompt、分镜（storyboard）或对白。分镜只写真实可拍的动作和场景。
    - Post-production only: keep both overlays out of prompts, storyboards and dialogue. Use the verified name, featured service and area verbatim; never infer missing facts.
 5. 最后一句是对不在店里的人说的（例：打电话叫邻居来），尾声里可以拍这个人已经到店门口或进店，让最后一场仍在店里。

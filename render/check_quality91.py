@@ -73,9 +73,30 @@ def detect(ff, path, duration):
     return parse_silence(log, duration)
 
 
-def final_check(ff, path, duration):
+def unplanned_silence(intervals, planned, duration):
+    if not isinstance(planned, list) or any(
+            not isinstance(span, list) or len(span) != 2
+            or not all(type(t) in (int, float) and math.isfinite(t) for t in span)
+            or not 0 <= span[0] < span[1] <= duration + 0.3 for span in planned):
+        raise ValueError('FILM_91_PROTECTION_INVALID: invalid planned silence')
+    remaining = []
+    for start, end in intervals:
+        if start <= 0.05 and end >= duration - 0.05:
+            raise ValueError('FILM_91_SILENCE_REMAINS: no audible track')
+        for left, right in sorted(planned):
+            if left >= end:
+                break
+            if left > start:
+                remaining.append((start, left))
+            start = max(start, right)
+        if start < end:
+            remaining.append((start, end))
+    return remaining
+
+
+def final_check(ff, path, duration, planned=None):
     intervals = detect(ff, path, duration)
-    if any(end - start > 1.2 for start, end in intervals):
+    if any(end - start > 1.2 for start, end in unplanned_silence(intervals, [] if planned is None else planned, duration)):
         raise ValueError('FILM_91_SILENCE_REMAINS: final silence exceeds 1.2s (including edges and joins)')
     return intervals
 

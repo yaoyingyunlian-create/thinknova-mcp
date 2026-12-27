@@ -120,9 +120,15 @@ def story_gate(job_path, job, *, finalize=False, verify=False):
     from quality91 import draft_sha256, sha256
     project = job.get('project_key') or '__workspace_default__'
     work = job['film_run_id']
+    from quality91 import writing96
+    advisory = writing96(job)
     choice, story = job['writing_choice'], job['writing_story']
-    cells = _cells(dict(role=choice['audience'], trouble=choice['pain'], place=choice['scene'],
-                        resolution=story['product_resolution'], ending=story['final_twist']))
+    cells = dict(role=choice.get('audience'), trouble=choice.get('pain'), place=choice.get('scene'),
+                 resolution=story.get('product_resolution'), ending=story.get('final_twist'))
+    if advisory:
+        cells = {k: v if isinstance(v, str) else '' for k, v in cells.items()}
+    else:
+        cells = _cells(cells)
     path = _story_file(job_path, project)
     digest = draft_sha256(job)
     with state_lock(path):
@@ -141,7 +147,6 @@ def story_gate(job_path, job, *, finalize=False, verify=False):
         if verify:
             raise ValueError('STORY_FINALIZATION_REQUIRED')
         from story95 import enabled
-        advisory = enabled(job)
         candidates = [r for r in records if r['work_id'] != work]
         deliveries = [r for r in state.get('history', []) if r['work_id'] != work]
         if advisory:
@@ -163,7 +168,7 @@ def story_gate(job_path, job, *, finalize=False, verify=False):
                         report_template=template if past else None)
         report = job.get('story_review')
         warnings = []
-        if advisory:
+        if enabled(job):
             from story95 import _compare
             quality = job['quality91_review']
             compared, _ = _compare(job, quality, warnings)
@@ -173,7 +178,9 @@ def story_gate(job_path, job, *, finalize=False, verify=False):
                 status = 'unverified'
             if status == 'unverified':
                 warnings.append(dict(code='history_unverified', work_ids=unknown))
-        if past:
+        if past and advisory and report is None:
+            warnings.append(dict(code='story_comparison_unverified'))
+        elif past:
             if (not isinstance(report, dict) or report.get('context_sha256') != binding
                     or report.get('provenance') != 'independent' or report.get('isolated') is not True
                     or not _meaning(report.get('reviewer')) or not isinstance(report.get('comparisons'), dict)
@@ -188,7 +195,7 @@ def story_gate(job_path, job, *, finalize=False, verify=False):
                     if (not isinstance(item, dict) or type(item.get('same')) is not bool
                             or not _meaning(item.get('reason'))):
                         raise ValueError('STORY_VERDICT_EVIDENCE_REQUIRED: ' + key)
-                    if item['same'] or normalize(cells[key]) == normalize(old['cells'][key]):
+                    if item['same'] or (_meaning(cells[key]) and normalize(cells[key]) == normalize(old['cells'][key])):
                         matches.append(key)
                 if len(matches) >= 3 or advisory and 'trouble' in matches:
                     if advisory:
@@ -310,9 +317,11 @@ def review(job_path, job, version, report=None, delivered=False):
         counts = range(5, 8) if experimental_store(job) else (3, 4) if job.get('writing_version') == '0.2' else (3,)
         if writing96(job):
             counts = range(3, 13)
+        fields = ('work_id', 'opening_line') if writing96(job) else ('work_id', 'customer_type', 'opening_line')
         if (not isinstance(record, dict) or not isinstance(record.get('locations'), list)
+                or not isinstance(record.get('customer_type'), str)
                 or len(record['locations']) not in counts or any(not isinstance(s, str) or not normalize(s)
-                for s in [*record['locations'], *(record.get(k) for k in ('work_id', 'customer_type', 'opening_line'))])
+                for s in [*record['locations'], *(record.get(k) for k in fields)])
                 or (job.get('writing_version') != '0.2' and not same_scene and len({normalize(s) for s in record['locations']}) != 3)):
             raise ValueError('FILM_CREATIVE_RECORD_INVALID')
         try:
@@ -373,7 +382,7 @@ def review(job_path, job, version, report=None, delivered=False):
                     old, new = past[field], record[field]
                     if field == 'locations':
                         old, new = old[0], new[0]
-                    if normalize(old) == normalize(new):
+                    if normalize(new) and normalize(old) == normalize(new):
                         repeats.append({'field':field, 'work_id':past['work_id']})
         if delivered and record and record['work_id'] not in state.get('delivered_ids', []):
             state.setdefault('delivered_ids', []).append(record['work_id'])
@@ -383,9 +392,9 @@ def review(job_path, job, version, report=None, delivered=False):
             if job.get('writing_version') == '0.2':
                 choice = job['writing_choice']
                 saved.update(card_id=job['selected_card_id'], opening_type=job['opening_type'],
-                             story_structure=job['story_structure'], grid=choice['grid'],
-                             scene=choice['scene'], opening_image=choice['opening_image'],
-                             audience=choice.get('audience'), pain=choice.get('pain'))
+                             story_structure=job['story_structure'], grid=choice.get('grid'),
+                             scene=choice.get('scene', ''), opening_image=choice.get('opening_image', ''),
+                             audience=choice.get('audience', ''), pain=choice.get('pain', ''))
             archive = sorted([*archive, saved], key=lambda row: row['date'])
             window = _recent(archive, shop_day(job))
             keep = {r['work_id'] for r in window}

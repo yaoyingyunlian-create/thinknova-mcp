@@ -19,6 +19,14 @@ from render.check_quality91 import detect, final_check, parse_silence, plan_edit
 
 
 class Quality91UnitTests(unittest.TestCase):
+    def test_planned_silence_only_protects_matching_times(self):
+        from render.check_quality91 import unplanned_silence
+        self.assertEqual(unplanned_silence([(2, 8)], [[3, 5], [5, 7]], 10), [(2, 3), (7, 8)])
+        with self.assertRaisesRegex(ValueError, 'SILENCE_REMAINS'):
+            unplanned_silence([(0, 10)], [[0, 10]], 10)
+        with self.assertRaisesRegex(ValueError, 'PROTECTION_INVALID'):
+            unplanned_silence([(1, 3)], [[0, 20]], 10)
+
     def test_closing_duplicate_and_trim_start(self):
         job = dict(quality_policy_revision='91', closing_overlay=['Here!', 'A shop'])
         self.assertEqual(assemble.primary_caption_end(job, dict(start=6, end=9, text='Here.'), (7, 10)), 7)
@@ -255,6 +263,8 @@ class Quality91MediaTests(unittest.TestCase):
         final = assemble.render_final_playback(self.ff, edited, str(self.root / 'protected.mp4'), 1.25)
         with self.assertRaisesRegex(ValueError, 'SILENCE_REMAINS'):
             final_check(self.ff, final, self.duration(final))
+        planned = [[assemble.edited_timestamp(t, 0, cuts) / 1.25 for t in (5, 9)]]
+        final_check(self.ff, final, self.duration(final), planned)
 
     def test_real_silent_join_detected_and_hard_under_native(self):
         source = self.make_source()

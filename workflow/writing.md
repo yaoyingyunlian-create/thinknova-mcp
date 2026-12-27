@@ -14,8 +14,8 @@ New standard drafts: send the current project and film_run_id to get_content_rul
 
 ## 新稿起点 / Start new drafts here
 
-普通门店新稿：固定 project_key 和 film_run_id、核对规则快照后，客户 AI 在写稿前调用 MCP `claim_film_idea(project_key, film_run_id)`。将响应的 `idea` 原样写入 `JOB.film_idea`，不存响应外壳。对象含七个非空字符串：code、trouble、escalation、cast、scene、resolution、twist。用该点子写一稿并独立复核，不抽签、不列三候选。只有明确 null 才沿用原流程。超时或格式错误用同一项目和运行号核实，不换号另领。续稿复用已存结果；点子不是本店事实、授权或预算。
-For ordinary new drafts, the client AI calls MCP `claim_film_idea(project_key, film_run_id)` before writing. Save the returned idea object or explicit null in JOB.film_idea. Use one claimed idea, no draw or shortlist. Only null restores normal selection. Resolve errors with the same project/run; resume with the stored result. Verify facts, permission and budget separately and review the single draft independently.
+普通门店新稿固定项目和运行号，先核实规则与资料，自主选题。题材库可选：仅启用时调用 MCP `claim_film_idea(project_key, film_run_id)`，把 idea 原样保存到 JOB.film_idea。空库正常自选；请求状态不明同号核实，不重领。
+Choose one topic independently by default. Claim only when using the optional library. Keep the original result, resolve uncertain requests within the same run, and never treat story ideas as confirmed facts.
 
 新稿和内部样片从 `film-writing JOB.json` 开始。经工作区启动器执行 `film-step-context JOB.json` 查看下一步；可用 `--step 4` 单看指定步，不写 JOB、不补证。只读对应章节，不用重复加载全库。
 

@@ -92,6 +92,7 @@ def get_opts(argv):
          "--max-tail": "4.5", "--ffmpeg": None, "--ffprobe": None, "--srt": None,
          "--sheet": None, "--lang": None, "--model": "small", "--outro-start": None, "--planned-film-seconds": None, "--expected-final-seconds": None, "--store-boundaries": None, "--shop-name": None, "--featured-service": None}
     flags = {"--speech", "--allow-silent", "--film", "--store-film", "--v3-dialogue", "--no-outro", "--explainer-preview", "--separate-end-card", "--quality-58", "--native-dialogue", "--dialogue-checked-per-clip", "--store-final-playback", "--standard-production", "--quality-91", "--music-brand"}
+    o['--planned-silence'] = '[]'
     pos, on, i = [], set(), 0
     while i < len(argv):
         a = argv[i]
@@ -439,7 +440,7 @@ def main():
     if '--quality-91' in on:
         from render.check_quality91 import final_check
         try:
-            intervals = final_check(ff, path, dur)
+            intervals = final_check(ff, path, dur, json.loads(o['--planned-silence']))
             INFO.append('revision 91: final -35dB silence checked, including head, tail and joins')
         except ValueError as exc:
             # Never downgrade revision 91 delivery guards under native/58 policy.

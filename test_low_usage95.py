@@ -89,6 +89,22 @@ class LowUsage95(unittest.TestCase):
         writing.batch_check(self.path)
         self.assertEqual(before, self.path.read_bytes())
 
+    def test_self_selected_without_library_or_rewrite(self):
+        writing.advance(self.path, 1)
+        job = writing.read(self.path)
+        for key in ('writing_candidates', 'topic_hook_check', 'film_idea', 'reversals'):
+            job.pop(key, None)
+        job.update(selected_card_id='obsolete-card0', writing_choice=dict(topic='补鞋'),
+                   writing_story=dict(synopsis='安静记录修鞋过程'))
+        self.case.save(job)
+        self.assertIn(writing.advance(self.path, 2)['selected_card_id'], [c['id'] for c in job['knowledge_cards']])
+        self.assertEqual(writing.advance(self.path, 3)['choice'], job['writing_choice'])
+        self.assertEqual(writing.advance(self.path, 4)['writing_summary']['escalations'], [])
+        saved = writing.read(self.path)
+        self.assertNotIn('writing_revision_requested', saved)
+        self.assertNotIn('film_idea', saved)
+        self.assertEqual(writing.advance(self.path, 4)['completed'], 4)
+
     def test_step_four_uses_actual_language(self):
         from store_film import dialogue_seconds92
         for lang, text in [('vi-VN', 'Xin chào'), ('ja', '東京駅'), ('en-US', 'Try this.')]:

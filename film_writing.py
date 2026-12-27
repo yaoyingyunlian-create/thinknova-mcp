@@ -69,9 +69,8 @@ def writing_rules(job, *, review_context=False, legacy_context=False, archived95
                     rules[2][2] = ('九宫格选三题，核对时事卡来源与期限。第一秒展示麻烦。'
                                    'Choose three topics, verify topical sources and open on visible trouble.')
                     if not review_context and 'film_idea' not in job and not job.get('writing_version'):
-                        rules[0][2] += (' 客户 AI 先调用 MCP claim_film_idea(project_key, film_run_id)，'
-                                        '将 idea 对象或 null 存入 JOB.film_idea。'
-                                        'Client AI: claim once before writing and save the idea or null.')
+                        rules[0][2] += (' 默认自选题材。仅需题材库时可用 claim_film_idea。'
+                                        'Choose your own topic; the idea library is optional.')
                     if idea_path(job):
                         rules[2] = ['点子 / Idea', 'film_idea: ' + ', '.join(IDEA_FIELDS),
                                     '按已领点子写一稿，核实事实和授权，不抽题。Use one claimed idea, verified facts and permissions.']
@@ -80,8 +79,20 @@ def writing_rules(job, *, review_context=False, legacy_context=False, archived95
             rules[4][2] = rules[4][4]
             rules[5][3] += ' ' + rules[5][5]
             if not review_context:
-                rules[5][3] += (' 原稿引用按定位自动补齐；独立审稿分别说明现实因果、前三句承接、实际使用及可见结果。'
-                                '全片不重复对白。')
+                if not idea_path(job):
+                    rules[2] = ['自选 / Own topic', 'writing_choice or writing_candidates[0]',
+                                '自选一个题材即可，使用时事卡时核实出处和有效期。'
+                                'Choose one topic. Verify any topical card and expiry.']
+                rules[3][1:3] = ['writing_story.synopsis',
+                                 '自由叙事，开头、升级、服务动作和反转仅供参考。'
+                                 'Opening, escalation, service and twists are optional.']
+                rules[4][1] = 'segments[]: location, duration_seconds, storyboard, dialogue'
+                rules[4][2] = ('按模型时长安排对白和分镜，核验授权、首帧、人物和场景引用。'
+                               'Check dialogue timing, permissions and frame, cast and scene references.')
+                rules[5][2] = '核对原稿及来源，复用未改稿的有效审核。Verify sources; reuse valid unchanged reviews.'
+                rules[5][3] = ('保留独立审核证据，核对事实、隐私、授权和预算。盲读及剧情建议不要求改稿。'
+                               'Keep independent evidence for facts, privacy, permissions and budget. '
+                               'Retelling and storytelling notes do not require rewrites.')
         rules[3] = rules[3][:3]
         rules[4] = rules[4][:3]
         rules[5] = rules[5][:4]
@@ -274,7 +285,7 @@ class DraftStopped(ValueError):
                     next_action='stop_this_draft', creates_task=False, reserves_credits=False)
 
 
-def prepare(path):
+def prepare(path, *, advice=None):
     """Resume at the first incomplete step. Never synthesize a fact or review."""
     with state_lock(path):
         job = read(path)
@@ -300,6 +311,8 @@ def prepare(path):
         step = state['completed'] + 1
         try:
             state = advance(path, step)
+            if advice is not None and 'creative_advice' in state:
+                advice['creative_advice'] = state['creative_advice']
             if 'completed' not in state:
                 raise ValueError('FILM_RUN_CHANGED: reload original task')
         except DraftStopped as exc:
@@ -331,7 +344,16 @@ def has_reader_quotes(job):
     row = job
     for field in ('quality91_review', 'writing_checks', 'standards', 'blind_retelling', 'source_quotes'):
         row = row.get(field) if isinstance(row, dict) else None
-    return bool(row)
+    if row:
+        return True
+    # Clean 96 continuations can bind the current reader input without optional retelling.
+    from writing_refs96 import snapshot
+    report = job.get('quality91_review')
+    context = report.get('independent_context') if isinstance(report, dict) else None
+    if story95.enabled(job) and not snapshot(job) and isinstance(context, dict) and context.get('isolated') is True:
+        from quality91 import review_context
+        return context.get('sha256') == sha256(review_context(job))
+    return False
 
 
 def bind_snapshot(path, job):
@@ -361,12 +383,17 @@ def bind_snapshot(path, job):
 
 def story_summary(story, past, job):
     if writing96(job):
-        for field in ('film_type', 'style'):
-            required(story.get(field), 'writing_story.' + field)
-        if (type(story.get('body_service')) is not bool
-                or story.get('absurdity') not in ('none', 'light', 'medium', 'heavy')
-                or story['body_service'] and story['absurdity'] == 'heavy'):
-            raise ValueError('WRITING_ABSURDITY_INVALID: body services cannot use heavy')
+        mode = story.get('mode') or 'plain'
+        premise = story.get('misunderstanding' if mode == 'misunderstanding' else 'absurd_element')
+        warnings = []
+        if isinstance(premise, str) and normalize(premise) and any(
+                normalize(premise) == normalize(row.get('premise', '')) for row in past):
+            warnings.append('WRITING_RECENT_PREMISE_REPEATED')
+        changes = story.get('escalations')
+        return dict(mode=mode, premise=premise if isinstance(premise, str) else '',
+                    escalations=[x for x in changes if isinstance(x, str) and x.strip()] if isinstance(changes, list) else [],
+                    product_resolution=story.get('product_resolution', ''), final_twist=story.get('final_twist', ''),
+                    warnings=warnings, rewrite_count=int(bool(job.get('writing_revision_requested'))))
     mode = story.setdefault('mode', 'absurd')
     if mode not in ('absurd', 'misunderstanding'):
         raise ValueError('WRITING_MODE_INVALID')
@@ -458,8 +485,11 @@ def advance(path, requested, *, _probe=False):
             seen = [r.get('card_id') for r in past]
             eligible = [i for i in ids if i not in seen]
             # Exhausted small catalogues rotate least recently used confirmed facts.
-            job['selected_card_id'] = eligible[0] if eligible else min(ids, key=lambda i: max(n for n,x in enumerate(seen) if x==i))
-            job['selection_reason'] = 'First unused or least recently delivered sourced selling card.'
+            if writing96(job) and job.get('selected_card_id') in ids:
+                job['selection_reason'] = 'Selected sourced selling card.'
+            else:
+                job['selected_card_id'] = eligible[0] if eligible else min(ids, key=lambda i: max(n for n,x in enumerate(seen) if x==i))
+                job['selection_reason'] = 'First unused or least recently delivered sourced selling card.'
         elif requested == 3 and idea_path(job):
             idea = job['film_idea']
             if not isinstance(idea, dict):
@@ -471,6 +501,24 @@ def advance(path, requested, *, _probe=False):
                                          pain=idea['trouble'], opening_image=idea['trouble'],
                                          reason=idea['code'], idea_sha256=sha256(idea))
             job.update(opening_type='film_idea', story_structure='film_idea')
+        elif requested == 3 and writing96(job):
+            choice = job.get('writing_choice')
+            if choice is None:
+                choice = items(job.get('writing_candidates'), 'writing_choice or writing_candidates')[0]
+            if not isinstance(choice, dict) or not any(isinstance(v, str) and v.strip() for v in choice.values()):
+                raise ValueError('writing_choice: supply one topic')
+            hook = job.get('topic_hook_check')
+            if hook is not None:
+                if not isinstance(hook, dict) or type(hook.get('used')) is not bool:
+                    raise ValueError('topic_hook_check.used: true or false')
+                if hook['used']:
+                    required(hook.get('source'), 'topic_hook_check.source')
+                    required(hook.get('card_id'), 'topic_hook_check.card_id')
+                    if date.fromisoformat(required(hook.get('valid_until'), 'valid_until')) < date.today():
+                        raise ValueError('topic_hook_check: expired card')
+            job['writing_choice'] = dict(choice)
+            job.setdefault('opening_type', 'custom')
+            job.setdefault('story_structure', 'custom')
         elif requested == 3:
             catalog = read(RULES/'writing-openings.json')
             candidates = items(job.get('writing_candidates'), 'writing_candidates')
@@ -523,7 +571,7 @@ def advance(path, requested, *, _probe=False):
                 raise ValueError('writing_story.absurd_element: events use none')
             elif current:
                 summary = story_summary(story, past, job)
-                revise = [w for w in summary['warnings'] if w != 'WRITING_RECENT_PREMISE_REPEATED']
+                revise = not writing96(job) and [w for w in summary['warnings'] if w != 'WRITING_RECENT_PREMISE_REPEATED']
                 if revise and not job.get('writing_revision_requested'):
                     job['writing_revision_requested'] = sha256(story)
                     if not _probe:
@@ -558,8 +606,9 @@ def advance(path, requested, *, _probe=False):
                 return
             from film_recovery import film_run_id
             job['creative_record'] = dict(work_id=film_run_id(path), date=date.today().isoformat(),
-                           locations=[c['location'] for c in clips], customer_type=job['writing_choice']['audience'],
-                           opening_line=clips[0]['storyboard'][0]['action'] if music else clips[0]['dialogue'][0]['text'])
+                           locations=[c['location'] for c in clips], customer_type=job['writing_choice'].get('audience', ''),
+                           opening_line=clips[0]['storyboard'][0]['action'] if music or not clips[0]['dialogue']
+                           else clips[0]['dialogue'][0]['text'])
         else:
             from writing_refs96 import issue_summary
             report = preflight(job, completing_review=True)
@@ -594,13 +643,24 @@ def advance(path, requested, *, _probe=False):
             if writing93(job):
                 if story95.enabled(job):
                     story95.verify_history(path, job)
-                story_gate(path, job, finalize=True)
+                finalized = story_gate(path, job, finalize=True)
                 job['story_receipt'] = story_receipt(job)
         if _probe:
             return
         job['writing_steps'] = job.get('writing_steps', [])[:n] + [sha256(material(job, requested))]
         atomic(path, job)
-        return guidance(job, requested, rules, path)
+        result = guidance(job, requested, rules, path)
+        if requested == 6 and writing96(job):
+            from quality91 import checks, required_checks
+            entries = job['quality91_review']['checks']
+            optional = [key for key in checks(job) if key not in required_checks(job)
+                        and isinstance(entries.get(key), dict) and entries[key].get('status') == 'fail']
+            history_notes = finalized.get('warnings', [])
+            story_notes = job['writing_summary'].get('warnings', [])
+            if optional or history_notes or story_notes:
+                result['creative_advice'] = dict(advisory_only=True, rewrite_required=False,
+                                                 checks=optional, history=history_notes, story=story_notes)
+        return result
 
 
 def repeated_setup(candidate, past):
@@ -675,6 +735,8 @@ def guidance(job, count, rules, path=None):
             result['writing_review_revision'] = job['writing_review_revision']
         if count >= 5 and path is not None:
             result['story_history'] = story_gate(path, job, verify=count == 6)
+            if count == 6 and writing96(job):
+                result['story_history'].pop('warnings', None)
             if count == 5 and story95.enabled(job):
                 result['story95_history'] = story95.history_template(path, job)
     if job.get('writing_policy_revision') == '92':
@@ -684,6 +746,8 @@ def guidance(job, count, rules, path=None):
         result['model_quote_required'] = True
         if count >= 4:
             result['writing_summary'] = job['writing_summary']
+            if count == 6 and writing96(job):
+                result['writing_summary'] = {k:v for k,v in job['writing_summary'].items() if k != 'warnings'}
         if writing96(job):
             if count == 3:
                 result['timing_hint'] = ('写完对白填 writing_story.dialogue[]，无对白秒数填 silent_seconds，'
@@ -694,7 +758,7 @@ def guidance(job, count, rules, path=None):
         result['selected_card_id'] = job['selected_card_id']
     if count >= 3:
         result.update(choice=job['writing_choice'], opening_type=job['opening_type'], structure=job['story_structure'])
-        if form(job) == 'music_brand' or idea_path(job):
+        if form(job) == 'music_brand' or idea_path(job) or writing96(job):
             return result
         result['examples'] = [x for x in read(RULES/'writing-openings.json')['examples']
                               if x['type'] == job['opening_type']]

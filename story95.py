@@ -1,6 +1,5 @@
 """3.1.96 local evidence binding. Judgments belong to independent readers, not this module."""
 from creative_review import _meaning, normalize, story_gate
-from writing_refs96 import contradictory
 
 SEMANTICS = {
     'distinct_twist_mechanisms': '两次各推翻什么预期？为什么不是同一机关换人重演？',
@@ -190,7 +189,6 @@ def continuity(job):
 
 
 def validate(job, report, missing, failures):
-    from quality91 import _reason
     try:
         continuity(job)
     except ValueError as exc:
@@ -199,36 +197,6 @@ def validate(job, report, missing, failures):
         _compare(job, report)
     except ValueError as exc:
         missing.append(str(exc))
-    reasons = set()
-    for key in SEMANTICS:
-        item = _obj(_obj(report.get('checks')).get(key))
-        if item.get('status') != 'pass':
-            continue
-        evidence = item.get('evidence')
-        why = ' '.join(evidence) if isinstance(evidence, list) and all(_valid(s) for s in evidence) else ''
-        if not _reason(why, '') or contradictory(why) or normalize(why) in reasons:
-            missing.append('story95.' + key + ': 独立审稿须逐项说明具体依据')
-        reasons.add(normalize(why))
-    info = _obj(report.get('story95'))
-    mechanisms = info.get('mechanisms')
-    if not isinstance(mechanisms, list) or len(mechanisms) != 2 or not all(_valid(m) for m in mechanisms):
-        missing.append('story95.mechanisms: 按 two_twists 镜号顺序说明两个反转机关')
-    elif normalize(mechanisms[0]) == normalize(mechanisms[1]):
-        failures.append('story95.mechanisms: 两次反转不可使用同一机关')
-    clips = job.get('segments', job.get('clips'))
-    shots = [shot for clip in clips for shot in clip['storyboard']]
-    ladder = [turn['shot'] for turn in job['reversals'][:3]]
-    if ladder != sorted(set(ladder)) or len({normalize(shots[n-1]['action']) for n in ladder} - {''}) != 3:
-        failures.append('story95.escalations: 需要三级不同的可见动作与后果')
-    first, change = info.get('store_shot'), info.get('change_shot')
-    if first is None and change is None:
-        if not _valid(_obj(job.get('writing_story')).get('product_resolution')):
-            failures.append('story95.store_change: 指出门店真实解决问题的动作')
-    elif not all(type(n) is int and 1 <= n <= len(shots) for n in (first, change)):
-        missing.append('story95.store_shot/change_shot: 按全片镜号定位门店入戏及变化')
-    elif (change < first or not _valid(shots[change-1]['action'])
-          or not _valid(_obj(job.get('writing_story')).get('product_resolution'))):
-        failures.append('story95.store_change: 指出门店真实解决问题的动作')
 
 
 def summary(job):
@@ -236,7 +204,15 @@ def summary(job):
     from quality91 import sha256
     report = job['quality91_review']
     count, minimum = _compare(job, report)
-    return dict(revision='96', status='pass', reversals=2, escalations=3, history_count=count,
+    continuity(job)
+    info = _obj(report.get('story95'))
+    story = _obj(job.get('writing_story'))
+    checks = _obj(report.get('checks'))
+    mechanisms = info.get('mechanisms')
+    changes = story.get('escalations')
+    reversals = sum(_valid(v) for v in mechanisms) if isinstance(mechanisms, list) else 0
+    escalations = sum(_valid(v) for v in changes) if isinstance(changes, list) else 0
+    return dict(revision='96', status='pass', reversals=reversals, escalations=escalations, history_count=count,
                 example_count=len(EXAMPLES), minimum_differences=minimum, continuity=True,
-                evidence_sha256=sha256([report['draft_sha256'], report['story95'], report['story95_history'],
-                                        {k: report['checks'][k] for k in SEMANTICS}]))
+                evidence_sha256=sha256([report['draft_sha256'], info, report['story95_history'],
+                                        {k: checks[k] for k in SEMANTICS if k in checks}]))

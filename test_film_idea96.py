@@ -19,7 +19,7 @@ class Idea96Tests(unittest.TestCase):
                          cast='顾客和师傅', scene='头疗室', resolution='放下手机体验头疗', twist='师傅的手机响了')
         j = self.job = draft('genre')
         j.pop('quality91_review')
-        j.update(project_key='fixture', writing_sources=['说明.md'], material_analysis=analysis('service'),
+        j.update(project_key='fixture', selected_card_id='spa', writing_sources=['说明.md'], material_analysis=analysis('service'),
                  writing_policy_revision='92', writing_policy_digest='b'*64, film_idea=self.idea,
                  continuity_asset_id='asset_shop', story95_references=dict(
                      cast={'顾客':'asset_a', '师傅':'asset_b'}, scene='asset_shop', limit=4))
@@ -122,6 +122,63 @@ class Idea96Tests(unittest.TestCase):
                            authorized_credits=300, authorization_source='synthetic-only', reason='三段及一次重出预算')
         report['story95'] = dict(mechanisms=['维修单揭露身份','师傅转为顾客'], store_shot=3, change_shot=9)
 
+    def test_market_dialogue_advisory_only(self):
+        """Operations sample, original lines re-timed for the segment speech budget."""
+        import quality91 as q
+        from test_quality91 import bind
+        j = self.job
+        j.pop('reversals')
+        j['writing_story'] = dict(synopsis='头转不回来，鱼贩却以为顾客在讲价')
+        j['film_idea'].update(trouble='脖子僵硬', escalation='摊主接连降价', cast='安哥、鱼贩、菜档老板、师傅、太太',
+                              scene='鱼档、店内', resolution='体验肩颈服务', twist='第二天恢复原价')
+        cast = j['story95_references']['cast'] = {n:f'asset_person{i}' for i,n in
+            enumerate(['安哥','鱼贩','菜档老板','师傅','太太'])}
+        j['story95_references']['limit'] = 5
+        groups = [
+            [('安哥','这条怎样卖？哎哟，脖子硬到……','歪头指鱼'),
+             ('鱼贩','今天一条鱼都还没卖出去，安哥，帮我开个张啦！','招呼安哥'),
+             ('鱼贩','便宜一点给你啦，拿回去煮，很新鲜的！','弯腰递鱼')],
+            [('鱼贩','这样还不满意啊？好啦，再减一点！','蹲低'),
+             ('菜档老板','安哥，我这边的菜也减，一起拿回去啦！','举菜'),
+             ('鱼贩','连这条我留着今晚吃的，也送给你啦！','塞鱼进篮')],
+            [('安哥','我头转不回来。','转头'),
+             ('鱼贩','不要不回来！好啦，再减给你！','挥手降价'),
+             ('师傅','','师傅轻按头部'), ('安哥','哎，现在这样转，舒服多了咯！','转头微笑')],
+            [('鱼贩','今天满意了？那就原价。','指价签'), ('太太','','太太把安哥的头轻轻推歪')]]
+        j['segments'] = []
+        for i, group in enumerate(groups):
+            names = sorted({n for n,_,_ in group} | {'安哥'})
+            clip = dict(location='鱼档' if i != 2 else '店内', appearing_cast=names,
+                        reference_asset_ids=[f'asset_frame{i}', *(cast[n] for n in names), 'asset_shop'],
+                        reference_roles=['first_frame'] + ['cast']*len(names) + ['scene'],
+                        dialogue=[], storyboard=[], duration_seconds=15, planned_seconds=15)
+            start = 0
+            for (speaker,line,action), end in zip(group, [[4,10,15],[5,10,15],[2,6,10,15],[7,15]][i]):
+                if line:
+                    clip['dialogue'].append(dict(speaker=speaker,text=line))
+                clip['storyboard'].append(dict(start_seconds=start,end_seconds=end,action=action,framing='中景',
+                    sound='现场声',dialogue_indexes=[len(clip['dialogue'])] if line else []))
+                start = end
+            j['segments'].append(clip)
+        self.save(j)
+        pending = self.script_only(2)
+        self.assertEqual(pending['step'], 6, pending.get('detail'))
+        j = w.read(self.path)
+        history = w.advance(self.path, 5)['story95_history']['report_template']
+        report = bind(j)['quality91_review']
+        report['checks'] = {k:dict(status='pass',evidence=['fixture '+k]) for k in q.checks(j)}
+        report['writing_checks']['standards']['budget'].update(video=240, reference_images=20, first_frames=40,
+            retries=0, authorized_credits=300, authorization_source='synthetic-only', reason='四段，不含重出')
+        history.update(source='synthetic-only', coverage='complete_project', reviewer='fixture-only', isolated=True,
+                       current=dict(cause='歪头', relationship='顾客与鱼贩', reversal='原价'))
+        for row in history['examples'].values():
+            for key, item in row.items():
+                item.update(same=False, reason='synthetic contrast: '+key)
+        report['story95_history'] = history
+        self.save(j)
+        self.assertEqual(w.advance(self.path, 6)['completed'], 6)
+        self.assertEqual(self.script_only(0)['status'], 'ready')
+
     def test_controlled_review_and_preflight(self):
         import quality91 as q
         from test_quality91 import bind
@@ -183,6 +240,7 @@ class Idea96Tests(unittest.TestCase):
         job['quality91_review'] = dict(reviewer='synthetic-only', independent_context=dict(isolated=True, sha256='d'*64))
         job['story_review'] = dict(context_sha256='e'*64)
         # Golden hashes computed with 8b3c1e2, not an assertion of review validity.
+        job['selected_card_id'] = 'card0'
         steps = [w.sha256(w.material(job, n)) for n in range(1, 7)]
         self.assertEqual(w.sha256([*steps, q.draft_sha256(job), w.story_receipt(job)]),
                          '819d461c61678d21add898c6730dc2abe823e1fc98bc2bed73d79239da40b875')

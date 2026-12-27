@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.96",
   "text_line_endings": "lf",
-  "revision": "f24682daede5a1f6b54de7610686cb1770e07d455e9ca1b3dcfe88ded7b2c7b1",
+  "revision": "e6fc1637dbe94a80b2472c396ea693ec7e2d7e1b5497be5dc68bed5df9e86929",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "376daed6f9a499a78d99d92ac970148dfa079de907221c99ee26347da9ff4ba1"
+      "sha256": "3856e0c417d2c5e68600beadf2781bce9569660d150b82e5452a398361f1eb84"
     },
     {
       "path": "AUTOMATION.md",
@@ -29,7 +29,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "d56ca4b1daa18177a380fdfa1d3453ac00baa4dfc10864f4104cb017fd4360fb"
+      "sha256": "385740c7920810b4017f29e56575fd73e27274818a904bbe0e9909b9ad3583a4"
     },
     {
       "path": "SPARSE_DELIVERY.md",
@@ -73,7 +73,7 @@
     },
     {
       "path": "creative_review.py",
-      "sha256": "9b56b7caeb8385fd4e9bfc0f6f469eeb1722670ddbdcdf1dfd293fdc7ef28a1b"
+      "sha256": "0b31da04855deefb886044ebdf6e0dcb71dda143759660028628ab1c3b7832f3"
     },
     {
       "path": "day_preparation.py",
@@ -133,7 +133,7 @@
     },
     {
       "path": "film_recovery.py",
-      "sha256": "e7b525e99f56826cd25e25cb04410c74f07d4b3862629e5ddb6db725a8edd0fe"
+      "sha256": "94deef783a2948e14481ea21fb10691878e8ccee7b589971cb7757edaa3dc937"
     },
     {
       "path": "film_review_audit.py",
@@ -144,12 +144,16 @@
       "sha256": "d22a28789b8c7b15f1c7ae4f5a99a6a9b0d587a99853a8115f478f01433571fd"
     },
     {
+      "path": "film_sync.py",
+      "sha256": "76fc7dde31000597493e5f2b2229c99cac09dd7ef49c449639adbe5edd4b9629"
+    },
+    {
       "path": "film_worklist.py",
       "sha256": "79438e05253e37b371d9bb234ece229c437a8e0449af51e3e2d445f403fd5e9b"
     },
     {
       "path": "film_writing.py",
-      "sha256": "aac2c2612ed57210e52d7924ed056f6e026a200bf5c2c4565420f050b79c6f3a"
+      "sha256": "b9ed04321735f00e28f69fcbe95277eb291ee21f5e7573c663a0826c4303c346"
     },
     {
       "path": "frame_sync.py",
@@ -325,7 +329,7 @@
     },
     {
       "path": "quality91.py",
-      "sha256": "5aabcaa8de67bf1dadeeac92a0a8611969c415d99530c16cdabe51703a53b95c"
+      "sha256": "bf7b4015a6c0c4b04dc971e88d6361e20b338ee345d08a03448616fc1900408c"
     },
     {
       "path": "quality_policy.py",
@@ -337,7 +341,7 @@
     },
     {
       "path": "render/assemble.py",
-      "sha256": "e11058a216c148266554be54e05cbe03bc963f0b6b0f57e5e6b2e4c2596b3e2e"
+      "sha256": "9b2e9145a0385d2c97c99853559529a9d198573650e9870345184a36565676db"
     },
     {
       "path": "render/captions.py",
@@ -345,11 +349,11 @@
     },
     {
       "path": "render/check.py",
-      "sha256": "9422443936ae70cdbdbad812cdfc6af350f95e361ac71eceef8782573efe2e5d"
+      "sha256": "5eb47c8704c3a49c964650febeac5b3915109a8987ba07b4c7e231a44035e801"
     },
     {
       "path": "render/check_quality91.py",
-      "sha256": "47ca7c5d8a4d855edcac9a6e0532d25b138bbbcd8adf87008de388d5415ade0e"
+      "sha256": "9290b58e290e3469ab1c2b47a4fc8e5ff1c7af3b7c3e4467c764300787d2cc6d"
     },
     {
       "path": "render/hyperframes/vertical-slideshow/assets/images/slide1.jpg",
@@ -577,7 +581,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "b54de7d2c72852ba14211f2e23571a60a33b49d0670e0409e91c2ed678eb678a"
+      "sha256": "ff52f250d42db402f36b6e5a5c49582d68aa0bd9103b6f69a3afba40ed270948"
     },
     {
       "path": "skills/produce/event-promo.md",
@@ -617,15 +621,15 @@
     },
     {
       "path": "store_storyboard.py",
-      "sha256": "5508f75696e2af470e9786007e75c9ff10d448c8cef7f057920379f9b192f196"
+      "sha256": "500a255cc0215becfe7fa18f486dfcfdd3d29db8f3cfd1222312486e2a41215e"
     },
     {
       "path": "story95.py",
-      "sha256": "e0fc21e31c1278fd93cc493627fd4c41b32beca0452d286b3793424eab948269"
+      "sha256": "f8d753d82463e488e8acb3f73eadc21e20110e28d968ae448b3577b04cd0bc9e"
     },
     {
       "path": "story_plan.py",
-      "sha256": "9969f087b94dab7db1d0aadfa1abb90df9d956bbc1c8af97bc4358ae8835185f"
+      "sha256": "f24174c8c4b0e02a4fe6b6e1ccb6ae547679a87ae5b726cf7021c3e237699668"
     },
     {
       "path": "test_asr_recovery91.py",
@@ -673,7 +677,7 @@
     },
     {
       "path": "test_film_events.py",
-      "sha256": "d9926ab6c1066f0b5f8d8840d5dc2c707792fe66ad33bf6b0e34a7577f498211"
+      "sha256": "2e2720d76d8c17e96ca84ca13c9b04f1512806599b181fddf70919ec522e54f2"
     },
     {
       "path": "test_film_handoff.py",
@@ -681,7 +685,7 @@
     },
     {
       "path": "test_film_idea96.py",
-      "sha256": "3178b3ad97ccb5d5464acca63155ec2d4a68f1b3685d796057c20529479aff8c"
+      "sha256": "02b680e994c1eb072fb9f26d26af20eb7dc9fcaa22608b2787d2c86aee48af14"
     },
     {
       "path": "test_film_index.py",
@@ -708,6 +712,10 @@
       "sha256": "ebac8176f3d61f1cff2962c005105b0902226a5ecf0e2ebd89992ddc5b0e088d"
     },
     {
+      "path": "test_film_sync.py",
+      "sha256": "f0317442c3bdb1061481e02a3f3dd08743ce4751fb37baa60ce6e32e17d23358"
+    },
+    {
       "path": "test_film_worklist.py",
       "sha256": "cf6c0cedb4e24ae6695f942469b5380629ea2f2fdcdb3e2bb2cc729363602af8"
     },
@@ -725,7 +733,7 @@
     },
     {
       "path": "test_low_usage95.py",
-      "sha256": "0d4c8a87060a9938bdad0f06c4b8c07249a561e266ec734d72de40a9cd97fd54"
+      "sha256": "f1842f9f9c131234a8e95ec211740f6202a5c408292e88179ee2cbab3561d5bc"
     },
     {
       "path": "test_music_brand.py",
@@ -753,15 +761,15 @@
     },
     {
       "path": "test_quality90.py",
-      "sha256": "3d8dc796e7d1756c6e646d8f7483c28bc4e8fdf56d08e976b8f812ecc772fd8c"
+      "sha256": "2ff2fb49005c027981e51fa91505fd18b60939608fd3eb487952ae1f3b8c9197"
     },
     {
       "path": "test_quality91.py",
-      "sha256": "595657a2c014d2af883631cb8aa7ffe71c1d136a26c5607cea4f67ed785d1eeb"
+      "sha256": "e2398ddf83fcd7cf63f1694c82f2784751dbf807782034fda09b82808916dfb5"
     },
     {
       "path": "test_quality91_media.py",
-      "sha256": "a2efd69326c53c1a00d4ee5e544bdc31559a9760d62f75b9b7c12837cccd1d1e"
+      "sha256": "98952776f728685216cedecc3965f2deb84892fcb94948be5643ec43aee70a4f"
     },
     {
       "path": "test_render_pipeline.py",
@@ -805,7 +813,7 @@
     },
     {
       "path": "test_store_film.py",
-      "sha256": "9338e2bb7bc4ee9e6d08c2ab3b7066386718da6ee506b1b5ec26a9745762f4f2"
+      "sha256": "5a77146b011bacbbf5a2aff176718f9eb274d3234207560e467b91ae790fb0d9"
     },
     {
       "path": "test_store_storyboard.py",
@@ -813,7 +821,7 @@
     },
     {
       "path": "test_story95.py",
-      "sha256": "e9450f6a2859d66e090b63d3659e2633c5e632297fb089384dd6af3771d354d3"
+      "sha256": "28339e5251ad58cc66661c69c3a117f774153fe9562a9095833a74b5b7e8401c"
     },
     {
       "path": "test_subtitle_layout.py",
@@ -837,11 +845,11 @@
     },
     {
       "path": "test_writing93_local.py",
-      "sha256": "b4a6229127ccf7bf8661cf67e3515f76dc8aa44e1e3be0aad73894360b46b749"
+      "sha256": "f0e223cb2a168ccd602a228774286d69c3a9bf7f5dd0aa89960d0d589ec52987"
     },
     {
       "path": "toolkit.py",
-      "sha256": "9997103e64e18581929c49e0a4d9193530e9fe745f9f6ba6f352cb171bd127fe"
+      "sha256": "4567d0b2e211464c01b6febd590ef0dc730398c1cfc9d3286503612f750b81e0"
     },
     {
       "path": "update.py",
@@ -853,7 +861,7 @@
     },
     {
       "path": "workflow/materials.md",
-      "sha256": "7538f394ce1ed7d699e09bcdd620cc6849f0965b1f19bac5e86c18d9278b5c83"
+      "sha256": "1aaadbcb5645fc54e52a8efcc6cb6aaebc88a0a3856e4fc12854b88a2c2192f5"
     },
     {
       "path": "workflow/production.md",
@@ -877,7 +885,7 @@
     },
     {
       "path": "workflow/story96.md",
-      "sha256": "e4c0681d396039f5e5936fd264d381f38b1f92e095315117b292b672c8b00092"
+      "sha256": "0cd5473377988043031659b78433dc9a34164c66f5a4cb5f80527412a1f47371"
     },
     {
       "path": "workflow/styles96.md",
@@ -885,11 +893,11 @@
     },
     {
       "path": "workflow/writing.md",
-      "sha256": "6a51cdc6dc86c4ed6cbe87fd1a7aca2b6dabf39deb130704b6160a8090954362"
+      "sha256": "100e60050d656d92b4ac55b33eef1fb2db5760579a179b4b5a7643a09a4a1d00"
     },
     {
       "path": "workflow/writing93.md",
-      "sha256": "fe776c8c5c4ab23799df5a56de7d005d9d72a75877417709c2260f709efe2ad0"
+      "sha256": "960a20695e15a3cd2071f1171ea882f0120170f542b7b94bf6456faf7dd1b6ea"
     },
     {
       "path": "workspace_launcher.py",
@@ -901,7 +909,7 @@
     },
     {
       "path": "writing_refs96.py",
-      "sha256": "549a49abdee2286d661c8eab2ff8c6b9e392ea0f9c0e305489e38a249d9c2f50"
+      "sha256": "c31d5f5e9026ba2756994b6b2644d301f966e31d458af8240569420e352ec06a"
     }
   ]
 }

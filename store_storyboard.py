@@ -185,7 +185,7 @@ def validate_segment(clip, segment, language, duration=15, *, experimental=False
                 or not isinstance(ids, list) or any(type(x) is not int for x in ids)
                 or ids != list(range(next_line, next_line + len(ids)))
                 or next_line + len(ids) > len(lines) + 1
-                or (segment == index == 1 and not ids)):
+                or (not flexible and segment == index == 1 and not ids)):
             _error('storyboard', segment, index)
         next_line += len(ids)
         cursor = end
@@ -273,9 +273,10 @@ def validate_film(clips, language, reversals, *, experimental=False):
                 last_dialogue_shot = total
     if new and source_seconds > 75:
         _error('duration')
-    if new and len({c.get('location', '').strip().casefold() for c in clips if isinstance(c.get('location'), str)}) > 3:
-        _error('locations')
-    if len(cast) < 2 or new and len(cast) > 4:
+    if current and not experimental:
+        # Narrative annotations are not part of the media or billing contract.
+        return
+    if len(cast) < 2:
         _error('cast')
     if experimental:
         validate_overlays(clips, duration=10)

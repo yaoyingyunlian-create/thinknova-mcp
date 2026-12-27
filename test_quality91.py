@@ -105,16 +105,66 @@ class Quality91Tests(unittest.TestCase):
                 with self.subTest(mode=mode, five=five):
                     self.assertEqual(q.review_status(draft(mode, five))['status'], 'ready')
 
-    def test_11_checks_and_every_failure_attempt(self):
+    def test_saved_checklist_only_hard_failures_block(self):
         self.assertEqual(len(q.CHECKS), 11)
         for key in q.CHECKS:
             for attempt, expected in ((0, 'revise_once'), (1, 'stop_quote')):
                 job = draft()
                 job['quality91_review']['checks'][key]['status'] = 'fail'
                 job['quality91_review']['attempt'] = attempt
-                self.assertEqual(q.review_status(job)['next_action'], expected)
+                hard = key in ('single_selling_card', 'factual_integrity')
+                self.assertEqual(q.review_status(job)['next_action'], expected if hard else 'quote_same_draft')
             job['quality91_review']['checks'][key]['status'] = 'unknown'
-            self.assertEqual(q.review_status(job)['next_action'], 'review_required')
+            self.assertEqual(q.review_status(job)['next_action'], 'review_required' if hard else 'quote_same_draft')
+
+    def test_story_checks_optional_for_saved_and_current_drafts(self):
+        for revision in ('93', '94', '95', '96'):
+            with self.subTest(revision=revision):
+                job = draft('genre')
+                job.update(writing_policy_revision='92', writing_checks_revision='93')
+                if revision != '93':
+                    job['writing_review_revision'] = revision
+                if revision == '96':
+                    job.pop('reversals')
+                    board = job['segments'][0]['storyboard']
+                    board[0]['start_seconds'] = 1
+                    board.insert(0, dict(board[0], start_seconds=0, end_seconds=1, dialogue_indexes=[]))
+                else:
+                    job['reversals'] = [dict(shot=i, result='旧稿') for i in range(1, 5)]
+                for segment in job['segments']:
+                    for line in segment['dialogue']:
+                        if line['speaker'] == '顾客':
+                            line['speaker'] = '学徒'
+                job['segments'][-1]['dialogue'][-1]['text'] = '明天见。'
+                report = bind(job)['quality91_review']
+                report['action_evidence']['closing_lines'] = []
+                for key in q.checks(job):
+                    if key not in ('single_selling_card', 'factual_integrity'):
+                        report['checks'][key] = dict(status='fail', evidence=['未安排反转'])
+                report['attempt'] = 1
+                proof = report['writing_checks'] = dict(draft_sha256=report['draft_sha256'])
+                if revision == '96':
+                    budget = dict(video=180, reference_images=10, first_frames=0, retries=0,
+                                  authorized_credits=190, authorization_source='fixture#1', reason='按三段及参考图核价')
+                    proof['standards'] = dict(budget=budget)
+                before = copy.deepcopy(job)
+                result = q.review_status(job)
+                self.assertEqual(result['status'], 'ready', result)
+                self.assertNotIn('writing_fixes', result)
+                self.assertEqual(job, before)
+                report['checks'] = {key: report['checks'][key] for key in q.required_checks(job)}
+                self.assertEqual(q.review_status(job)['status'], 'ready')
+                if revision == '96':
+                    budget['authorized_credits'] = 189
+                    self.assertEqual(q.review_status(job)['error'], 'BUDGET_CONFIRMATION_REQUIRED')
+                    budget['authorized_credits'] = 190
+                    budget['video'] = True
+                    self.assertEqual(q.review_status(job)['status'], 'blocked')
+                    proof.pop('standards')
+                    self.assertEqual(q.review_status(job)['status'], 'blocked')
+                    job['segments'][0]['dialogue'][0]['text'] = '鞋' * 100
+                    with self.assertRaisesRegex(ValueError, 'CAPACITY'):
+                        q.check_structure(job)
 
     def test_no_identity_claim_and_context_missing_is_pending(self):
         job = draft()
@@ -158,13 +208,14 @@ class Quality91Tests(unittest.TestCase):
             (lambda j: j['segments'][0].update(duration_seconds=10), 'DURATION_INVALID'),
             (lambda j: j['segments'][0]['dialogue'].pop(), 'DIALOGUE_INVALID'),
             (lambda j: j['segments'][0]['storyboard'].pop(), 'SHOTS_INVALID'),
-            (lambda j: j['segments'][1].update(location='place0'), 'LOCATIONS_INVALID'),
+            (lambda j: j['segments'][1].update(location=''), 'LOCATIONS_INVALID'),
             (lambda j: j['segments'][0]['storyboard'][1].update(start_seconds=5), 'INVALID')):
             job = draft()
             mutate(job)
             with self.assertRaisesRegex(ValueError, code):
                 q.review_status(bind(job))
         job = draft()
+        job['segments'][1]['location'] = 'place0'
         job['segments'][0]['dialogue'][0]['text'] = '拍照角度怎么选？'
         self.assertEqual(q.review_status(bind(job))['status'], 'ready')
 
@@ -450,6 +501,8 @@ class Quality91Tests(unittest.TestCase):
             self.assertTrue((root / 'quality91-preflight.json').is_file())
             job['quality91_review']['checks']['spoken_instructions']['status'] = 'fail'
             job['quality91_review']['attempt'] = 1
+            preflight_store_script(job, {}, root, {})
+            job['quality91_review']['checks']['factual_integrity']['status'] = 'fail'
             with self.assertRaisesRegex(RuntimeError, 'stop_quote'):
                 preflight_store_script(job, {}, root, {})
             # Existing paid work remains recoverable.

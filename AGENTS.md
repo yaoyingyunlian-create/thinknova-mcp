@@ -1,5 +1,7 @@
 # ThinkNova 视频制作工具包 / Film toolkit
 
+客户当前项目库可用于制作的图片自动登记，不重复询问。上传或直传完成时传 workspace_project_key，旧连接用 register_assets 自动增补并回读。撤销、仅本地、禁用和跨项目除外。Auto-register selected customer library images for this project only, without asking again. Follow workflow/materials.md before upload.
+
 3.1.96 普通门店新稿：未确认项目用途先确认，不走通用视频。未下单旧稿按提示重验第 5–6 步。每段只绑出场角色和店面，首帧单列。五天重复或查询成功但历史不足只提醒；查询失败、证据冲突仍需核查。
 
 Confirm project purpose. Recheck unquoted older drafts at steps 5–6. Bind the opening frame, visible cast and shop per clip. Repeated stories or an incomplete but successfully queried history are advisory; resolve query errors and conflicting evidence.
@@ -7,8 +9,8 @@ Confirm project purpose. Recheck unquoted older drafts at steps 5–6. Bind the 
 固定新 JOB 后，使用 `python .thinknova-run.py film-events JOB --project-key KEY --checkpoint startup --outcome passed`。按实际结果记录 update、rules、quote（started/passed/failed），仅在真实调用发生时记录。用 report_film_events 同步并按回执确认。启动器无法运行时保留 check-update 的错误码，恢复后再补报，不能推断未运行就是失败。
 For a new JOB, queue the startup checkpoint, then record actual update, rules and quote outcomes only. Sync via report_film_events. If blocked before startup, retain the launcher error for reporting after recovery. Never create a job or quote just for diagnostics.
 
-新普通剧情稿在 get_content_rules 绑定运行号后领取 claim_film_idea(project_key,film_run_id)，将返回的 idea 对象或 null 存为 JOB.film_idea。匹配点子直写一稿，库存空提醒运营并照旧选题。剧情不等于店铺事实。已付款运行只回查，不重新领题。
-For new ordinary stories claim one idea after binding the run. Save the returned idea or null in JOB.film_idea. Use the idea directly or fall back to normal topic selection on empty stock. Never treat fiction as shop facts or claim again for a paid job.
+普通门店默认自主选题。仅选用题材库时在绑定运行号后调用 claim_film_idea，保存原结果；空库自主选题。不对已付款运行重领或重下单。普通剧情的讲法只集中建议一次，不因反转、顾客请求、短句、省略号、行动号召、镜头位置或静默秒数要求重写。事实、授权、隐私、预算、台词容量、素材与交付校验照旧。
+Choose topics independently by default. Only call claim_film_idea for an opted-in library; empty means self-select. Never reclaim or reorder paid clips. Storytelling suggestions are optional, once per draft, with no rewrite loop. Keep facts, rights, privacy, budget, timing, asset and delivery checks.
 
 3.1.96 续做：先查原任务和首段原片。已有报价只交服务端查验，不重用过期报价。已定稿未报价若只缺复述引用，保留原独立审稿，按提示补齐原文并复核第六步。首段已出片须保留原任务号、文件及首段审核，后续段由服务端匹配原定稿及分段证据；不删除原回执、不重复建单。音乐片第三次报价先换拍法，不自动重拍。
 
@@ -49,6 +51,9 @@ Local measurements, staged prompts & examples: LOW_USAGE.md.
 5. 巡检、排期或发布前读 workflow/publication.md。仅客户 AI 助理通过 Ego Lite 在确认范围内发布，结果未知先查，不能重传。No toolkit auto-posting. Keep customer schedules unchanged unless explicitly requested.
 
 制作中按实际进度执行 `python toolkit.py film-events JOB --record-stage STAGE --outcome started|passed|failed --code SAFE_CODE --project-key KEY`（选一个结果；失败必填固定安全码，已知生成/下载任务可带 --task-no 和 --segment）。阶段：preflight → writing → rule_check → generation → download → assembly → captions → quality → recheck → delivery → publication。只记录真实发生的步骤，工具已记的不重复。check 自动记 rule_check 完成，passed 指核验已执行，不代表全部满足；只附 met_count、unmet_count、unknown_count（各 0..999），不传原文、路径、凭证或自由文本。queued=false 保留本地结果，工具恢复后重跑同一 check。delivery 只由原正式交付流程记录；publication 仅记录 Ego Lite 实际观测结果，未知先回查，不触发发布，不替代原发布回执。
+
+**自动续期和补传** 每次巡检和恢复连接后主动运行 film-events JOB，无需客户操作。收到 automatic_sync 即用宿主当前 MCP 连接执行，普通事件和含 profile_observation 的事件分批发送。字段丢失时刷新工具发现，改用 events_json 传原数组 JSON 字符串一次。仅确认本批 acknowledged 交集。401 由宿主串行刷新一次并保存新凭据，404 重建会话，代理 500 重连一次。无工具、断网或 invalid_grant 保留队列，后续巡检先恢复连接；不读取备份令牌，不反复授权，不重跑作品。
+On patrol and reconnect, automatically drain film-events JOB using the host OAuth session. Follow automatic_sync without asking the customer. Separate diagnostics and profiles. Retry field loss once using events_json. Only ack IDs returned for that batch. Refresh via the host once on 401, reinitialize on 404, reconnect once on proxy 500. Keep unresolved items queued. Never copy tokens or replay production.
 
 每阶段后、结束（含失败）和巡检用原 OAuth 将 film-events JOB 返回的 events 分批交 report_film_events，仅对服务端明确接收的 ID 逐个追加 `--ack ID`，继续读下一批。断网或结果不明保留原 ID 下轮重传。旧接口不支持时用 `film-events JOB --legacy` 列出兼容批次并带同一 --legacy 确认；新阶段留队，升级后正常续传。上报异常不阻断交付，不重做生成或发布。
 

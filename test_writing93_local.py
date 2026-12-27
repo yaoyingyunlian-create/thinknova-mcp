@@ -152,15 +152,8 @@ class Writing93Tests(unittest.TestCase):
         self.assertEqual(read(self.path), self.job)
 
     def test_four_checks(self):
-        for patch, hint in [(dict(customer_speaker='师傅'), '顾客'), (dict(usage_shot=2), '实际使用'),
-                            (dict(closing_action='预约'), '行动'), (dict(lines=[]), '完整性')]:
-            job = copy.deepcopy(self.job)
-            job['quality91_review']['writing_checks'].update(patch)
-            self.assertIn(hint, str(q.review_status(job)['missing_fields']))
-        self.proof['lines'][0][1].update(complete=False, short_reason='')
-        errors = str(q.review_status(self.job))
-        self.assertIn('segments[0].dialogue[1]', errors)
-        self.assertIn('short_reason', errors)
+        self.proof.update(customer_speaker='师傅', usage_shot=2, closing_action='预约', lines=[])
+        self.assertEqual(q.review_status(self.job)['status'], 'ready')
 
     def test_review94_binding_and_legacy(self):
         job = copy.deepcopy(self.job)
@@ -196,10 +189,7 @@ class Writing93Tests(unittest.TestCase):
         self.proof['lines'][1][1]['reason'] = ''
         self.rebind()
         result = q.preflight(self.job, completing_review=True)
-        self.assertEqual(result['error'], 'FILM_QUALITY_REVIEW_FAILED')
-        for hint in ('segments[0].dialogue[0]', 'segments[0].location', 'segments[1].dialogue[1]',
-                     'usage_object', 'usage_result', 'closing_destination'):
-            self.assertIn(hint, str(result['writing_fixes']))
+        self.assertEqual(result['status'], 'ready')
 
     def test_review94_dangling_despite_complete(self):
         item = self.proof['lines'][0][0]
@@ -207,9 +197,7 @@ class Writing93Tests(unittest.TestCase):
         self.job['segments'][0]['dialogue'][0]['text'] = item['text']
         self.rebind()
         result = q.review_status(self.job)
-        self.assertEqual(result['error'], 'FILM_QUALITY_REVIEW_FAILED')
-        self.assertEqual(result['missing_fields'], [])
-        self.assertIn('segments[0].dialogue[0]', str(result['writing_fixes']))
+        self.assertEqual(result['status'], 'ready')
 
     def test_review94_home_is_not_a_visit(self):
         clip = self.job['segments'][0]
@@ -219,18 +207,12 @@ class Writing93Tests(unittest.TestCase):
         self.proof['lines'][0][2].update(text=self.proof['customer_request'], reason='主人解释自己在擦狗爪')
         self.rebind()
         result = q.review_status(self.job)
-        self.assertEqual(result['error'], 'FILM_QUALITY_REVIEW_FAILED')
-        self.assertIn('segments[0].location', str(result['writing_fixes']))
+        self.assertEqual(result['status'], 'ready')
 
     def test_review94_buyer_status_and_missing_shot(self):
-        self.proof['customer_is_buyer'] = None
-        self.assertEqual(q.review_status(self.job)['error'], 'FILM_QUALITY_REVIEW_REQUIRED')
-        self.proof.update(customer_is_buyer=False, customer_reason='说话人其实是来送货的供应商')
-        self.assertEqual(q.review_status(self.job)['error'], 'FILM_QUALITY_REVIEW_FAILED')
-        self.job['segments'][0]['storyboard'].pop(2)
-        missing = []
-        q.check_writing_evidence(self.job, self.job['quality91_review'], missing)
-        self.assertIn('customer_interaction', str(missing))
+        for buyer in (None, False):
+            self.proof.update(customer_is_buyer=buyer, customer_interaction=None)
+            self.assertEqual(q.review_status(self.job)['status'], 'ready')
 
     def test_review94_english_and_named_speaker(self):
         self.job['speech_language'] = 'en'
@@ -246,13 +228,14 @@ class Writing93Tests(unittest.TestCase):
         self.rebind()
         self.assertEqual(q.review_status(self.job)['status'], 'ready')
         item.update(complete=False, reason='The intended request is unclear in this context.')
-        self.assertEqual(q.review_status(self.job)['error'], 'FILM_QUALITY_REVIEW_FAILED')
+        self.assertEqual(q.review_status(self.job)['status'], 'ready')
 
     def test_review94_missing_vs_rejected(self):
         self.proof['lines'][0][0]['reason'] = ''
-        self.assertEqual(q.review_status(self.job)['error'], 'FILM_QUALITY_REVIEW_REQUIRED')
         report = self.job['quality91_review']
-        report['checks']['customer_speaks'] = dict(status='fail', evidence=['segments[0].dialogue[2]: 无消费行为'])
+        report['checks']['customer_speaks'] = dict(status='fail', evidence=['无消费行为'])
+        self.assertEqual(q.review_status(self.job)['status'], 'ready')
+        report['checks']['factual_integrity'] = dict(status='fail', evidence=['未确认事实'])
         self.save(self.job)
         for _ in range(2):
             with self.assertRaisesRegex(ValueError, 'WRITING_REVIEW_FAILED: revise once'):
@@ -261,8 +244,7 @@ class Writing93Tests(unittest.TestCase):
         from film_recovery import pending_events
         failed = [e for e in pending_events(self.path) if e['code'] == 'FILM_QUALITY_REVIEW_FAILED']
         self.assertEqual(len(failed), 1)
-        self.assertIn('customer_speaks', [x['clause'] for x in failed[0]['failure_detail']['issues']])
-        self.assertNotIn('无消费行为', str(failed))
+        self.assertNotIn('未确认事实', str(failed))
         report['attempt'] = 1
         self.assertEqual(q.review_status(self.job)['next_action'], 'stop_quote')
         self.job['segments'][0]['location'] += '旁'
@@ -394,13 +376,11 @@ class Writing93Tests(unittest.TestCase):
             q.check_structure(dict(job, segments=clips + clips[:1]))
         for i in range(4):
             clips[i]['location'] = str(i)
-        with self.assertRaisesRegex(ValueError, 'LOCATIONS'):
-            q.check_structure(job)
+        q.check_structure(job)
         for i in range(4):
             clips[i]['location'] = '店内柜台'
             clips[i]['dialogue'][0]['speaker'] = str(i)
-        with self.assertRaisesRegex(ValueError, 'CAST'):
-            q.check_structure(job)
+        q.check_structure(job)
 
     def review_case(self, revision):
         self.legacy_writer.stop()
@@ -488,7 +468,7 @@ class Writing93Tests(unittest.TestCase):
             standards['budget'] = budget
             for key in set(standards) - set(q.CHECKS95):
                 value = standards.pop(key)
-                self.assertNotEqual(q.review_status(job)['status'], 'ready', key)
+                self.assertEqual(q.review_status(job)['status'], 'blocked' if key == 'budget' else 'ready', key)
                 standards[key] = value
         result = q.review_status(job)
         self.assertEqual(result['status'], 'ready', result.get('missing_fields'))
@@ -520,9 +500,26 @@ class Writing93Tests(unittest.TestCase):
             current['story95'] = dict(mechanisms=['物品拟人','身份揭示'], store_shot=1, change_shot=2,
                                       area='河西', area_source='fixture')
             current['checks'].update({k:dict(status='pass', evidence=['fixture evidence '+k]) for k in story95.SEMANTICS})
+            current['checks']['customer_speaks'] = dict(status='fail', evidence=['fixture optional'])
         current['writing_checks'] = dict(proof, draft_sha256=current['draft_sha256'])
         self.save(actual)
-        advance(self.path, 6)
+        if revision == '96':
+            out = {}
+            self.assertIsNone(prepare(self.path, advice=out))
+            advice = out['creative_advice']
+            self.assertIn('customer_speaks', advice['checks'])
+            self.assertFalse(advice['rewrite_required'])
+            self.assertIn('history_unverified', [w.get('code') for w in advice['history']])
+            self.assertNotIn('creative_advice', read(self.path))
+            before = self.path.read_bytes()
+            for step in (None, 6):
+                result = advance(self.path, step)
+                self.assertNotIn('creative_advice', result)
+                self.assertNotIn('warnings', result['story_history'])
+                self.assertNotIn('warnings', result['writing_summary'])
+            self.assertEqual(self.path.read_bytes(), before)
+        else:
+            advance(self.path, 6)
         fields = q.quote_fields(read(self.path), job['film_run_id'])
         if revision == '96':
             from writing_evidence import record_summary, segment_digest
@@ -543,6 +540,14 @@ class Writing93Tests(unittest.TestCase):
                             dict(continuity_asset_id='asset_changed')):
                 self.assertNotEqual(receipt['segments'][0], segment_digest(dict(fields[0], **changed), bind_board=True))
         if revision == '96':
+            from film_writing import has_reader_quotes
+            without_blind = copy.deepcopy(read(self.path))
+            del without_blind['quality91_review']['writing_checks']['standards']['blind_retelling']
+            self.assertTrue(has_reader_quotes(without_blind))
+            self.assertEqual(q.review_status(without_blind)['status'], 'ready')
+            without_blind['quality91_review']['independent_context']['sha256'] = '0'*64
+            self.assertFalse(has_reader_quotes(without_blind))
+            self.assertEqual(q.review_status(without_blind)['status'], 'blocked')
             self.check_continuation(read(self.path), fields)
             self.check_upgrade94(read(self.path), fields)
             self.check_legacy96(read(self.path))
@@ -555,14 +560,14 @@ class Writing93Tests(unittest.TestCase):
         self.assertEqual(len(q.CHECKS95), 10)
         for key in q.CHECKS95:
             value = standards.pop(key)
-            self.assertNotEqual(q.review_status(job)['status'], 'ready', key)
+            self.assertEqual(q.review_status(job)['status'], 'ready', key)
             standards[key] = value
         standards['service_steps'].update(shots=[1,3], actions=[shots[i]['action'] for i in (0,2)])
-        self.assertEqual(q.review_status(job)['error'], 'FILM_QUALITY_REVIEW_FAILED')
+        self.assertEqual(q.review_status(job)['status'], 'ready')
         standards['service_steps'].update(shots=[1], actions=[shots[0]['action']])
         shots[-2]['end_seconds'] = shots[-1]['start_seconds'] = 13
         self.rebind()
-        self.assertEqual(q.review_status(job)['error'], 'FILM_QUALITY_REVIEW_FAILED')
+        self.assertEqual(q.review_status(job)['status'], 'ready')
 
     def check_continuation(self, job, fields):
         from film_writing import route
@@ -615,8 +620,7 @@ class Writing93Tests(unittest.TestCase):
         job['story_receipt'] = story_receipt(job)
         job['writing_steps'][5] = q.sha256(material(job, 6))
         pending = q.review_status(job)
-        self.assertEqual(pending['next_action'], 'supplement_blind_retelling_source_quotes_then_step_6')
-        self.assertEqual(len(pending['missing_fields']), 1)
+        self.assertEqual(pending['status'], 'ready')
         corrected = copy.deepcopy(job)
         corrected['quality91_review']['writing_checks']['standards']['blind_retelling']['source_quotes'] = quotes
         self.assertEqual(completed(corrected), 5)
@@ -681,14 +685,11 @@ class Writing93Tests(unittest.TestCase):
         self.assertEqual(q.review_status(job)['status'], 'ready')
         self.assertEqual(job, before)
         for key in q.refs96.SEMANTICS:
-            check = report['checks'][key]
-            check['status'] = 'unknown'
-            self.assertEqual(q.review_status(job)['status'], 'blocked')
-            check['status'] = 'fail'
-            self.assertEqual(q.review_status(job)['next_action'], 'revise_once')
-            check['status'] = 'pass'
+            for status in ('unknown', 'fail', 'pass'):
+                report['checks'][key]['status'] = status
+                self.assertEqual(q.review_status(job)['status'], 'ready')
         proof['usage_action'] = '仅摆在角落'
-        self.assertEqual(q.review_status(job)['status'], 'blocked')
+        self.assertEqual(q.review_status(job)['status'], 'ready')
         del proof['usage_action']
         last = job['segments'][-1]
         last['dialogue'][-1]['text'] = '我先私信淡滨尼松间头疗，约下班后来做头疗'
@@ -705,20 +706,12 @@ class Writing93Tests(unittest.TestCase):
         bind_current()
         self.assertEqual(q.review_status(job)['status'], 'ready')
         proof['closing_action'] = '松间头疗'
-        self.assertEqual(q.review_status(job)['status'], 'blocked')
-        proof['closing_action'] = '私信'
+        self.assertEqual(q.review_status(job)['status'], 'ready')
         last['dialogue'][1]['text'] = job['segments'][0]['dialogue'][1]['text'] + '！'
         bind_current()
-        result = q.review_status(job)
-        self.assertEqual(result['next_action'], 'revise_once')
-        self.assertIn('重复对白', str(result['writing_fixes']))
+        self.assertEqual(q.review_status(job)['status'], 'ready')
         report['writing_checks'] = {}
-        result = q.review_status(job)
-        self.assertGreater(result['issue_group_count'], 5)
-        self.assertEqual(result['remaining_issue_group_count'], result['issue_group_count'] - 5)
-        self.assertEqual(len(result['repair_examples']), 5)
-        self.assertTrue(all(result['repair_examples'].values()))
-        self.assertLessEqual(len(result['missing_fields']) + len(result['writing_fixes']), 5)
+        self.assertEqual(q.review_status(job)['status'], 'blocked')
 
     def check_new_guards(self, original):
         job = copy.deepcopy(original)
@@ -729,11 +722,11 @@ class Writing93Tests(unittest.TestCase):
         for key, reason in [('real_world_causality', '现实因果不成立'), ('visible_usage_result', 'No visible result')]:
             check = report['checks'][key]
             check['reason'] = reason
-            self.assertEqual(q.review_status(job)['next_action'], 'review_required')
+            self.assertEqual(q.review_status(job)['status'], 'ready')
             del check['reason']
         quotes = standards['blind_retelling']['source_quotes']
         quotes.reverse()
-        self.assertNotEqual(q.review_status(job)['status'], 'ready')
+        self.assertEqual(q.review_status(job)['status'], 'ready')
         quotes.reverse()
         last = job['segments'][-1]['dialogue'][-1]
         name = job['shop_profile']['name']
@@ -744,7 +737,7 @@ class Writing93Tests(unittest.TestCase):
         standards['closing_service_place_time']['line'] = closing
         standards['resolved_without_repeating_trouble']['after_lines'][-1] = closing
         job['film_form'] = 'shop'
-        for overlay, expected in [([], 'blocked'), (['错误店名'], 'blocked'), ([name], 'ready')]:
+        for overlay, expected in [([], 'ready'), (['错误店名'], 'blocked'), ([name], 'ready')]:
             job['closing_overlay'] = overlay
             proof['draft_sha256'] = report['draft_sha256'] = q.draft_sha256(job)
             report['independent_context']['sha256'] = q.sha256(q.review_context(job))

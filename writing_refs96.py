@@ -58,7 +58,7 @@ def references(job, original):
     clips = job.get('segments', job.get('clips'))
     shots = [shot for clip in clips for shot in clip['storyboard']]
     spoken = [line['text'] for clip in clips for line in clip['dialogue']]
-    turns = job['reversals']
+    turns = job.get('reversals')
     shop = job.get('shop_profile')
     shop = shop if isinstance(shop, dict) else {}
     action = report.get('action_evidence')
@@ -101,7 +101,10 @@ def references(job, original):
             if isinstance(card, dict) and card.get('id') == job.get('selected_card_id'):
                 _fill(proof, 'usage_result', card.get('visible_result'))
     standards = proof.get('standards')
-    if not isinstance(standards, dict) or len(turns) < 4:
+    if (not isinstance(standards, dict) or not isinstance(turns, list) or len(turns) < 4
+            or not all(isinstance(t, dict) and type(t.get('shot')) is int
+                       and 1 <= t['shot'] <= len(shots) and isinstance(t.get('result'), str)
+                       for t in turns[:4])):
         return report
     solution = turns[3]['shot']
     after = sum(len(s['dialogue_indexes']) for s in shots[:solution])

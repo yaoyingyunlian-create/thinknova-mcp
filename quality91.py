@@ -404,6 +404,16 @@ def checks(job):
     return CHECKS
 
 
+def required_checks(job):
+    """Keep the reader checklist stable for saved digests; gate only on hard checks."""
+    if form(job) not in ('shop', 'genre'):
+        return checks(job)
+    required = ['single_selling_card', 'factual_integrity']
+    if job.get('confirmed_closing_lines'):
+        required.append('confirmed_closing')
+    return tuple(required)
+
+
 def event_checks(job):
     if music(job) and (job.get('shop_profile') or {}).get('category') == 'event_promo':
         import music_brand
@@ -505,10 +515,6 @@ def _reason(value, quote):
             and effective_line(value) not in (effective_line(quote), 'pass', 'complete', '语义完整', '句子完整'))
 
 
-def _index(number, items):
-    return number - 1 if type(number) is int and 1 <= number <= len(items) else None
-
-
 def _name_overlay(job, name):
     if not writing96(job) or not filled(name):
         return False
@@ -523,77 +529,6 @@ def _name_overlay(job, name):
     spec = shop.get('viewer_action_spec')
     visit = spec.get('location') if isinstance(spec, dict) and spec.get('mode') == 'visit' else None
     return lines[2] not in lines[:2] and lines[2] in (shop.get('city'), shop.get('location'), visit)
-
-
-def _closing_match(job, close, name, text):
-    if not filled(close) or not filled(name):
-        return False
-    if _current96(job):
-        # Match a contiguous quote first, then discount the destination, not the action.
-        return close in text and (close not in name or close in text.replace(name, '\n')) and len(
-            effective_line(close.replace(name, ''))) >= 2
-    return close in text.replace(name, '')
-
-
-def _check94(job, report, proof, clips, card, missing, failures):
-    shop = job.get('shop_profile') or {}
-    name = shop.get('name')
-    i = _index(proof.get('customer_segment'), clips)
-    j = _index(proof.get('customer_line'), clips[i]['dialogue']) if i is not None else None
-    speaker = proof.get('customer_speaker')
-    request = proof.get('customer_request')
-    if j is None:
-        missing.append('segments[*].dialogue: customer_segment/customer_line 定位到店顾客的消费请求')
-    else:
-        prefix = f'segments[{i}].dialogue[{j}]'
-        line = clips[i]['dialogue'][j]
-        location = clips[i].get('location')
-        shots = [(k, shot.get('action')) for k, shot in enumerate(clips[i]['storyboard'])
-                 if isinstance(shot, dict) and shot.get('dialogue_indexes') == [j + 1]]
-        k, interaction = shots[0] if len(shots) == 1 else ('*', None)
-        if not filled(interaction) or proof.get('customer_interaction') != interaction:
-            missing.append(f'segments[{i}].storyboard[{k}]: customer_interaction 引用该句对应镜头原文')
-        if not filled(location) or proof.get('customer_location') != location:
-            missing.append(f'segments[{i}].location: customer_location 引用消费场景原文')
-        reason = proof.get('customer_reason')
-        if (line['speaker'].strip() != speaker or not filled(request) or request != line['text']
-                or not _reason(reason, line['text'])):
-            missing.append(prefix + ': customer_request 引用顾客整句，customer_reason 解释到店消费意图')
-        buyer = proof.get('customer_is_buyer')
-        if type(buyer) is not bool:
-            missing.append(prefix + ': customer_is_buyer 明确判断是否来店消费')
-        elif buyer is False and _reason(reason, line['text']) and request == line['text']:
-            failures.append(prefix + ': 不是来店消费角色，' + reason)
-        # Narrow contradiction guard, not a whitelist of store names or languages.
-        if (filled(location) and re.search(r'^(?:家|家中|家里|家裡|自宅|home)$|家里|家裡|家中|自家|自宅|'
-                                           r'家门口|家門口|家玄关|家客厅|집에서|'
-                                           r'\b(?:at home|home entrance|chez moi|en casa|di rumah|ở nhà)\b', location, re.I)
-                and filled(interaction) and not re.search(
-                    r'店员|店員|店主|店家|师傅|師傅|柜台|櫃檯|门店|門店|\b(?:clerk|shopkeeper|counter|store|shop)\b',
-                    location + ' ' + interaction, re.I)):
-            failures.append(f'segments[{i}].location / {prefix}: 居家自用不是到店消费，顾客标签不能代替店方互动')
-    obj, result = proof.get('usage_object'), proof.get('usage_result')
-    u = _index(proof.get('usage_segment'), clips)
-    s = _index(proof.get('usage_shot'), clips[u]['storyboard']) if u is not None else None
-    path = f'segments[{u if u is not None else "*"}].storyboard[{s if s is not None else "*"}]'
-    action = clips[u]['storyboard'][s]['action'] if s is not None else ''
-    if not (filled(action) and filled(obj) and effective_line(obj) and obj in action and obj != action):
-        missing.append(path + ': usage_object 引用使用对象')
-    if not (filled(action) and filled(result) and effective_line(result) and result in action
-            and result == card.get('visible_result') and result != action and obj != result
-            and _reason(proof.get('usage_reason'), action)):
-        missing.append(path + ': usage_result 引用可见结果，usage_reason 解释动作怎样作用于对象并产生结果')
-    tail = report.get('action_evidence')
-    tail = tail.get('closing_lines') if isinstance(tail, dict) else None
-    closing = ' '.join(tail) if isinstance(tail, list) and all(filled(t) for t in tail) else ''
-    close = proof.get('closing_action')
-    if (not filled(close) or len(effective_line(close)) < 2
-            or not filled(name) or not any(_closing_match(job, close, name, t) for t in (tail if closing else []))):
-        missing.append(f'segments[{len(clips)-1}].dialogue: closing_action 引用具体行动短语')
-    if (not filled(name) or proof.get('closing_destination') != name
-            or (name not in closing and not _name_overlay(job, name))
-            or not _reason(proof.get('closing_reason'), closing)):
-        missing.append(f'segments[{len(clips)-1}].dialogue: closing_destination 引用店名，closing_reason 解释去哪里做什么')
 
 
 def _standards95(job):
@@ -623,232 +558,24 @@ def _standards95(job):
     return standards
 
 
-def _check95(job, proof, clips, missing, failures, *, resuming=False):
-    raw = proof.get('standards')
-    raw = raw if isinstance(raw, dict) else {}
-    shots, starts, ends, dialogue = [], [], [], []
-    offset = 0
-    for clip in clips:
-        for shot in clip['storyboard']:
-            shots.append(shot)
-            starts.append(offset + shot['start_seconds'])
-            ends.append(offset + shot['end_seconds'])
-            for number in shot['dialogue_indexes']:
-                dialogue.append((len(shots), clip['dialogue'][number-1]['text']))
-        offset += clip['duration_seconds']
-    lines = [text for _, text in dialogue]
-    turns = job['reversals']
-    solution = turns[3]['shot']
-    after = [text for number, text in dialogue if number > solution]
-    fresh = writing96(job) and not refs96.snapshot(job)
-    reasons = set()
-
-    def require(key, ok):
-        if not ok:
-            missing.append('writing_checks.standards.' + key + ': 核对原稿定位、引用和独立理由')
-
-    def evidence(key, quote):
-        item = raw.get(key)
-        item = item if isinstance(item, dict) else {}
-        why = item.get('reason')
-        require(key + '.reason', _reason(why, quote) and effective_line(why) not in reasons
-                and not (fresh and refs96.contradictory(why)))
-        if filled(why):
-            reasons.add(effective_line(why))
-        return item
-
-    item = evidence('causal_chain', lines[0])
-    require('causal_chain', item.get('cause') == lines[0] and item.get('solution') == turns[3]['result'])
-    item = evidence('opening_two_lines', ''.join(lines[:2]))
-    require('opening_two_lines', item.get('lines') == lines[:2])
-    results = [turn['result'] for turn in turns[:3]]
-    actions = [shots[turn['shot']-1]['action'] for turn in turns[:3]]
-    item = evidence('three_new_consequences', ''.join(results))
-    require('three_new_consequences', item.get('results') == results and item.get('actions') == actions)
-    if len({effective_line(result) for result in results} - {''}) != 3:
-        failures.append('reversals[0:3]: 三轮升级必须产生不同的新后果')
-
-    item = evidence('reveal_closeup', turns[3]['result'])
-    k = _index(item.get('shot'), shots)
-    require('reveal_closeup', k is not None and k+1 <= solution
-            and item.get('framing') == shots[k]['framing'] and item.get('action') == shots[k]['action']
-            and item.get('clue') in lines[:2] + results
-            and re.search(r'特写|特寫|近景|大近|close[ -]?up|\b[em]?cu\b|アップ|클로즈업|'
-                          r'gros plan|primer plano|cận cảnh|ระยะใกล้|jarak dekat|nahaufnahme',
-                          shots[k]['framing'], re.I))
-    item = evidence('service_steps', turns[3]['result'])
-    steps = item.get('shots')
-    usage_clip = _index(proof.get('usage_segment'), clips)
-    usage = (_index(proof.get('usage_shot'), clips[usage_clip]['storyboard'])
-             if usage_clip is not None else None)
-    if usage is not None:
-        usage += 1 + sum(len(c['storyboard']) for c in clips[:usage_clip])
-    if (not isinstance(steps, list) or len(steps) not in (1, 2)
-            or any(_index(n, shots) is None for n in steps) or steps != sorted(set(steps))
-            or usage not in steps or item.get('actions') != [shots[n-1]['action'] for n in steps]):
-        require('service_steps', False)
-    elif ends[steps[-1]-1] - starts[steps[0]-1] > 8 + 1e-9:
-        failures.append(f'storyboard shots {steps}: 服务一至两步总跨度不能超过8秒')
-    item = evidence('local_language', ' '.join(lines))
-    phrase = item.get('expression')
-    require('local_language', filled(item.get('locale')) and filled(phrase) and effective_line(phrase)
-            and any(phrase in line for line in lines))
-    item = evidence('resolved_without_repeating_trouble', ''.join(after))
-    require('resolved_without_repeating_trouble', item.get('after_lines') == after)
-    if any(effective_line(line) == effective_line(lines[0]) for line in after):
-        failures.append('dialogue: 破局后重复开场麻烦')
-
-    last = lines[-1]
-    item = evidence('closing_service_place_time', last)
-    parts = [item.get(key) for key in ('service', 'place', 'time')]
-    destination = proof.get('closing_destination')
-    overlay = _name_overlay(job, destination)
-    # Older reports still bind all three fields. A current story may leave out
-    # the area/time, but supplied evidence must still point to actual copy.
-    parts = [(i, p) for i, p in enumerate(parts)
-             if not story95.enabled(job) or i == 0 or p not in (None, '')]
-    require('closing_service_place_time', item.get('line') == last
-            and all(filled(p) and effective_line(p) and (p in last or i == 1 and overlay
-                    and (p == destination or story95.enabled(job) and p in job.get('closing_overlay', [])))
-                    for i, p in parts)
-            and len({p for _, p in parts}) == len(parts) and filled(destination)
-            and (destination in last or overlay) and filled(proof.get('closing_action'))
-            and proof['closing_action'] in last)
-    if re.search(r'[。！？!?]+[”」"]?\s*[^。！？!?\s”」"]|(?<!\d)\.\s+\w', last):
-        failures.append(f'segments[{len(clips)-1}].dialogue[-1]: 结尾行动须用完整的一句话表达')
-    tail = offset - ends[dialogue[-1][0]-1]
-    item = evidence('silent_epilogue', shots[-1]['action'])
-    require('silent_epilogue', item.get('action') == shots[-1]['action'])
-    if not 3 <= tail <= 4:
-        failures.append(f'segments[{len(clips)-1}].storyboard: 无对白尾声 {tail:.2f}s，须3–4秒')
-    item = evidence('blind_retelling', last)
-    answers = [item.get(key) for key in ('trouble', 'discovery', 'ending')]
-    require('blind_retelling', all(_reason(a, last) and a not in lines + results for a in answers)
-            and len({effective_line(a) for a in answers}) == 3)
+def check_writing_evidence(job, report, missing, failures=None, *, resuming=False):
+    # Story evidence is optional, including in saved 93-95 reports. Only 96 has a budget.
     if not writing96(job):
         return
-    if fresh and not resuming:
-        quotes = item.get('source_quotes')
-        anchors = (lines[:3] + [shots[0]['action']],
-                   [turns[3]['result'], shots[solution-1]['action'], proof.get('usage_action')],
-                   [last, shots[-1]['action']])
-        require('blind_retelling', isinstance(quotes, list) and len(quotes) == 3
-                and all(filled(q) and q in choices and filled(answer)
-                        and effective_line(answer) != effective_line(q)
-                        for q, choices, answer in zip(quotes, anchors, answers)))
-
-    story = job.get('writing_story')
-    story = story if isinstance(story, dict) else {}
-    item = evidence('creative_choice', story.get('synopsis', ''))
-    require('creative_choice', all(filled(item.get(k)) and item[k] == story.get(k)
-                                   for k in ('film_type', 'style', 'absurdity'))
-            and item.get('absurdity') in ('none', 'light', 'medium', 'heavy')
-            and type(item.get('body_service')) is bool and item['body_service'] is story.get('body_service'))
-    if story.get('body_service') is True and story.get('absurdity') == 'heavy':
-        failures.append('writing_story.absurdity: 身体服务不可选重档')
-
-    item = evidence('reaction', '')
-    k = _index(item.get('shot'), shots)
-    require('reaction', k is not None and not shots[k]['dialogue_indexes']
-            and dialogue[0][0] < k + 1 < dialogue[-1][0]
-            and 1.5 - 1e-9 <= ends[k] - starts[k] <= 2 + 1e-9 and item.get('action') == shots[k]['action'])
-    item = evidence('ending_visual', shots[-1]['action'])
-    require('ending_visual', item.get('mode') in ('back_in_store', 'in_use')
-            and item.get('action') == shots[-1]['action'])
-    item = evidence('two_twists', '')
-    twists = item.get('shots')
-    require('two_twists', isinstance(twists, list) and len(twists) == 2
-            and all(_index(n, shots) is not None for n in twists) and twists[0] < twists[1]
-            and item.get('actions') == [shots[n-1]['action'] for n in twists])
-    item = evidence('sharing', '')
-    require('sharing', filled(item.get('recipient')) and item.get('recipient') != item.get('reason'))
-
-    item = evidence('budget', '')
+    proof = report.get('writing_checks')
+    raw = proof.get('standards') if isinstance(proof, dict) else None
+    item = raw.get('budget') if isinstance(raw, dict) else None
+    item = item if isinstance(item, dict) else {}
+    why = item.get('reason')
+    if not _reason(why, '') or (not refs96.snapshot(job) and refs96.contradictory(why)):
+        missing.append('writing_checks.standards.budget.reason: 核对预算依据')
     costs = [item.get(k) for k in ('video', 'reference_images', 'first_frames', 'retries')]
     limit = item.get('authorized_credits')
     if not all(type(n) is int and n >= 0 for n in costs) or costs[0] == 0:
-        require('budget', False)
+        missing.append('writing_checks.standards.budget: 核对分项费用')
     elif (type(limit) is not int or not filled(item.get('authorization_source'))
           or sum(costs) > min(300, limit)):
         missing.append('BUDGET_CONFIRMATION_REQUIRED: 核对本人授权及分项总额，不得自批')
-
-
-def check_writing_evidence(job, report, missing, failures=None, *, resuming=False):
-    clips = job.get('segments', job.get('clips'))
-    proof = report.get('writing_checks')
-    proof = proof if isinstance(proof, dict) else {}
-    strict = writing94(job)
-    if failures is None:
-        failures = missing
-    speaker = proof.get('customer_speaker')
-    speakers = {line['speaker'].strip() for clip in clips for line in clip['dialogue']}
-    if (not filled(speaker) or speaker not in speakers or len(speakers) < 2
-            or not strict and not re.search(r'顾客|顧客|客户|客戶|客人|買家|买家|お客|고객|손님|ลูกค้า|khách|pelanggan|'
-                             r'\b(customer|client|patron|guest|shopper|cliente|pembeli)\b', speaker, re.I)):
-        missing.append('segments[0].dialogue: 请让顾客开口，标明顾客角色并填写 customer_speaker')
-    seg, shot = proof.get('usage_segment'), proof.get('usage_shot')
-    index = seg - 1 if type(seg) is int and 1 <= seg <= len(clips) else 0
-    shots = clips[index]['storyboard']
-    action = proof.get('usage_action')
-    cards = job.get('knowledge_cards')
-    card = next((c for c in (cards if isinstance(cards, list) else []) if isinstance(c, dict)
-                 and c.get('id') == job.get('selected_card_id')), {})
-    if strict:
-        _check94(job, report, proof, clips, card, missing, failures)
-    if writing95(job):
-        _check95(job, proof, clips, missing, failures, resuming=resuming)
-    visible = card.get('visible_action')
-    if not (type(seg) is int and seg == index + 1 and type(shot) is int and 1 <= shot <= len(shots)
-            and filled(action) and action == shots[shot-1]['action'] and filled(visible)
-            and effective_line(visible) and effective_line(visible) in effective_line(action)):
-        missing.append(f'segments[{index}].storyboard: 补写有依据的实际使用动作，引用卖点卡 visible_action 和镜头原文')
-    rows = proof.get('lines')
-    if not isinstance(rows, list) or len(rows) != len(clips):
-        if strict:
-            missing.append('writing_checks.lines: 逐段核实完整性')
-        if not strict or not isinstance(rows, list):
-            rows = []
-    reasons = {}
-    for i, clip in enumerate(clips):
-        row = rows[i] if i < len(rows) else None
-        if not isinstance(row, list) or len(row) != len(clip['dialogue']):
-            missing.append(f'segments[{i}].dialogue: 逐句核实完整性，短句说明原因')
-            if not strict:
-                continue
-            row = row if isinstance(row, list) else []
-        for j, line in enumerate(clip['dialogue']):
-            item = row[j] if j < len(row) and isinstance(row[j], dict) else {}
-            text = line['text'].strip()
-            prefix = f'segments[{i}].dialogue[{j}]'
-            dangling = re.search(r'(?:[,，、:：;；…]|\.{2,})[”」"]?$', text)
-            if strict:
-                reason = item.get('reason')
-                if item.get('text') != line['text'] or type(item.get('complete')) is not bool:
-                    missing.append(prefix + ': text/complete 逐句绑定原文和判断')
-                if (not _reason(reason, text)
-                        or (writing96(job) and not refs96.snapshot(job) and item.get('complete') is True
-                            and refs96.contradictory(reason))
-                        or reasons.setdefault(effective_line(reason), text) != text):
-                    missing.append(prefix + ': reason 逐句解释语义和上下文，不复用套话')
-                if (dangling or re.search(r'(?<!不)(?:全是|都是|滿是|满是)[。！？!?….\s”」"]*$', text)
-                        or (item.get('complete') is False and item.get('text') == line['text']
-                            and _reason(reason, text))):
-                    failures.append(prefix + ': 改成完整的一句话，不要断在半句')
-            elif item.get('complete') is not True or dangling:
-                missing.append(prefix + ': 改成完整的一句话，不要断在半句')
-            size = len(re.findall(r'[\u3400-\u9fff\U00020000-\U000323af]', text))
-            if ((size and not strict) or str(job.get('speech_language', 'zh')).lower().startswith('zh')) and size < 8:
-                if not filled(item.get('short_reason')) or not effective_line(item['short_reason']):
-                    missing.append(prefix + ': 少于8个汉字，请填写 short_reason 说明短句必要性')
-    close = proof.get('closing_action')
-    last = ''.join(line['text'] for line in clips[-1]['dialogue'])
-    name = (job.get('shop_profile') or {}).get('name')
-    closing = report.get('action_evidence')
-    tail = closing.get('closing_lines') if isinstance(closing, dict) else None
-    if not (filled(name) and (name in last or _name_overlay(job, name)) and filled(close) and effective_line(close)
-            and _closing_match(job, close, name, last) and isinstance(tail, list) and all(filled(t) for t in tail)
-            and _closing_match(job, close, name, ''.join(tail))):
-        missing.append(f'segments[{len(clips)-1}].dialogue: 末段说出真实店名和具体行动，closing_action 引用行动原文')
 
 
 def review_template(job):
@@ -971,15 +698,16 @@ def check_materials(job, report, missing):
         spec_location = spec.get('location') if isinstance(spec, dict) else None
         location = action.get('location')
         if (not filled(location) or not effective_line(location) or not filled(action.get('location_source'))
-                or location not in (spec_location, shop.get('location')) or not isinstance(closing, list)
-                or not all(filled(line) for line in closing)
-                or effective_line(location) not in effective_line(' '.join(closing))):
-            missing.append('quality91_review.action_evidence.location: sourced location in exact closing required')
+                or location not in (spec_location, shop.get('location'))):
+            missing.append('quality91_review.action_evidence.location: sourced location required')
     if music(job):
         if closing:
             missing.append('action_evidence: use platform copy without spoken closing_lines')
+    elif (form(job) in ('shop', 'genre') and closing in (None, []) and filled(shop.get('name'))
+          and not job.get('confirmed_closing_lines') and (not overlay or _name_overlay(job, shop['name']))):
+        pass
     elif (not isinstance(closing, list) or not closing or not all(filled(line) for line in closing)
-            or not filled(shop.get('name')) or (not _name_overlay(job, shop['name'])
+            or not filled(shop.get('name')) or (form(job) == 'event_promo'
             and effective_line(shop['name']) not in effective_line(' '.join(closing)))):
         missing.append('quality91_review.action_evidence.closing_lines')
     else:
@@ -1062,7 +790,8 @@ def check_structure(job):
         lines = clip.get('dialogue')
         normalized = [effective_line(line.get('text', '')) if isinstance(line, dict)
                       and isinstance(line.get('text'), str) else '' for line in lines] if isinstance(lines, list) else []
-        if len(normalized) < minimum or any(not line for line in normalized) or len(set(normalized)) != len(normalized):
+        if (len(normalized) < minimum or any(not line for line in normalized)
+                or mode == 'event_promo' and len(set(normalized)) != len(normalized)):
             raise ValueError('FILM_QUALITY_DIALOGUE_INVALID')
         shots = clip.get('storyboard')
         if current:
@@ -1093,7 +822,7 @@ def check_structure(job):
     if any(job.get(field) for field in ('music', 'end_card', 'ambience', 'srt')):
         raise ValueError('FILM_91_NATIVE_TIMELINE_REQUIRED')
     locations = [effective_line(clip['location']) if filled(clip.get('location')) else '' for clip in clips]
-    if not all(locations) or (mode == 'shop' and not new and len(set(locations)) < 3):
+    if not all(locations):
         raise ValueError('FILM_QUALITY_LOCATIONS_INVALID')
     if job.get('story_narrative') is True:
         story = job.get('story_plan')
@@ -1158,18 +887,12 @@ def _context_matches(job, digest):
 
 
 def review_status(job):
-    from film_writing import continuation, has_reader_quotes
-    clean = continuation(job)
-    job = clean or job
-    result = _review_status(job, resuming=clean is not None and not has_reader_quotes(job))
-    if (clean is None and not refs96.snapshot(job) and result.get('status') == 'blocked'
-            and not has_reader_quotes(job) and legacy_reader_context(job)):
-        result['next_action'] = 'supplement_blind_retelling_source_quotes_then_step_6'
-        result['resume_hint'] = '保留前五步与原独立审稿，补齐开场、破局、结局原文引用后重验第六步。Keep steps 1–5 and the reader report; add the three source quotes and recheck step 6.'
+    from film_writing import continuation
+    result = _review_status(continuation(job) or job)
     return refs96.compact(result) if writing96(job) else result
 
 
-def _review_status(job, *, resuming=False):
+def _review_status(job):
     if not silence91(job):
         raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
     missing = []
@@ -1233,26 +956,17 @@ def _review_status(job, *, resuming=False):
         missing.append('quality91_review.independent_context: isolated input/source evidence required')
     strict = writing94(job)
     failures = []
+    required = required_checks(job)
     if current96:
-        failures.extend(refs96.duplicates(job.get('segments', job.get('clips'))))
         entries = report.get('checks')
         if isinstance(entries, dict) and not refs96.snapshot(job):
-            for key in checks(job):
+            for key in required:
                 entry = entries.get(key)
                 if isinstance(entry, dict) and entry.get('status') == 'pass':
                     evidence = entry.get('evidence')
                     if (refs96.contradictory(entry.get('reason')) or isinstance(evidence, list)
                             and any(refs96.contradictory(text) for text in evidence)):
                         missing.append('quality91_review.checks.' + key + ': pass 与审稿理由矛盾，请复核')
-        reasons = set()
-        for key in refs96.SEMANTICS:
-            item = entries.get(key) if isinstance(entries, dict) else None
-            if isinstance(item, dict) and item.get('status') == 'pass':
-                evidence = item.get('evidence')
-                why = ''.join(evidence) if isinstance(evidence, list) and all(filled(e) for e in evidence) else ''
-                if not _reason(why, '') or effective_line(why) in reasons:
-                    missing.append('quality91_review.checks.' + key + ': 需要独立审稿的具体依据')
-                reasons.add(effective_line(why))
     if strict:
         result['writing_review_revision'] = job['writing_review_revision']
         proof = report.get('writing_checks')
@@ -1261,23 +975,16 @@ def _review_status(job, *, resuming=False):
     bound = not missing
     check_materials(job, report, missing)
     if writing93(job):
-        check_writing_evidence(job, report, missing, failures, resuming=resuming)
+        check_writing_evidence(job, report, missing)
         if story95.enabled(job):
             story95.validate(job, report, missing, failures)
         result['writing_checks_revision'] = '93'
-        for key, index, hint in zip(CHECKS93, (0, 0, 0, len(job.get('segments', job.get('clips')))-1),
-                                    ('安排顾客开口', '写出真实使用动作', '逐句核对完整性和短句原因', '说出去哪里做什么')):
-            checks_report = report.get('checks')
-            item = checks_report.get(key) if isinstance(checks_report, dict) else None
-            if not isinstance(item, dict) or item.get('status') != 'pass':
-                scope = '*' if strict and key != CHECKS93[-1] else index
-                result.setdefault('writing_fixes', []).append(f'segments[{scope}]: {hint} ({key})')
-    states = statuses(report.get('checks'), checks(job), missing, 'quality91_review.checks')
+    states = statuses(report.get('checks'), required, missing, 'quality91_review.checks')
     if event_checks(job):
         states += statuses(report.get('event_checks'), event_checks(job), missing, 'quality91_review.event_checks')
     if strict:
         checks_report = report.get('checks')
-        for key in checks(job):
+        for key in required:
             item = checks_report.get(key) if isinstance(checks_report, dict) else None
             if (isinstance(item, dict) and item.get('status') == 'fail'
                     and isinstance(item.get('evidence'), list) and all(filled(ref) for ref in item['evidence'])):

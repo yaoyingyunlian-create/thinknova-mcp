@@ -1059,6 +1059,8 @@ def run_delivery_check(ff, fp, video, srt, options):
            '--ffmpeg', ff, '--ffprobe', fp, '--allow-silent']
     if quality_policy.silence91(options):
         cmd += ['--quality-91']
+        if options.get('planned_silence'):
+            cmd += ['--planned-silence', json.dumps(options['planned_silence'])]
     if options['outro_start'] is not None:
         cmd += ['--film', '--outro-start', str(options['outro_start'])]
         if options.get('short_dialogue_seconds'):
@@ -1600,6 +1602,7 @@ def main():
         cuts = [(0, duration) for _, duration in prepared]
         edit_report = []
         internal_cuts = [[] for _ in prepared]
+        planned_silence = []
         gap_report = [[] for _ in prepared]
         visual_windows = {}
         if native_edit:
@@ -1671,6 +1674,15 @@ def main():
                                                 offset=float(current.get('start') or 0))
                         quiet = detect(ff, shot, duration)
                         protected = protected_windows(job['clips'][i], duration)
+                        if storyboard81 and job.get('film_form') in ('shop', 'genre'):
+                            offset = float(current.get('start') or 0)
+                            for row in current['storyboard']:
+                                if row['dialogue_indexes'] == []:
+                                    left = max(0, row['start_seconds'] - offset)
+                                    right = min(duration, row['end_seconds'] - offset)
+                                    if left < right:
+                                        protected.append([left, right])
+                                        planned_silence.append((i, left, right))
                         if i in transcripts:
                             if file_digest(original) != native['source_sha256']:
                                 raise asr_stop(STAGE, current, original, 'evidence_invalid', clip=i + 1)
@@ -1949,6 +1961,14 @@ def main():
             options.update(film_form='music_brand', music_sha256=job['music_license']['sha256'])
         if silence91:
             options['quality_policy_revision'] = job['quality_policy_revision']
+            options['planned_silence'] = []
+            for index, left, right in planned_silence:
+                start, end = cuts[index]
+                if max(left, start) < min(right, end):
+                    base_time = segment_boundaries[index-1] if index else 0
+                    options['planned_silence'].append([
+                        base_time + edited_timestamp(t0, start, internal_cuts[index]) / media_speed
+                        for t0 in (max(left, start), min(right, end))])
         if job.get('short_dialogue_seconds'):
             options.update(short_dialogue_seconds=job['short_dialogue_seconds'], outro_start=card_span[0] if card_span else t,
                            film_schema_version=job.get('film_schema_version'))
@@ -2025,7 +2045,13 @@ def main():
             result['final_quiet_intervals'] = {'threshold_db': -35, 'minimum_seconds': 1.2,
                                                'status': 'measured', 'intervals': quiet}
             result['silence_edit']['edited_intervals'] = edited_quiet
-            pauses = long_pauses(edited_quiet, segment_boundaries, 'edited') + long_pauses(quiet, segment_boundaries, 'final')
+            from render.check_quality91 import unplanned_silence
+            try:
+                pauses = [pause for label, spans in [('edited', edited_quiet), ('final', quiet)]
+                          for pause in long_pauses(unplanned_silence(spans, options['planned_silence'], t),
+                                                   segment_boundaries, label)]
+            except ValueError as exc:
+                raise Stop(str(exc), 2) from exc
             if pauses:
                 result['silence_review'] = pauses
         elif storyboard81:

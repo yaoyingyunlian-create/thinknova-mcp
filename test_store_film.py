@@ -29,10 +29,9 @@ class StoreFilmTests(unittest.TestCase):
             check_story_segments(plan, shortened['segments'])
         missing = copy.deepcopy(plan)
         missing['beats'].pop(2)
-        with self.assertRaisesRegex(ValueError, 'story_plan.beats'):
-            validate_story_plan(missing)
+        validate_story_plan(missing)
         repeated = copy.deepcopy(plan)
-        repeated['segments'][0]['dialogue'][1]['text'] = job['closing_overlay'][0]
+        repeated['segments'][0]['dialogue'][1]['text'] = '评论区留言领券'
         with self.assertRaisesRegex(ValueError, 'viewer_action'):
             validate_story_plan(repeated)
 

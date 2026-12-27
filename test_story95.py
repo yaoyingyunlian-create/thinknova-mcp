@@ -63,7 +63,7 @@ class Story95Tests(unittest.TestCase):
         for change in (dict(change_shot=True), dict(store_shot=8, change_shot=7),
                        dict(mechanisms=['角色互换','角色互换！'])):
             with patch.dict(self.report['story95'], change):
-                self.assertTrue(self.issues(), change)
+                self.assertFalse(self.issues(), change)
         self.job['segments'][-1]['dialogue'][0]['text'] = '去补鞋吧'
         self.report['story95'].pop('area')
         self.report['story95'].pop('area_source')
@@ -75,11 +75,25 @@ class Story95Tests(unittest.TestCase):
             with patch.dict(self.report['story95'], store_shot=first, change_shot=change):
                 self.assertFalse(self.issues())
         with patch.dict(self.job['writing_story'], product_resolution=''):
-            with self.assertRaisesRegex(ValueError, 'STORY_FIVE_FIELDS_REQUIRED'):
-                self.compare()
+            self.compare()
         self.compare()
         self.job['segments'][0]['storyboard'][2]['action'] = self.job['segments'][0]['storyboard'][0]['action']
-        self.assertTrue(self.issues())
+        self.compare()
+        self.assertFalse(self.issues())
+
+    def test_actual_counts_without_required_turns(self):
+        del self.job['reversals']
+        del self.report['story95']
+        self.report['checks'] = {}
+        for twists, changes, expected in [([], [], (0, 0)), (['转折', ''], ['后果', None, '变化'], (1, 2))]:
+            self.job['writing_story']['escalations'] = changes
+            if twists:
+                self.report['story95'] = dict(mechanisms=twists)
+            self.report['draft_sha256'] = q.draft_sha256(self.job)
+            self.compare()
+            self.assertFalse(self.issues())
+            receipt = s.summary(self.job)
+            self.assertEqual((receipt['reversals'], receipt['escalations']), expected)
 
     def test_references(self):
         for change in (dict(limit=3), dict(limit=True), dict(cast={'甲':'asset_a','乙':'asset_a'})):
