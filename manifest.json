@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.95",
   "text_line_endings": "lf",
-  "revision": "5ea0025c71c165138a8268ffc522071a92499c1ec4abab2d4ded0efd71682409",
+  "revision": "a43ed1a879b314e1f8caa540a3320d9a089ede1e4e9b83ad1bc726b43123961d",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "99590a0b9791a6a3e3a39443b24bb1e9b600d23240bb384d30eec61328c6d372"
+      "sha256": "f60bd6ee24013d1f4f3e2c9b2a95941fe04ada01e8b51e26913d88958eadc8bc"
     },
     {
       "path": "AUTOMATION.md",
@@ -142,6 +142,10 @@
     {
       "path": "film_rule_check.py",
       "sha256": "d22a28789b8c7b15f1c7ae4f5a99a6a9b0d587a99853a8115f478f01433571fd"
+    },
+    {
+      "path": "film_sync.py",
+      "sha256": "76fc7dde31000597493e5f2b2229c99cac09dd7ef49c449639adbe5edd4b9629"
     },
     {
       "path": "film_worklist.py",
@@ -704,6 +708,10 @@
       "sha256": "ebac8176f3d61f1cff2962c005105b0902226a5ecf0e2ebd89992ddc5b0e088d"
     },
     {
+      "path": "test_film_sync.py",
+      "sha256": "f0317442c3bdb1061481e02a3f3dd08743ce4751fb37baa60ce6e32e17d23358"
+    },
+    {
       "path": "test_film_worklist.py",
       "sha256": "cf6c0cedb4e24ae6695f942469b5380629ea2f2fdcdb3e2bb2cc729363602af8"
     },
@@ -837,7 +845,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "292d5405fb02f78d622fc7d1edf0e47eca025358c4b5ef4c82c312694593b68a"
+      "sha256": "327ea13303ab740096b9d40cc5d1abdebeba88e5db3ed373536418d06d892668"
     },
     {
       "path": "update.py",

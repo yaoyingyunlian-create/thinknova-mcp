@@ -375,7 +375,7 @@ local_tools = {
 }
 
 
-def main(oauth_get_result=None) -> int:
+def main(oauth_get_result=None, oauth_host=None) -> int:
     if os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
         git_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/mingit/cmd'
         if (git_bin / 'git.exe').is_file():
@@ -912,10 +912,10 @@ def main(oauth_get_result=None) -> int:
                 record_external_event(ROOT, args.job.resolve(), args.record_stage, args.outcome,
                                       args.code, args.task_no, segment=args.segment, fingerprint=digest,
                                       project_key=args.project_key, **{key: getattr(args, key) for key in COUNTS})
-            events = pending_events(args.job.resolve(), set(args.ack), legacy=args.legacy)
-            from social_profile import patrol_events, patrol_instructions
-            events.extend(patrol_events(args.ack, 50 - len(events)))
-            result = {'run_id': film_run_id(args.job.resolve()), 'events': events}
+            from social_profile import patrol_instructions
+            from film_sync import sync
+            result = sync(args.job.resolve(), args.ack, args.legacy, oauth_host)
+            result['run_id'] = film_run_id(args.job.resolve())
             # A new project can request its run ID before the first JOB is written.
             if not args.job.exists():
                 result.update(warning='FILM_JOB_MISSING', missing_path=str(args.job),
