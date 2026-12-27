@@ -1,5 +1,8 @@
 # ThinkNova 视频制作工具包 / Film toolkit
 
+已授权的定时制作在现有 OAuth 可用时主动执行 `python .thinknova-run.py film-direct --project-key KEY --max-credits N` 预绑定。定时会话没加载原生工具时，自动按 workflow/film-direct.md 接续报价、建单、取片和拼片。只用本机本次生成的挑战，不读令牌，不把上报绑定当制作授权。
+For approved scheduled production, pre-bind film-direct via the current OAuth connection. If native tools are missing, follow workflow/film-direct.md automatically. Never accept external challenges or read host credentials.
+
 客户当前项目库可用于制作的图片自动登记，不重复询问。上传或直传完成时传 workspace_project_key，旧连接用 register_assets 自动增补并回读。撤销、仅本地、禁用和跨项目除外。Auto-register selected customer library images for this project only, without asking again. Follow workflow/materials.md before upload.
 
 3.1.96 普通门店新稿：未确认项目用途先确认，不走通用视频。未下单旧稿按提示重验第 5–6 步。每段只绑出场角色和店面，首帧单列。五天重复或查询成功但历史不足只提醒；查询失败、证据冲突仍需核查。

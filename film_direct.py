@@ -1,0 +1,331 @@
+"""Workspace production via an existing MCP OAuth grant. Never read host credentials."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+from automation import atomic, verify_generation_quote
+from automation_client import BASE, NoRedirect
+from cli_output95 import emit
+from local_state import state_lock
+from media_download import download
+import secure_state
+
+GENERATE = ('animate_image', 'generate_video', 'edit_image', 'generate_image')
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Production:
+    def __init__(self, project):
+        root = Path.cwd().resolve()
+        if not (root / '.thinknova-toolkit.json').is_file() or not re.fullmatch('[a-z][a-z0-9_-]{0,47}', project):
+            raise ValueError('FILM_WORKSPACE_OR_PROJECT_REQUIRED')
+        self.project = project
+        self.directory = Path.home() / '.thinknova' / 'production' / digest(os.fsencode(root)) / project
+        self.directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        self.key = self.directory / 'production.bin'
+
+    def bind(self, cap, renew=False):
+        cap = cap if cap is not None else 0
+        with state_lock(self.key):
+            if renew or not self.key.exists():
+                secure_state.save(self.key, dict(secret='mfp_' + secrets.token_hex(32), limit=cap))
+            challenge = digest(secure_state.load(self.key)['secret'].encode('ascii'))
+        return dict(status='bind_via_current_oauth', tool='bind_film_production',
+                    arguments=dict(project_key=self.project, production_challenge=challenge, max_credits=cap))
+
+    def call(self, name, args):
+        with state_lock(self.key):
+            secret = secure_state.load(self.key)['secret']
+        req = urllib.request.Request(BASE + '/mcp/film-production',
+            data=json.dumps(dict(name=name, arguments=args), ensure_ascii=False).encode(),
+            headers={'Authorization':'Bearer ' + secret, 'Content-Type':'application/json'})
+        try:
+            with urllib.request.build_opener(NoRedirect()).open(req, timeout=45) as response:
+                body = json.loads(response.read(8*1024*1024))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError('HTTP_' + str(exc.code)) from None
+        except (OSError, ValueError):
+            raise RuntimeError('FILM_CONNECTION_PENDING') from None
+        data = body.get('structuredContent')
+        if not isinstance(data, dict) or body.get('isError'):
+            code = data.get('reason_code') if isinstance(data, dict) else ''
+            raise RuntimeError(code if re.fullmatch('[A-Z0-9_]{1,80}', str(code or '')) else 'FILM_TOOL_FAILED')
+        return data
+
+
+def generate(client, request, cap, execute, guided=False):
+    name, args = request['tool'], dict(request['arguments'])
+    rid = args.get('client_request_id')
+    if name not in GENERATE or not isinstance(rid,str) or not rid.strip() or rid != rid.strip():
+        raise ValueError('FILM_REQUEST_INVALID')
+    if args.setdefault('project_key',client.project) != client.project:
+        raise ValueError('FILM_PROJECT_MISMATCH')
+    path = client.directory / (digest(rid.encode()) + '.json')
+    signature = digest(json.dumps([name,args],sort_keys=True,separators=(',',':')).encode())
+    with state_lock(path):
+        state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        if state and state.get('signature') != signature:
+            raise ValueError('FILM_REQUEST_CHANGED')
+        if state.get('task_id'):
+            return state
+        if state:
+            prior = client.call('get_task',dict(client_request_id=rid))
+            if re.fullmatch('task_[A-Za-z0-9_-]{1,59}',str(prior.get('task_id',''))):
+                state['task_id'] = prior['task_id']
+                atomic(path,state)
+                return state
+            if prior.get('status') != 'not_found':
+                raise RuntimeError('FILM_REQUEST_UNCERTAIN')
+        balance = client.call('get_balance',dict(quote_request=dict(tool=name,arguments=args)))
+        quote = balance.get('generation_quote') or {}
+        cost = verify_generation_quote(name,args,quote,require_duration=name in GENERATE[:2],guided=guided)
+        if not execute:
+            return dict(status='quoted',estimated_credits=cost,creates_task=False,reserves_credits=False)
+        if cap is None or cap < cost or cost > balance['available_credits'] or (
+                balance['daily_used_or_reserved'] + cost > balance['daily_limit']):
+            raise RuntimeError('FILM_BUDGET_INSUFFICIENT')
+        if state and cost > state['estimated_credits']:
+            raise RuntimeError('FILM_QUOTE_INCREASED')
+        ticket = quote.get('quote_id')
+        if not isinstance(ticket,str) or not re.fullmatch('[a-f0-9]{48}',ticket):
+            raise RuntimeError('FILM_QUOTE_ID_REQUIRED')
+        state = dict(signature=signature,estimated_credits=cost,client_request_id=rid)
+        atomic(path,state)
+        created = client.call(name,dict(client_request_id=rid,quote_id=ticket,max_credits=cost))
+        task = created.get('task_id')
+        if not isinstance(task,str) or not re.fullmatch('task_[A-Za-z0-9_-]{1,59}',task):
+            raise RuntimeError('FILM_REQUEST_UNCERTAIN')
+        state['task_id'] = task
+        atomic(path,state)
+        return state
+
+
+def collect(client, task, wait, folder):
+    deadline = time.monotonic() + wait
+    while True:
+        current = client.call('get_task',dict(task_id=task))
+        if current.get('task_id') != task:
+            raise RuntimeError('FILM_RESULT_MISMATCH')
+        status = current.get('status')
+        if status == 'succeeded':
+            break
+        delay = min(60,max(2,int(current.get('poll_after_seconds') or 5)))
+        if status not in ('pending','queued','processing','running','persisting') or time.monotonic()+delay > deadline:
+            return dict(task_id=task,status=status,error=current.get('error_code'),poll_after_seconds=delay)
+        time.sleep(delay)
+    result = client.call('get_result',dict(task_id=task))
+    if result.get('task_id') != task or result.get('status') != 'succeeded':
+        raise RuntimeError('FILM_RESULT_MISMATCH')
+    asset = next((a for a in result.get('assets',[]) if a.get('type') in ('image','video')),None)
+    if not asset:
+        raise RuntimeError('FILM_ASSET_PENDING')
+    item = dict(task_id=task,status=status,asset_id=asset['asset_id'],type=asset['type'])
+    if asset['type']=='video':
+        folder.mkdir(parents=True,exist_ok=True)
+        path = folder / (task+'.mp4')
+        with state_lock(path):
+            from file_integrity import sha256
+            receipt = path.with_suffix('.source.json')
+            if path.exists():
+                if not receipt.is_file() or json.loads(receipt.read_text(encoding='utf-8')) != dict(
+                        task_id=task,asset_id=item['asset_id'],sha256=sha256(path)):
+                    raise RuntimeError('FILM_EXISTING_SOURCE_UNVERIFIED')
+            else:
+                download(asset['download_url'],path,task_id=task)
+                atomic(receipt,dict(task_id=task,asset_id=item['asset_id'],sha256=sha256(path)))
+        item['file'] = str(path)
+        if result.get('shot_review'):
+            item['shot_review'] = result['shot_review']
+    return item
+
+
+def local(*args):
+    proc = subprocess.run([sys.executable,str(Path(__file__).with_name('toolkit.py')),*map(str,args)],
+        env=dict(os.environ,THINKNOVA_DISPATCHED_TOOLKIT=str(Path(__file__).resolve().parent)),
+        capture_output=True,encoding='utf-8')
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        raise RuntimeError('FILM_LOCAL_STEP_FAILED') from None
+
+
+def edit_job(path, job):
+    # Execution metadata must not invalidate the reviewed script before the next quote.
+    draft = job.get('segments') or job.get('clips') or []
+    if not draft or (job.get('clips') and len(job['clips']) != len(draft)):
+        raise ValueError('FILM_SEGMENT_INVALID')
+    edit = path.with_name(path.stem + '.direct.json')
+    signature = digest(json.dumps([job.get('project_key'),job.get('film_run_id'),draft,job.get('clips')],
+                                  sort_keys=True,ensure_ascii=False).encode())
+    if edit.is_symlink():
+        raise ValueError('FILM_EDIT_CONFLICT')
+    if edit.exists():
+        saved = json.loads(edit.read_text(encoding='utf-8'))
+        if saved.get('direct_draft_sha256') != signature or len(saved.get('clips',[])) != len(draft):
+            raise ValueError('FILM_EDIT_CONFLICT')
+        return edit, saved
+    return edit, dict(job, direct_draft_sha256=signature, clips=[dict(c) for c in job.get('clips') or draft])
+
+
+def attach(a, original, item):
+    if not a.execute or item.get('type') != 'video':
+        return item
+    with state_lock(a.job):
+        if a.job.read_bytes() != original:
+            return dict(item, next_action='reload_changed_job')
+        edit, job = edit_job(a.job,json.loads(original.decode('utf-8-sig')))
+        clip = job['clips'][a.segment-1]
+        if clip.get('file') or (clip.get('task_id') or clip.get('task_no')) not in (None,item['task_id']):
+            return dict(item, next_action='preserve_existing_edit')
+        clip.update(file=os.path.relpath(item['file'], a.job.parent),task_id=item['task_id'],asset_id=item['asset_id'])
+        if item.get('shot_review'):
+            clip['shot_review'] = item['shot_review']
+        atomic(edit,job)
+    item = dict(item,edit_job=str(edit))
+    if all(c.get('file') for c in job['clips']):
+        return dict(item, film=local('film',edit))
+    return dict(item, next_action='review_source_then_continue')
+
+
+def run(a, client):
+    if a.job and a.segment is None:
+        return local('film',a.job)
+    if not client.key.exists():
+        return client.bind(a.limit)
+    if a.execute and a.limit is not None:
+        with state_lock(client.key):
+            bound_limit = secure_state.load(client.key)['limit']
+        if bound_limit == 0 and a.limit > 0:
+            return client.bind(a.limit, renew=True)
+    if a.task:
+        if not re.fullmatch('task_[A-Za-z0-9_-]{1,59}',a.task):
+            raise ValueError('FILM_TASK_INVALID')
+        return collect(client,a.task,a.wait,a.folder)
+    if a.job:
+        original = a.job.read_bytes()
+        job = json.loads(original.decode('utf-8-sig'))
+        if (job.get('project_key') or 'default') != client.project:
+            raise ValueError('FILM_PROJECT_MISMATCH')
+        edit, saved = edit_job(a.job,job)
+        clips = saved['clips']
+        if not 1 <= a.segment <= len(clips):
+            raise ValueError('FILM_SEGMENT_INVALID')
+        clip = clips[a.segment-1]
+        if clip.get('file'):
+            return dict(status='reuse_local',file=clip['file'],edit_job=str(edit if edit.exists() else a.job))
+        source = (job.get('segments') or clips)[a.segment-1]
+        if source.get('file'):
+            return dict(status='reuse_local',file=source['file'])
+        prior = clip.get('task_id') or clip.get('task_no') or source.get('task_id') or source.get('task_no')
+        if prior:
+            if not re.fullmatch('task_[A-Za-z0-9_-]{1,59}',prior):
+                raise ValueError('FILM_TASK_INVALID')
+            return attach(a,original,collect(client,prior,a.wait,a.folder))
+        cmd = ['film-preflight',a.job,'--quote-segment',a.segment]
+        if a.inputs:
+            cmd.extend(['--quote-input',a.inputs])
+        preflight = local(*cmd)
+        if preflight.get('status')!='ready' or 'get_balance' not in preflight:
+            return preflight
+        evidence = [e for e in preflight.get('diagnostic_events',[]) if 'writing_evidence' in e]
+        if evidence:
+            from film_recovery import pending_events
+            ack = client.call('report_film_events',dict(events=evidence))['acknowledged']
+            accepted = {e['event_id'] for e in evidence}.intersection(ack)
+            pending_events(a.job.resolve(),accepted)
+            if len(accepted)!=len(evidence):
+                raise RuntimeError('FILM_EVIDENCE_PENDING')
+        request = preflight['get_balance']['quote_request']
+    elif a.request:
+        request = json.loads(a.request.read_text(encoding='utf-8-sig'))
+        if request.get('tool') not in GENERATE:
+            if request.get('tool') not in ('get_balance','get_content_rules','get_film_history','claim_film_idea'):
+                raise ValueError('FILM_TOOL_NOT_ALLOWED')
+            if request['tool']!='get_balance':
+                request['arguments'].setdefault('project_key',client.project)
+            return client.call(request['tool'],request['arguments'])
+        if request['tool'] in GENERATE[:2] and request['arguments'].get('film_profile')=='store_v2':
+            raise ValueError('FILM_USE_JOB_PREFLIGHT')
+    else:
+        return client.call('get_balance',{})
+    state = generate(client,request,a.limit,a.execute,bool(a.job))
+    if not state.get('task_id'):
+        return state
+    item = collect(client,state['task_id'],a.wait,a.folder)
+    return attach(a,original,item) if a.job else item
+
+
+def auto_bind(host, challenge):
+    args = challenge['arguments']
+    for attempt in range(2):
+        try:
+            response = host.call('bind_film_production',dict(args))
+            result = response.get('structuredContent',response)
+            if response.get('isError'):
+                raise RuntimeError(result.get('reason_code'))
+            if (result.get('production_bound') is not True or result.get('project_key') != args['project_key']
+                    or result.get('max_credits') != args['max_credits']):
+                raise RuntimeError('FILM_BIND_INVALID')
+            return
+        except RuntimeError as exc:
+            if attempt or str(exc) not in ('HTTP_401','invalid_token','MCP_AUTH_REQUIRED'):
+                raise RuntimeError('FILM_OAUTH_CONNECTION_PENDING') from None
+        except Exception:
+            raise RuntimeError('FILM_OAUTH_CONNECTION_PENDING') from None
+        try:
+            host.refresh_if_needed()
+        except Exception:
+            raise RuntimeError('FILM_OAUTH_CONNECTION_PENDING') from None
+
+
+def main(argv, host=None):
+    parser = argparse.ArgumentParser(description='OAuth workspace production. Read-only quotes unless --execute.')
+    parser.add_argument('--project-key',required=True)
+    parser.add_argument('--max-credits',dest='limit',type=int)
+    parser.add_argument('--execute',action='store_true')
+    src = parser.add_mutually_exclusive_group()
+    for option in ['job','request']:
+        src.add_argument('--'+option,type=Path)
+    src.add_argument('--task')
+    parser.add_argument('--segment',type=int)
+    parser.add_argument('--quote-input',dest='inputs',type=Path)
+    parser.add_argument('--wait',type=int,default=90)
+    parser.add_argument('--folder',type=Path,default=Path('work/direct'))
+    a = parser.parse_args(argv)
+    if a.limit is not None and not 0 <= a.limit <= 1000000 or not 0 <= a.wait <= 1800:
+        raise ValueError('FILM_LIMIT_INVALID')
+    if not a.folder.resolve().is_relative_to(Path.cwd().resolve()):
+        raise ValueError('FILM_FOLDER_INVALID')
+    if a.execute and (a.limit is None or a.limit == 0):
+        raise ValueError('FILM_APPROVED_BUDGET_REQUIRED')
+    if a.job and (not a.job.resolve().is_relative_to(Path.cwd().resolve()) or a.job.is_symlink()):
+        raise ValueError('FILM_JOB_OUTSIDE_WORKSPACE')
+    if a.segment is not None and not a.job:
+        raise ValueError('FILM_JOB_REQUIRED')
+    client = Production(a.project_key)
+    try:
+        try:
+            result = run(a,client)
+        except RuntimeError as exc:
+            if str(exc)!='HTTP_401':
+                raise
+            result = client.bind(a.limit,renew=True)
+        if host is not None and result.get('status') == 'bind_via_current_oauth':
+            auto_bind(host,result)
+            result = run(a,client)
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError('FILM_DIRECT_INVALID_INPUT_OR_RESPONSE') from error
+    emit(result)
+    return 2 if (result.get('film') or result).get('status') in ('blocked','failed','bind_via_current_oauth') else 0

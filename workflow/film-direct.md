@@ -1,0 +1,7 @@
+# 定时制作接续 / Scheduled production
+
+1. 在项目根目录使用 `python .thinknova-run.py film-direct --project-key KEY --max-credits N`。KEY 为真实项目键，无项目才用 default。N 不超过已允许的单次额度，省略时只读。遇 bind_via_current_oauth，通过当前账户的原生 MCP 或已连接的本地 OAuth 客户端调用 bind_film_production，原样传本次命令返回的 arguments。核对项目及额度，生产绑定成功后重复原命令。401 由宿主自动刷新一次后重新绑定；没有有效连接则保留进度，下一次可用会话自动接续。撤销或暂停时停止，禁止索取、导出密钥。
+2. 上述命令追加 `--request request.json`，文件格式为 {"tool":"get_content_rules","arguments":{}}（用标准 JSON 双引号）。普通短剧或图片按实际工具填完整参数和稳定 client_request_id。门店视频改用 `--job JOB --segment 1 --quote-input shot1.json`，按 film-preflight 输入准备。核对原片前不跳过第一段检查。
+3. 先只读报价。按单片、日、周剩余预算及账户限制重新算 N，只有在既有授权内追加 `--execute`。完成一段后再继续。结果不明重复同一指令及请求号，已知任务可用 `--task TASK` 只取件。门店重跑原指令以接回剪辑。检查返回的 edit_job，按原有工具做好原片审核与字幕，补齐剪辑所需字段，然后 `python .thinknova-run.py film EDIT_JOB`。仅以正式交付结果为准，发布仍走 Ego Lite。
+
+Use the real project key (default only without projects) and an approved per-request ceiling N. Bind only the locally generated arguments via the active OAuth client, verify production_bound and retry. On 401 refresh once through the host. Resume when connected, stop on revocation or pause. Use --request for rules, images and drama, --job with --segment and --quote-input for store video. Quote first. Before --execute cap N at the remaining approved film/day/week limits. Keep the same request ID on retry. Use --task to retrieve. Review the sources and finish the returned edit_job with film. Publication remains separate.

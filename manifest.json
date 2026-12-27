@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.96",
   "text_line_endings": "lf",
-  "revision": "1a15dc8eef4cf65fa9cac831be6f30f9387bc5dfb5f78aa1888b703744d328bb",
+  "revision": "2878ae14a58882e2982d859b969b4d7ac781a3e0f4d84076aad62eab899928bf",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "ca8f14f1ba2d847a5df680fda915386b516bff6c50ca73f3d5e66c813464950b"
+      "sha256": "9f2b1d6c02718acb33bfccc2270f116c9e54d0f21ec014334d0e98fb67e9d526"
     },
     {
       "path": "AUTOMATION.md",
@@ -102,6 +102,10 @@
     {
       "path": "film_cost.py",
       "sha256": "7fa9d55551daa34b8f2de44e1e059b69f8500b6d9e91067ccc2ddadefcf6faa5"
+    },
+    {
+      "path": "film_direct.py",
+      "sha256": "4c2835f68fefb5bd10734c305649b6712098cc1c4491af75d608d6bd57b285a3"
     },
     {
       "path": "film_events.py",
@@ -585,7 +589,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "ff52f250d42db402f36b6e5a5c49582d68aa0bd9103b6f69a3afba40ed270948"
+      "sha256": "3306cc4d745e2672fb5a4e1254c5fd83e67f4fc243f65e16885daf260542d17c"
     },
     {
       "path": "skills/produce/event-promo.md",
@@ -678,6 +682,10 @@
     {
       "path": "test_film_delivery.py",
       "sha256": "a3a674ec366468080bb4d7e92c9469c396b4b4e12e59ca5b265861a345918d1a"
+    },
+    {
+      "path": "test_film_direct.py",
+      "sha256": "d0edbba1d72230453ce8100643ba987936d01bf64510aa7b11ae1f011ae0ad92"
     },
     {
       "path": "test_film_events.py",
@@ -853,11 +861,15 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "65073a2538bd84cee2f5c6f185a84b6212de5da1396840076bf215c057d8832f"
+      "sha256": "de0b3adb0eb50fab53b45d47fea8cf6fed344b2fdff584d2618237d6163daaa9"
     },
     {
       "path": "update.py",
       "sha256": "0e5f1260f3469124dfd3bbd58e7ae7106fceac6d303a474eb6b30be7feab9e22"
+    },
+    {
+      "path": "workflow/film-direct.md",
+      "sha256": "a40a099f5e7acff56a1893b2e76fbd460d99e97db915f555a2a59405557fba79"
     },
     {
       "path": "workflow/legacy.md",

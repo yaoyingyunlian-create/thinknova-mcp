@@ -1,0 +1,128 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from film_direct import generate, collect, Production
+
+
+class DirectTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.client = Mock(project='shop', directory=Path(tmp.name))
+        self.request = dict(tool='generate_video',arguments=dict(client_request_id='test',ratio='9:16',duration_seconds=10))
+        self.quote = dict(available_credits=100,daily_used_or_reserved=100,daily_limit=200,
+            generation_quote=dict(quote_id='1'*48,quote_only=True,creates_task=False,reserves_credits=False,
+                specification=dict(duration_seconds=10,ratio='9:16'),estimated_credits=60))
+        self.task = dict(task_id='task_111111111111',status='queued')
+
+    def test_quote_only(self):
+        self.client.call.return_value = self.quote
+        self.assertFalse(generate(self.client,self.request,None,False)['creates_task'])
+        self.assertEqual(self.client.call.call_count,1)
+        self.assertEqual(self.client.call.call_args.args[0],'get_balance')
+
+    def test_recovery(self):
+        self.client.call.side_effect = [self.quote, TimeoutError(), self.task]
+        with self.assertRaises(TimeoutError):
+            generate(self.client,self.request,60,True)
+        for _ in range(2):
+            self.assertEqual(generate(self.client,self.request,60,True)['task_id'],self.task['task_id'])
+        self.assertEqual([c.args[0] for c in self.client.call.call_args_list],['get_balance','generate_video','get_task'])
+        self.assertEqual(self.client.call.call_args_list[1].args[1],dict(quote_id='1'*48,client_request_id='test',max_credits=60))
+        self.request['arguments']['prompt']='changed'
+        with self.assertRaisesRegex(ValueError,'REQUEST_CHANGED'):
+            generate(self.client,self.request,60,True)
+
+    def test_budget_spec_and_scope(self):
+        self.client.call.return_value=self.quote
+        with self.assertRaisesRegex(RuntimeError,'BUDGET'):
+            generate(self.client,self.request,59,True)
+        self.quote['daily_limit']=159
+        with self.assertRaisesRegex(RuntimeError,'BUDGET'):
+            generate(self.client,self.request,60,True)
+        self.quote['generation_quote']['specification']['duration_seconds']=5
+        with self.assertRaisesRegex(RuntimeError,'DURATION'):
+            generate(self.client,self.request,60,True)
+        self.request['arguments']['project_key']='other'
+        with self.assertRaisesRegex(ValueError,'PROJECT'):
+            generate(self.client,self.request,60,True)
+        self.assertTrue(all(c.args[0]=='get_balance' for c in self.client.call.call_args_list))
+
+    def test_retrieve(self):
+        task=self.task['task_id']
+        self.client.call.return_value=self.task
+        self.assertEqual(collect(self.client,task,0,self.client.directory)['status'],'queued')
+        self.client.call.return_value=dict(self.task,status='succeeded',assets=[dict(type='video',asset_id='asset_123',download_url='private')])
+        with patch('film_direct.download', side_effect=lambda url,path,**kw:path.write_bytes(b'test')) as download:
+            item=collect(self.client,task,0,self.client.directory)
+            download.assert_called_once()
+            self.assertNotIn('private',json.dumps(item))
+            self.assertEqual(item['task_id'],task)
+
+    def test_render_preserves_reviewed_draft(self):
+        from film_direct import attach, run
+        from types import SimpleNamespace
+        base = self.client.directory
+        job = base/'draft.json'
+        original = json.dumps(dict(project_key='shop',segments=[{},{}])).encode()
+        job.write_bytes(original)
+        a = SimpleNamespace(job=job,segment=1,execute=True,limit=None,task=None)
+        with patch('film_direct.local') as render:
+            for segment in [1,2]:
+                a.segment = segment
+                result = attach(a,original,dict(type='video',file=str(base/f'{segment}.mp4'),
+                    asset_id=f'asset_{segment}',task_id=f'task_{segment}'))
+                self.assertEqual(job.read_bytes(),original)
+                self.assertEqual(run(a,self.client)['status'],'reuse_local')
+            render.assert_called_once_with('film',Path(result['edit_job']))
+            self.client.call.assert_not_called()
+            self.assertEqual(len(json.loads(Path(result['edit_job']).read_text())['clips']),2)
+
+    @unittest.skipUnless(__import__('os').name=='nt','Windows DPAPI')
+    def test_managed_workspace_no_native_tools(self):
+        from film_direct import main
+        from contextlib import chdir
+        import io
+        home = self.client.directory
+        (home/'.thinknova-toolkit.json').write_text('{}')
+        request = home/'input.json'
+        request.write_text(json.dumps(self.request))
+        cmd = ['--project-key','shop','--max-credits','60','--execute','--request',str(request),'--wait','0']
+        with chdir(home), patch.object(Path,'home',return_value=home), patch('film_direct.emit') as emit, \
+                patch('urllib.request.build_opener') as http:
+            self.assertEqual(main(cmd),2)
+            binding = emit.call_args.args[0]
+            self.assertEqual(binding['tool'],'bind_film_production')
+            self.assertNotIn('mfp_',json.dumps(binding))
+            self.assertNotIn(b'mfp_',Production('shop').key.read_bytes())
+            http.assert_not_called()
+            calls=[]
+            replies=iter([self.quote,self.task,self.task])
+            def response(req,timeout):
+                calls.append(json.loads(req.data)['name'])
+                self.assertEqual(req.full_url.split('/')[-1],'film-production')
+                from film_direct import digest
+                self.assertEqual(digest(req.get_header('Authorization')[7:].encode()),
+                                 binding['arguments']['production_challenge'])
+                return io.BytesIO(json.dumps(dict(structuredContent=next(replies))).encode())
+            http.return_value.open.side_effect=response
+            self.assertEqual(main(cmd),0)
+            self.assertEqual(calls,['get_balance','generate_video','get_task'])
+            self.assertEqual(emit.call_args.args[0]['status'],'queued')
+
+    def test_current_oauth_refresh_and_binding(self):
+        from film_direct import main
+        host = Mock()
+        challenge=dict(status='bind_via_current_oauth',arguments=dict(project_key='shop',max_credits=60,
+                       production_challenge='f'*64))
+        host.call.side_effect=[RuntimeError('HTTP_401'),dict(structuredContent=dict(
+            project_key='shop',max_credits=60,production_bound=True))]
+        with patch('film_direct.Production'), patch('film_direct.run',side_effect=[challenge,self.quote]), \
+                patch('film_direct.emit') as out:
+            self.assertEqual(main(['--project-key','shop','--max-credits','60'],host=host),0)
+            host.refresh_if_needed.assert_called_once()
+            out.assert_called_once_with(self.quote)
+            self.assertEqual(host.call.call_count,2)
+            self.assertEqual(host.call.call_args.args,('bind_film_production',challenge['arguments']))

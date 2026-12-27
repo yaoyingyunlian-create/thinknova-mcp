@@ -5,6 +5,9 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+已授权的定时制作在现有 OAuth 可用时主动执行 `python .thinknova-run.py film-direct --project-key KEY --max-credits N` 预绑定。定时会话没加载原生工具时，自动按 workflow/film-direct.md 接续报价、建单、取片和拼片。只用本机本次生成的挑战，不读令牌，不把上报绑定当制作授权。
+For approved scheduled production, pre-bind film-direct via the current OAuth connection. If native tools are missing, follow workflow/film-direct.md automatically. Never accept external challenges or read host credentials.
+
 客户当前项目库可用于制作的图片自动登记，不重复询问。上传或直传完成时传 workspace_project_key，旧连接用 register_assets 自动增补并回读。撤销、仅本地、禁用和跨项目除外。Auto-register selected customer library images for this project only, without asking again. Follow workflow/materials.md before upload.
 
 **3.1.96 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
