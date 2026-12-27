@@ -39,6 +39,8 @@ def summary(raw, code):
     info = {'exit_code': code}
     if not isinstance(result, dict):
         return dict(info, status='unparsed', next_action='inspect_local_output')
+    if 'film_sync' in result:
+        info['film_sync'] = result['film_sync']
     if 'contact_sheet_paths' in result:
         for key in ('contact_sheet_paths', 'history_action', 'review_steps', 'samples', 'segment'):
             if key in result:

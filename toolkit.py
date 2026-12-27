@@ -763,7 +763,8 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                                               failure_report=result)
                     else:
                         record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'], failure_report=result)
-                result['diagnostic_events'] = pending_events(job_path)
+                from film_sync import after_stage
+                after_stage(job_path, result, oauth_host)
             except (OSError, ValueError, LocalStateBusy):
                 result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'
         if job_path and result.get('status') == 'ready' and guided:
@@ -957,7 +958,8 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                 code = str(result.get('error', '')).split(':', 1)[0]
                 safe_code = code if re.fullmatch(r'[A-Z0-9_]{2,64}', code) else 'FILM_REVIEW_PREPARATION_FAILED'
                 record_external_event(ROOT, job_path, 'recheck' if args.recheck else 'quality', 'failed', safe_code)
-            result['diagnostic_events'] = pending_events(job_path)
+            from film_sync import after_stage
+            after_stage(job_path, result, oauth_host)
         except (OSError, ValueError, LocalStateBusy):
             result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'
         emit(result)

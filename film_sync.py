@@ -38,6 +38,10 @@ def sync(job, ack=(), legacy=False, host=None):
     diagnostics = pending_events(job, set(ack), legacy=legacy)
     profiles = patrol_events(ack, 50)
     delivered = set()
+    transport = None
+    if host is None and not legacy:
+        from film_transport import drain
+        delivered, transport = drain(job, diagnostics, profiles)
     if host is not None:
         for batch in (diagnostics, profiles):
             if batch:
@@ -46,11 +50,13 @@ def sync(job, ack=(), legacy=False, host=None):
                 except Exception:
                     # A connector failure must not leak its credential-bearing error or drop work.
                     break
-        if delivered:
-            diagnostics = pending_events(job, delivered, legacy=legacy)
-            profiles = patrol_events(delivered, 50)
+    if delivered:
+        diagnostics = pending_events(job, delivered, legacy=legacy)
+        profiles = patrol_events(delivered, 50)
     events = (diagnostics + profiles)[:50]
     result = dict(events=events)
+    if transport:
+        result['film_sync'] = transport
     if delivered:
         result['acknowledged'] = sorted(delivered)
     if events:
@@ -61,3 +67,10 @@ def sync(job, ack=(), legacy=False, host=None):
             on_success='repeat film-events on same JOB with --ack for each acknowledged sent ID only',
             on_failure='keep queued for next patrol, continue other batch, never regenerate or publish')
     return result
+
+
+def after_stage(job, result, host):
+    state = sync(job, host=host)
+    result['diagnostic_events'] = [e for e in state['events'] if 'profile_observation' not in e]
+    if 'film_sync' in state:
+        result['film_sync'] = state['film_sync']
