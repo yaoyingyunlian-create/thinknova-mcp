@@ -110,6 +110,28 @@ def check_anchor(job):
             raise ValueError(f'STORY95_CONTINUITY_REQUIRED: segment {i} anchor')
 
 
+def opening_description(clip,number,hints):
+    """Build an image-only instruction without changing the approved script."""
+    frames = hints.get('frames')
+    override = frames.get(str(number)) if isinstance(frames,dict) else None
+    for value in (clip.get('first_frame_prompt'),override,clip.get('prompt')):
+        if isinstance(value,str) and value.strip():
+            return value
+    shots = clip.get('storyboard')
+    first = shots[0] if isinstance(shots,list) and shots and isinstance(shots[0],dict) else {}
+    action = first.get('action')
+    if not isinstance(action,str) or not action.strip():
+        raise ValueError(f'FILM_FRAME_PROMPT_REQUIRED: segment {number} storyboard[0].action')
+    # Use the opening beat only. Later actions, dialogue and audio cues do not
+    # belong on a still and should never be rendered as text.
+    parts = []
+    for label,value in (('Location',clip.get('location')),('Framing',first.get('framing'))):
+        if isinstance(value,str) and value.strip():
+            parts.append(label+': '+value.strip())
+    parts.append('Freeze the beginning of this action: '+action.strip())
+    return '. '.join(parts)
+
+
 def reference_request(job,role,key):
     refs = job['story95_references']
     hints = job.get('reference_prompts') or {}
@@ -134,12 +156,12 @@ def reference_request(job,role,key):
                       (clip.get('reference_boards') or {}).get('product')):
             if value and value not in ids:
                 ids.append(asset(value))
-        if not ids or not clip.get('first_frame_prompt',clip.get('prompt')):
-            raise ValueError('FILM_FRAME_PROMPT_REQUIRED')
+        if not ids:
+            raise ValueError(f'STORY95_REFERENCE_REQUIRED: segment {key}')
         if len(ids)>9:
             raise ValueError('STORY95_REFERENCE_LIMIT')
         prompt = ('Opening still only. Preserve each referenced face, clothing, product and location. '
-                  'Character references in order: '+', '.join(people)+'. '+(clip.get('first_frame_prompt') or clip['prompt']))
+                  'Character references in order: '+', '.join(people)+'. '+opening_description(clip,key,hints))
     rid = request_id(job,role,key)
     if role=='frame' and clip.get('first_frame_request_id'):
         rid = clip['first_frame_request_id']
@@ -366,6 +388,10 @@ def prepare(client,path,cap=None,execute=False):
         for field in ('fictional_cast','reference_prompts'):
             if field in hints and field not in job:
                 job[field] = hints[field]
+        # Per-run notes may add missing frame guidance to an older embedded cast plan.
+        frames = (hints.get('reference_prompts') or {}).get('frames')
+        if frames and 'reference_prompts' in source:
+            job['reference_prompts'].setdefault('frames',frames)
         permitted = (rules.get('effective_rules') or {}).get('authorized_asset_ids') or []
         supplied = hints.get('reference_boards') or {}
         for key,value in (supplied.get('cast') or {}).items():
@@ -461,8 +487,11 @@ def prepare(client,path,cap=None,execute=False):
             for i,(role,key) in enumerate(slots):
                 bind(probe,role,key,'asset_preview'+str(i))
             probe,_ = discover(probe)
-            for role,key in slots:
-                reference_request(probe,role,key)
+            # A read-only quote for a dependency must not require future frame
+            # prompts. Before spending, check all remaining inputs locally.
+            if paid_today:
+                for role,key in slots:
+                    reference_request(probe,role,key)
             plan_images(path,probe,rules,ledger,probe=True)
             role,key = slots[0]
             label = role+':'+str(key)
@@ -488,7 +517,9 @@ def prepare(client,path,cap=None,execute=False):
         if draft.get('status')=='inspect_frames':
             return draft
         for key in ('fictional_cast','reference_prompts'):
-            if key not in source:
+            if key in source:
+                draft[key] = source[key]
+            else:
                 draft.pop(key,None)
         if draft != source:
             if not recoverable(path,source):

@@ -81,6 +81,84 @@ class TestBoards(unittest.TestCase):
     def prepare(self,cap=36):
         return boards.prepare(self.client,self.path,cap,bool(cap))
 
+    def legacy_print_job(self):
+        j = self.job
+        j['segments'] = [dict(location='快印店',duration_seconds=15,
+            storyboard=[dict(framing='近景',action=f'店主A拿起第{i}份样张',sound='翻页声'),
+                        *[dict(action='后续镜头') for _ in range(4 if i==1 else 3)]],
+            dialogue=[dict(speaker=n,text='不应出现在图片中') for n in ('店主A','店主B')*2])
+            for i in range(1,4)]
+        j.pop('fictional_cast')
+        j.pop('reference_prompts')
+        j['writing_steps']=j['writing_steps'][:4]
+        j['story_review']=dict(status='checked')
+        self.client.rules.update(rules(3,False,[['first_frame','cast','cast']]))
+        self.save()
+        plan = self.prepare(None)
+        self.assertEqual(plan['status'],'prepare_image_plan')
+        boards.atomic(Path(plan['plan_file']),dict(project_key=j['project_key'],film_run_id=j['film_run_id'],
+            fictional_cast=['店主A','店主B'],reference_prompts=dict(cast={'店主A':'adult','店主B':'adult'},
+            fictional_scene=True,scene='print shop')))
+
+    def test_legacy_storyboard_only_resume(self):
+        self.legacy_print_job()
+        raw = self.path.read_bytes()
+        self.assertEqual(completed(self.job),4)
+        self.assertEqual(self.prepare(None)['status'],'quoted')
+        self.assertEqual(self.client.requests[-1]['tool'],'generate_image')
+        self.assertFalse(self.client.tasks)
+        for _ in range(3):
+            self.assertEqual(self.prepare()['status'],'processing')
+        self.client.timeout=True
+        with self.assertRaisesRegex(RuntimeError,'PENDING'):
+            self.prepare()
+        for _ in range(2):
+            self.assertEqual(self.prepare()['status'],'processing')
+        state = self.prepare()
+        self.assertEqual(state['status'],'inspect_frames')
+        self.assertEqual(self.path.read_bytes(),raw)
+        edits = [x['arguments'] for x in self.client.requests if x['tool']=='edit_image']
+        self.assertEqual(len(edits),3)
+        for i,request in enumerate(edits,1):
+            for word in ('快印店','近景',f'店主A拿起第{i}份样张'):
+                self.assertIn(word,request['prompt'])
+            for word in ('asset_preview','后续镜头','不应出现在图片中','翻页声'):
+                self.assertNotIn(word,str(request))
+            self.assertEqual(request['reference_asset_ids'],['asset_1','asset_2','asset_3'])
+            self.assertEqual(request['client_request_id'],boards.request_id(self.job,'frame',i))
+        boards.atomic(Path(state['observation_file']),{str(r['segment']):dict(r,evidence='柜台及打印机与场景图匹配')
+                      for r in state['frames']})
+        self.assertTrue(self.prepare()['changed'])
+        self.assertFalse(self.prepare()['changed'])
+        saved = boards.read(self.path)
+        self.assertEqual(saved['film_run_id'],self.job['film_run_id'])
+        self.assertEqual(saved['writing_steps'],self.job['writing_steps'])
+        self.assertEqual(next(self.path.parent.glob('*.bak')).read_bytes(),raw)
+        for old,new in zip(self.job['segments'],saved['segments']):
+            self.assertTrue(all(new[k]==v for k,v in old.items()))
+            self.assertNotIn('first_frame_prompt',new)
+            self.assertNotIn('prompt',new)
+        self.assertEqual(len(self.client.tasks),6)
+
+    def test_missing_late_action_allows_quote_only(self):
+        self.legacy_print_job()
+        self.job['segments'][2]['storyboard'][0].pop('action')
+        self.save()
+        self.assertEqual(self.prepare(None)['status'],'quoted')
+        with self.assertRaisesRegex(ValueError,'segment 3'):
+            self.prepare()
+        self.assertFalse(self.client.tasks)
+
+    def test_image_hint_precedence(self):
+        clip = dict(first_frame_prompt='approved',prompt='legacy',storyboard=[dict(action='lift cup')])
+        hints = dict(frames={'1':'override'})
+        self.assertEqual(boards.opening_description(clip,1,hints),'approved')
+        clip['first_frame_prompt']='  '
+        self.assertEqual(boards.opening_description(clip,1,hints),'override')
+        self.assertEqual(boards.opening_description(clip,2,hints),'legacy')
+        clip.pop('prompt')
+        self.assertIn('lift cup',boards.opening_description(clip,2,hints))
+
     def test_reconnect(self):
         self.assertEqual(self.prepare(None)['status'],'quoted')
         self.assertFalse(self.client.tasks)

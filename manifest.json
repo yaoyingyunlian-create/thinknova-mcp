@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.97",
   "text_line_endings": "lf",
-  "revision": "aa8cfa30fade119568bd72dff9f0adcf1a9541d1790ed140a709074b65191243",
+  "revision": "3f74b6667af60739f7641c0b147c76a278ecbde5a9148fa073726cfda13f61ba",
   "files": [
     {
       "path": ".gitignore",
@@ -105,7 +105,7 @@
     },
     {
       "path": "film_boards.py",
-      "sha256": "3038ac94baedc6a386bf147c493478c0d3af18966c57fce2d49ada8604ac1b3c"
+      "sha256": "9d42aab116162921ca597776347e31cc75d30cfed30602f2865e05ec5edab0bd"
     },
     {
       "path": "film_cost.py",
@@ -701,7 +701,7 @@
     },
     {
       "path": "test_film_boards.py",
-      "sha256": "ece20f444e5a83beb0c7225020a13638218f2a5e114db571ff7ab16d9ffd78b5"
+      "sha256": "1a4809ed2981002cbbf3a2a1ff64748254fcc0f2c0c4ebc02a24ccd3a1609660"
     },
     {
       "path": "test_film_cost.py",
@@ -909,7 +909,7 @@
     },
     {
       "path": "workflow/film-direct.md",
-      "sha256": "b4a086357aecfb2a027e080e5ad117029da35b98d191b462804ede6e72a331f9"
+      "sha256": "34bc052a589d6a59ab206dc19139745770563608c1068d5603929175ed8d6db8"
     },
     {
       "path": "workflow/intake97.md",
@@ -945,7 +945,7 @@
     },
     {
       "path": "workflow/story96.md",
-      "sha256": "e65f93c853d769ce0fdb22f60bf05e4f74b6e35185fa8dab0ec8c367f88c477e"
+      "sha256": "8c79e5acb04836a9de57f2ef02d5cefced0a09dfbb870355eee2779927cb76ad"
     },
     {
       "path": "workflow/styles96.md",

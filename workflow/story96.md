@@ -9,6 +9,7 @@ These rules override examples, including two-part stories. Resume saved work as 
    未使用题材库或空库时自行选题，已领则按原点子写一稿。下文所有讲故事的方式仅供参考，不要求重写，提醒合并一次。事实、隐私、授权、预算、台词容量、参考图及文件完整性仍强制检查。
    Self-select by default. Library optional. All narrative patterns below are examples only; combine suggestions once, never force a rewrite. Verify facts, rights, privacy, cost, speech fit, references and file integrity.
 2. 第 4 步后助理先执行 asset_preparation（见 workflow/film-direct.md），由程序排图并绑定，缺观察时由助理看图。Run asset_preparation after step 4 and inspect the returned images.
+   旧稿不用补写 prompt。工具包从每段地点和第一镜景别、动作自动准备首帧，保留原运行号。Resume legacy jobs with the original run ID. Frame prompts derive from location and the opening shot, without editing the script.
    用同项目、同运行号的 get_content_rules 原响应执行 `python film_rule_check.py snapshot JOB RULES --project-key KEY`，保存 video_reference_capabilities，不手填 limit。story95_references={cast,scene} 保存授权图，每段填 appearing_cast（含无台词者），
    `reference_asset_ids/reference_roles` 对应首帧、实际出镜人物和场景。复现角色沿用原图，不为未出镜者占位；超限先调整，不丢授权或必需图。
    外景必须注明 scene_scope=offsite 和 location。首帧已覆盖的角色或背景，用 first_frame_coverage={first_frame_asset_id,cast,scene,evidence} 记录核实过的资产与所见；未经核实不省略。第 5 步重排后须再独立审稿，正式报价为准。
