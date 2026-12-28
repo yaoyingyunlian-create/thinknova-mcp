@@ -11,6 +11,7 @@ from automation import atomic
 from cli_output95 import emit
 from creative_review import normalize, story_gate
 import story95
+from quality_policy import ordinary_fiction
 from draft_recovery97 import rebind, retry_state
 from local_state import state_lock
 from quality91 import check_structure, form, preflight, sha256, writing93, writing94, writing96
@@ -274,6 +275,8 @@ def route(job, base=None):
     from writing_refs96 import snapshot
     if snapshot(job, base):
         return 'guided' if continuation(job) else 'resume'
+    if ordinary_fiction(job):
+        return 'other'
     if experimental:
         return 'guided'
     if form(job) == 'shop' and isinstance(job.get('customer_intro_request'), str) and job['customer_intro_request'].strip():
@@ -437,6 +440,56 @@ def story_summary(story, past, job):
                 rewrite_count=int(bool(job.get('writing_revision_requested'))))
 
 
+def fiction_script(job):
+    """Ordinary scripted footage has no store format, minimum dialogue or review vote."""
+    from store_film import check_dialogue_capacity
+    from hashlib import sha256 as hash_bytes
+    clips = job.get('segments') or job.get('clips')
+    if not isinstance(clips,list) or not clips:
+        raise ValueError('FILM_SCRIPT_SEGMENTS_REQUIRED')
+    spoken = []
+    language = job.get('speech_language')
+    if language is not None and not isinstance(language,str):
+        raise ValueError('FILM_SCRIPT_LANGUAGE_INVALID')
+    for index,clip in enumerate(clips,1):
+        if not isinstance(clip,dict):
+            raise ValueError(f'FILM_SCRIPT_SEGMENT_INVALID: segment {index}')
+        duration = clip.get('duration_seconds',clip.get('planned_seconds'))
+        lines = clip.get('dialogue',[])
+        if type(duration) is not int or duration<=0:
+            raise ValueError(f'FILM_SCRIPT_SEGMENT_INVALID: segment {index} duration_seconds')
+        if not isinstance(lines,list) or any(not isinstance(line,dict) or any(
+                not isinstance(line.get(k),str) or not line[k].strip() for k in ('speaker','text')) for line in lines):
+            raise ValueError(f'FILM_SCRIPT_DIALOGUE_INVALID: segment {index}')
+        shots = clip.get('storyboard')
+        if not lines and not (isinstance(clip.get('prompt'),str) and clip['prompt'].strip()
+                or isinstance(shots,list) and any(isinstance(s,dict) and isinstance(s.get('action'),str)
+                                                  and s['action'].strip() for s in shots)):
+            raise ValueError(f'FILM_SCRIPT_SEGMENT_INVALID: segment {index} missing action or dialogue')
+        check_dialogue_capacity(dict(dialogue=lines),index,language,duration=duration)
+        spoken.extend(line['text'] for line in lines)
+    digest = hash_bytes('\n'.join(spoken).encode('utf-8')).hexdigest()
+    report = dict(project_purpose='fiction',capacity=[],reviews_advisory_only=True)
+    for field,key in (('blind_review','blind_dialogue_review'),('independent_review','independent_review')):
+        review = job.get(key)
+        status = 'not_checked'
+        if isinstance(review,dict):
+            if field=='blind_review' and review.get('sha256')!=digest:
+                status = 'unverified'
+            elif review.get('issues') or review.get('status') not in ('pass','passed'):
+                status = 'advisory'
+            else:
+                status = 'reported_pass'
+        report[field] = status
+    return report
+
+
+def fiction_guidance(path):
+    return dict(status='fiction', next_action='film-preflight',
+                command=['python','.thinknova-run.py','film-preflight',str(path),'--script-only'],
+                reviews_advisory_only=True, creates_task=False, reserves_credits=False)
+
+
 def advance(path, requested, *, _probe=False):
     # Later steps can diagnose independent errors but cannot advance past a gap.
     if _probe and requested not in (3, 4, 5):
@@ -447,6 +500,8 @@ def advance(path, requested, *, _probe=False):
             return {'status':'resume_original', 'next_action':'verify_original_quote_or_task_on_server'
                     if route(job, path.parent) == 'resume' else 'use_original_snapshot',
                     'new_quote_allowed':False, 'creates_task':False, 'reserves_credits':False}
+        if ordinary_fiction(job):
+            return fiction_guidance(path)
         if job.get('quality_policy_revision', '91') not in ('91', '90', 90, 91, EXP_QUALITY):
             raise ValueError('Existing versioned jobs keep their original workflow.')
         if route(job) == 'customer_directed':
@@ -830,6 +885,8 @@ def step_context(path, step=None):
     if route_name in ('resume', 'numbered_story', 'customer_directed'):
         return dict(status=route_name, next_action='use_original_snapshot' if route_name != 'customer_directed'
                     else 'follow_customer_direction', allow_create=False)
+    if ordinary_fiction(job):
+        return fiction_guidance(path)
     if retry_state(path, job) == 'stopped':
         return DraftStopped('WRITING_REVIEW_FAILED').result()
     # Only initialize an unsaved workflow in memory. Never bind or create a run here.

@@ -61,6 +61,17 @@ def snapshot(response, project):
                              'rule': part.strip(), 'source': source or sources.get(root, 'unknown'),
                              'origin': (origins.get(root) or {}).get('type', 'unknown')})
 
+    from quality_policy import ordinary_fiction
+    if ordinary_fiction(dict(project_key=project,content_rules=response)):
+        add('禁令', 'prohibitions', rules.get('prohibitions'))
+        add('禁令', 'visual_constraints.prohibitions', (rules.get('visual_constraints') or {}).get('prohibitions'))
+        add('编剧要求', 'editorial_instructions', rules.get('editorial_instructions'))
+        return dict(project_key=project,project_purpose='fiction',source='get_content_rules',
+                    version=response['version'],defaults_revision=response.get('defaults_revision'),
+                    rules_schema_version=response.get('rules_schema_version'),
+                    prohibition_provenance=(response.get('creation_rule_precedence') or {}).get('prohibition_provenance'),
+                    items=rows)
+
     for key in ('featured_service', 'products', 'marketing_message'):
         add('商品卖点', 'shop_profile.' + key, shop.get(key))
     for group, facts in (shop.get('confirmed_facts') or {}).items():
@@ -149,7 +160,7 @@ def run(args):
                 state.pop('report', None)
             state['read_at'] = now()
             result = {'version': snap['version'], 'items': len(snap['items'])}
-            if job.is_file() and 'video_reference_capabilities' in state:
+            if snap.get('project_purpose')!='fiction' and job.is_file() and 'video_reference_capabilities' in state:
                 from film_intake97 import intake
                 draft = read(job)
                 if draft.get('film_form', 'shop') in ('shop', 'genre') and not draft.get('writing_steps'):

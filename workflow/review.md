@@ -1,3 +1,8 @@
+## 短剧审稿 / Fiction scripts
+
+普通 fiction 盲读、独审只给修改建议。无需两轮双过。以下门店独审要求不适用于普通短剧。成片真实音画问题仍按质检处理。
+Blind and independent script reviews are optional advice for ordinary fiction. Store review requirements below do not apply. Actual media checks still apply.
+
 ## 逐句复核 / Review each missing line
 
 91 和 91-exp1：出现 dialogue_reviews（旧版 dialogue_review）时，候选区间仅供回听，不是字幕时间。只交预览，不发布、不补拍、不猜时间。在工具包根目录由本人运行

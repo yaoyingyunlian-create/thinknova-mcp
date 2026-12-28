@@ -1,5 +1,8 @@
 # ThinkNova 视频制作工具包 / Film toolkit
 
+普通短剧优先按同项目 get_content_rules 返回的 project_purpose=fiction 识别。JOB 保留该字段；不套门店六步、三地点、卖点卡或到店结尾。单场可多镜，locations 只记真实地点。直接运行 python .thinknova-run.py film-preflight JOB.json --script-only。status=ready 即可按原普通视频流程询价。盲读、独审、重复提示仅供优化，无需双过、反复退稿或凑地点。已建单先查原单，仍遵守预算、媒体质检和发布授权。
+For ordinary fiction retain the matching project_purpose=fiction. A single location may span multiple shots. Skip store steps, cards and closing requirements. Run film-preflight JOB.json --script-only. On ready use the standard video quote flow. Blind reads, independent opinions and repeat warnings are advisory. Preserve original tasks, budgets, media checks and publishing permissions.
+
 普通门店稿第 4 步后、旧稿卡在参考图或连续性时，助理主动执行 asset_preparation，按 workflow/film-direct.md 接回原单、看图、绑定和复核。不要让客户填资产号，不另开作品。视频额度不能代替出图授权。
 After step 4 or on legacy reference errors, run asset_preparation as described in workflow/film-direct.md. Inspect actual frames, bind and review in the original run. Never spend video-only approval on images.
 

@@ -142,9 +142,14 @@ def classify(path, job, raw, item, project, journal, rules):
         return 'producing'
     rejected = job.get('writing_rejected_drafts', [])
     require(isinstance(rejected, list))
+    if job.get('writing_stopped') is True or job.get('draft_status') == 'stopped':
+        return 'stopped'
+    from quality_policy import ordinary_fiction
+    if ordinary_fiction(job) and (job.get('clips') or job.get('segments')):
+        return 'ready'
     from draft_recovery97 import retry_state
     retry = retry_state(path, job)
-    if job.get('writing_stopped') is True or job.get('draft_status') == 'stopped' or retry == 'stopped':
+    if retry == 'stopped':
         return 'stopped'
     if retry == 'retry':
         item['next_action'] = 'recheck_original_draft_once'

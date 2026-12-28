@@ -8,7 +8,7 @@ import unicodedata
 
 from automation import atomic
 from local_state import state_lock
-from quality_policy import experimental_store, silence91
+from quality_policy import experimental_store, silence91, ordinary_fiction
 
 
 def normalize(value):
@@ -310,6 +310,7 @@ def review(job_path, job, version, report=None, delivered=False):
                         hints.append(dict(file=name, line=number, category=kind, original=line,
                                           provenance='unverified'))
     fingerprint = hashlib.sha256(json.dumps(signature, ensure_ascii=False).encode()).hexdigest()
+    fiction = ordinary_fiction(job)
     record = job.get('creative_record')
     if record is not None:
         same_scene = silence91(job) and job.get('film_form') == 'genre'
@@ -318,17 +319,25 @@ def review(job_path, job, version, report=None, delivered=False):
         if writing96(job):
             counts = range(3, 13)
         fields = ('work_id', 'opening_line') if writing96(job) else ('work_id', 'customer_type', 'opening_line')
+        if fiction and isinstance(record, dict):
+            record = {'customer_type':'', 'opening_line':'', **record}
+            fields = ('work_id',) if 'work_id' in record else ()
         if (not isinstance(record, dict) or not isinstance(record.get('locations'), list)
+                or (fiction and not isinstance(record.get('opening_line'), str))
                 or not isinstance(record.get('customer_type'), str)
-                or len(record['locations']) not in counts or any(not isinstance(s, str) or not normalize(s)
+                or not record['locations'] or (not fiction and len(record['locations']) not in counts)
+                or any(not isinstance(s, str) or not normalize(s)
                 for s in [*record['locations'], *(record.get(k) for k in fields)])
-                or (job.get('writing_version') != '0.2' and not same_scene and len({normalize(s) for s in record['locations']}) != 3)):
+                or (not fiction and job.get('writing_version') != '0.2' and not same_scene and len({normalize(s) for s in record['locations']}) != 3)):
             raise ValueError('FILM_CREATIVE_RECORD_INVALID')
-        try:
-            date.fromisoformat(record['date'])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError('FILM_CREATIVE_DATE_INVALID') from exc
-        record = {k: record[k] for k in ('date','work_id','locations','customer_type','opening_line')}
+        if fiction and not all(key in record for key in ('work_id', 'date')):
+            record = None  # No stable identity to append to history.
+        else:
+            try:
+                date.fromisoformat(record['date'])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError('FILM_CREATIVE_DATE_INVALID') from exc
+            record = {k: record[k] for k in ('date','work_id','locations','customer_type','opening_line')}
     with state_lock(path):
         state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
         from story95 import enabled
@@ -389,7 +398,7 @@ def review(job_path, job, version, report=None, delivered=False):
             saved = dict(record, status='delivered')
             if job.get('writing_policy_revision') == '92':
                 saved['premise'] = (job.get('writing_summary') or {}).get('premise', '')
-            if job.get('writing_version') == '0.2':
+            if not fiction and job.get('writing_version') == '0.2':
                 choice = job['writing_choice']
                 saved.update(card_id=job['selected_card_id'], opening_type=job['opening_type'],
                              story_structure=job['story_structure'], grid=choice.get('grid'),
@@ -406,7 +415,8 @@ def review(job_path, job, version, report=None, delivered=False):
         return {'status':'checked' if state.get('fingerprint') == fingerprint else 'review_due',
                 'fingerprint':fingerprint, 'recent_deliveries':history, 'repeated':repeats,
                 'local_candidates': hints if state.get('fingerprint') != fingerprint else [],
-                'record_status':'provided' if record else 'unknown',
+                'record_status':'provided' if record else (
+                    'untracked_missing_identity' if fiction and job.get('creative_record') else 'unknown'),
                 'conflicts': [finding for finding in ((state.get('report') or {}).get('findings', [])
                               if state.get('fingerprint') == fingerprint else [])
                               if finding.get('decision') in ('conflict', 'pause_quote')]}

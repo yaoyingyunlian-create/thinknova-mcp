@@ -581,6 +581,10 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
             emit(dict(status='blocked', error='FILM_SCRIPT_DRAFT_INVALID',
                                   missing_fields=['job: JSON object required']))
             return 2
+        from quality_policy import ordinary_fiction
+        if ordinary_fiction(draft):
+            emit(dict(status='optional', reviews_advisory_only=True, next_action='film-audience-context'))
+            return 0
         if silence91(draft):
             from quality91 import review_template, review_context
         else:
@@ -612,7 +616,7 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
             except (OSError, ValueError, LocalStateBusy):
                 pass
         from store_film import DialogueCapacityError, check_dialogue_capacity
-        guided = False
+        guided = fiction = False
         story_timing = None
         script_report = {}
         quality90_report = None
@@ -639,7 +643,13 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                     else:
                         from quality90 import preflight as quality90_preflight
                     quality90_report = quality90_preflight(draft, for_quote=guided) if silence91(draft) else quality90_preflight(draft)
-                if isinstance(draft, dict) and draft.get('film_form') == 'music_brand':
+                from quality_policy import ordinary_fiction
+                fiction = ordinary_fiction(draft)
+                if fiction:
+                    from film_writing import fiction_script
+                    if args.script_only or route(draft,job_path.parent)!='resume':
+                        script_report = fiction_script(draft)
+                elif isinstance(draft, dict) and draft.get('film_form') == 'music_brand':
                     from music_brand import validate
                     validate(draft, job_path.parent)
                     script_report['story_review'] = dict(mode='music_brand', speech='not_applicable')
@@ -765,7 +775,9 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                 version = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))['version']
                 checked = creative_review(job_path, draft, version, review_report)
                 result['creative_review'] = checked
-                if checked.get('repeated') and draft.get('film_form', 'shop') not in ('shop', 'genre'):
+                if fiction:
+                    checked['advisory_only'] = True
+                if not fiction and checked.get('repeated') and draft.get('film_form', 'shop') not in ('shop', 'genre'):
                     result.update(status='blocked', error='FILM_CREATIVE_REPEAT',
                                   next_action='revise_new_draft_before_quote')
                 if (draft.get('quality_policy_revision') == '90' or silence91(draft)) and checked.get('conflicts'):
@@ -872,6 +884,9 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
             except (ValueError, RuntimeError, OSError) as exc:
                 result.update(status='blocked', error='FILM_QUOTE_FILE_INVALID' if isinstance(exc, OSError)
                               else str(exc), segment=args.quote_segment)
+        if fiction and result.get('status')=='ready':
+            result['next_action'] = ('use_original_snapshot' if route(draft,job_path.parent)=='resume'
+                                     else 'quote_standard_video')
         emit(result)
         return 0 if result["status"] == "ready" else 2
     if args.command == "prepare-reference":

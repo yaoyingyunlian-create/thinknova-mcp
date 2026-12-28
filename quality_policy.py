@@ -111,6 +111,28 @@ def native(value):
     return isinstance(value, dict) and value.get('version') == NATIVE_VERSION
 
 
+def ordinary_fiction(job):
+    # Titles and prompts do not establish a project's purpose.
+    rules = job.get('content_rules') or {}
+    if not isinstance(rules, dict) or rules.get('project_key', job.get('project_key')) != job.get('project_key'):
+        return False
+    purposes = [v for v in (job.get('project_purpose'), rules.get('project_purpose')) if v is not None]
+    if purposes and any(p != 'fiction' for p in purposes):
+        return False
+    if not purposes and job.get('film_profile') != 'fiction':
+        return False
+    for key, flag in (('writing_policy','applicable'), ('store_film_defaults','applies_to_project')):
+        policy = rules.get(key) or {}
+        if not isinstance(policy, dict) or policy.get(flag):
+            return False
+    return (job.get('film_profile') in (None, 'standard', 'fiction')
+            and job.get('film_form') not in ('shop', 'music_brand', 'event_promo')
+            and not any(job.get(k) for k in ('story_narrative', 'story_plan', 'event_promo', 'shop_profile',
+                                            'writing_policy_revision', 'quality_policy_revision', 'automation_run_id'))
+            and not store_job(job) and str(job.get('script_rules_revision')) not in ('81', EXP_SCRIPT)
+            and not experimental_store(job))
+
+
 def store_job(job):
     if 'film_profile' in job:
         return job['film_profile'] == 'store_v2'

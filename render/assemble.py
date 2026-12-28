@@ -756,7 +756,7 @@ def store_caption_font():
 
 
 def pick_font(job, text):
-    if job.get('script_rules_revision') in ('64', '65', '81', quality_policy.EXP_SCRIPT):
+    if job.get('script_rules_revision') in ('64', '65', '81', quality_policy.EXP_SCRIPT) and not quality_policy.ordinary_fiction(job):
         return store_caption_font()
     if job.get("font"):
         return job["font"]
@@ -842,7 +842,7 @@ def write_ass(path, job, cues, card_span, font):
     style = u"Style: %s,{f},%d,%s,%s,%s,&H00000000,-1,0,0,0,100,100,0,0,1,%d,0,%d,60,60,%d,1\n"
     head = u"[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, %s\n" % (W, H, fmt)
     revision64 = job.get('script_rules_revision') in ('64', '65', '81', quality_policy.EXP_SCRIPT)
-    store_film = job.get('film_profile') == 'store_v2' or revision64
+    store_film = job.get('film_profile') == 'store_v2' or (revision64 and not quality_policy.ordinary_fiction(job))
     if store_film:
         font, bottom = store_caption_font(), 271
     boxed = not store_film and job.get('subtitle_style') == 'box'

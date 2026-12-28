@@ -1,4 +1,12 @@
-## 新稿逐条核验 / Script evidence and progress
+## 普通短剧 / Standard fiction
+
+普通短剧优先按同项目 get_content_rules 返回的 project_purpose=fiction 识别。JOB 保留该字段；不套门店六步、三地点、卖点卡或到店结尾。单场可多镜，locations 只记真实地点。直接运行 python .thinknova-run.py film-preflight JOB.json --script-only。status=ready 即可按原普通视频流程询价。盲读、独审、重复提示仅供优化，无需双过、反复退稿或凑地点。已建单先查原单，仍遵守预算、媒体质检和发布授权。
+For ordinary fiction retain the matching project_purpose=fiction. A single location may span multiple shots. Skip store steps, cards and closing requirements. Run film-preflight JOB.json --script-only. On ready use the standard video quote flow. Blind reads, independent opinions and repeat warnings are advisory. Preserve original tasks, budgets, media checks and publishing permissions.
+
+每段提供 duration_seconds 和 dialogue（speaker、text）。无台词段提供画面动作 storyboard[].action 或 prompt。需要观众视角时可用 film-audience-context，按镜头填 framing、action、dialogue_indexes；这个命令只提取内容。不要用门店专用的 --quote-segment；按 workflow/film-direct.md 用普通视频 --request 或原 MCP 工具。不得修改已报价或已归档的旧稿。
+Supply duration_seconds and dialogue (speaker, text) per clip, or an action or prompt for a silent shot. Optional film-audience-context uses framing, action and dialogue_indexes and gives no verdict. Use standard video --request or MCP, not guided --quote-segment. Keep quoted or archived jobs unchanged.
+
+## 门店新稿逐条核验 / Store script evidence and progress
 
 3.1.97：先用 `film-worklist . --project-key KEY --intent continue` 选稿；明确另写用 `--intent new`，新建独立目录。普通剧情片按阶段查阅 [写稿检查](writing93.md) 和 [原片复核](source-review93.md)。本地检查 93 与新稿独立审稿 96 不替代服务端策略 92。MCP_RULES_UNAVAILABLE 或 MCP_RULES_STORAGE_UNAVAILABLE 时，保留支持编号，以 preflight/failed 和原错误码上报 support_reference，不带 task_no，联系支持，不虚构规则或继续报价。
 For ordinary new stories follow writing93.md and source-review93.md. Keep server policy 92. On rule storage failure report only the support reference and preflight error code without a task number; stop before quoting.
