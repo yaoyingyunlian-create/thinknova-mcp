@@ -45,7 +45,23 @@ def decide(rows, number, day, caps, paid_retake):
     return 'verify_refund_or_permission',None
 
 
-def recover(client,path,item,day,caps):
+def prepare_images(client,path,job,day,allowance):
+    from film_writing import completed, ordinary
+    from film_boards import prepare, enabled, discover, missing
+    if not enabled(job) or not ordinary(job) or completed(job)<4:
+        return None
+    candidate,names = discover(job)
+    if (not missing(candidate,names) and job.get('continuity_asset_id')
+            and job.get('story95_references',{}).get('video_reference_capabilities')):
+        return None
+    if not client.key.exists():
+        return 'use_existing_oauth'
+    result = prepare(client,path,allowance,bool(allowance and day==date.today()))
+    return {'bound':'resume_writing','quoted':'prepare_with_image_budget',
+            'processing':'resume_image_task'}.get(result['status'],result['status'])
+
+
+def recover(client,path,item,day,caps,allowance=None):
     job,raw = read(path)
     run = item['run_id']
     if job.get('paused') or job.get('automation_paused'):
@@ -54,10 +70,10 @@ def recover(client,path,item,day,caps):
         return item.get('error') or 'verify_original'
     if item['status'] == 'stopped':
         return 'alternate_draft'
-    if item['status'] == 'writing':
-        return item.get('next_action') or 'resume_writing'
     if job.get('film_run_id',run) != run or (job.get('project_key') or 'default') != client.project:
         return 'identity_unknown'
+    if item['status'] == 'writing':
+        return item.get('next_action') or prepare_images(client,path,job,day,allowance) or 'resume_writing'
     edit,saved = direct.edit_job(path,job)
     clips = saved['clips']
     delivered = sidecar(edit,'.film-state.json') or {}
@@ -83,6 +99,9 @@ def recover(client,path,item,day,caps):
             bound = direct.local('film-resume',path,'--project-key',client.project,'--run-id',run,'--bind-materials',cards)
             if bound.get('status')!='resumed':
                 return bound.get('error') or 'verify_materials'
+        prepared = prepare_images(client,path,read(path)[0],day,allowance)
+        if prepared:
+            return prepared
         check = direct.local('film-preflight',path,'--script-only')
         return 'resume_preflight' if check.get('status')=='ready' else check.get('error') or 'revise_once'
     actions = []
@@ -167,6 +186,8 @@ def main(argv,host=None):
     parser.add_argument('root',type=Path)
     parser.add_argument('--project-key',required=True)
     parser.add_argument('--execute',action='store_true')
+    parser.add_argument('--asset-budget',type=int,help='Approved remaining image allowance for one run / 本片剩余图片额度')
+    parser.add_argument('--asset-run-id')
     for name in ('film','daily','weekly'):
         parser.add_argument('--'+name+'-budget',type=int)
     a = parser.parse_args(argv)
@@ -207,7 +228,10 @@ def main(argv,host=None):
                     action = 'verify_journal'
                 else:
                     try:
-                        action = recover(client,path,item,day,caps)
+                        allowance = None
+                        if caps and run==a.asset_run_id and a.asset_budget and 0<a.asset_budget<=min(caps):
+                            allowance = a.asset_budget
+                        action = recover(client,path,item,day,caps,allowance)
                     except Exception as exc:
                         action = str(exc) if re.fullmatch('[A-Z0-9_]{1,56}',str(exc)) else 'retry_original'
                     if not isinstance(action,str) or not re.fullmatch('[A-Za-z0-9_]{1,64}',action):

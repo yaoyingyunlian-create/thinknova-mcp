@@ -65,7 +65,7 @@ class Production:
         return data
 
 
-def generate(client, request, cap, execute, guided=False):
+def generate(client, request, cap, execute, guided=False, *, before_image=None):
     name, args = request['tool'], dict(request['arguments'])
     rid = args.get('client_request_id')
     if name not in GENERATE or not isinstance(rid,str) or not rid.strip() or rid != rid.strip():
@@ -91,6 +91,9 @@ def generate(client, request, cap, execute, guided=False):
         balance = client.call('get_balance',dict(quote_request=dict(tool=name,arguments=args)))
         quote = balance.get('generation_quote') or {}
         cost = verify_generation_quote(name,args,quote,require_duration=name in GENERATE[:2],guided=guided)
+        if before_image is not None and (quote.get('applied_reference_asset_ids',[]) != args.get('reference_asset_ids',[])
+                or (quote.get('specification') or {}).get('ratio',args['ratio'])!=args['ratio']):
+            raise ValueError('FILM_BOARD_QUOTE_CHANGED')
         if not execute:
             return dict(status='quoted',estimated_credits=cost,creates_task=False,reserves_credits=False)
         if cap is None or cap < cost or cost > balance['available_credits'] or (
@@ -102,6 +105,8 @@ def generate(client, request, cap, execute, guided=False):
         if not isinstance(ticket,str) or not re.fullmatch('[a-f0-9]{48}',ticket):
             raise RuntimeError('FILM_QUOTE_ID_REQUIRED')
         state = dict(signature=signature,estimated_credits=cost,client_request_id=rid)
+        if before_image is not None:
+            before_image(cost)
         atomic(path,state)
         created = client.call(name,dict(client_request_id=rid,quote_id=ticket,max_credits=cost))
         task = created.get('task_id')
@@ -216,7 +221,8 @@ def attach(a, original, item):
 
 
 def run(a, client):
-    if a.job and a.segment is None:
+    boards = getattr(a,'prepare_assets',False)
+    if a.job and a.segment is None and not boards:
         return local('film',a.job)
     if not client.key.exists():
         return client.bind(a.limit)
@@ -225,6 +231,14 @@ def run(a, client):
             bound_limit = secure_state.load(client.key)['limit']
         if bound_limit == 0 and a.limit > 0:
             return client.bind(a.limit, renew=True)
+    if boards:
+        from film_boards import prepare
+        end = time.monotonic()+a.wait
+        while True:
+            state = prepare(client,a.job,a.limit,a.execute)
+            if state['status']!='processing' or time.monotonic()>=end:
+                return state
+            time.sleep(min(4,max(0,end-time.monotonic())))
     if a.task:
         if not re.fullmatch('task_[A-Za-z0-9_-]{1,59}',a.task):
             raise ValueError('FILM_TASK_INVALID')
@@ -254,6 +268,12 @@ def run(a, client):
             cmd.extend(['--quote-input',a.inputs])
         preflight = local(*cmd)
         if preflight.get('status')!='ready' or 'get_balance' not in preflight:
+            # A segment cap never authorizes image orders. Reattach existing
+            # work or return the first read-only image quote to the assistant.
+            from film_boards import enabled, prepare
+            if enabled(job) and any(token in str(preflight.get(k,'')) for k in ('error','detail','reason')
+                                    for token in ('STORY95_REFERENCE_REQUIRED','STORY95_CONTINUITY_REQUIRED','continuity_asset_id')):
+                return prepare(client,a.job)
             return preflight
         evidence = [e for e in preflight.get('diagnostic_events',[]) if 'writing_evidence' in e]
         if evidence:
@@ -323,6 +343,7 @@ def main(argv, host=None):
     for option in ['job','request']:
         src.add_argument('--'+option,type=Path)
     src.add_argument('--task')
+    parser.add_argument('--prepare-assets',action='store_true',help='Recover image tasks and prepare missing story boards / 自动接续人物、场景和首帧')
     parser.add_argument('--segment',type=int)
     parser.add_argument('--quote-input',dest='inputs',type=Path)
     parser.add_argument('--wait',type=int,default=90)
@@ -336,6 +357,8 @@ def main(argv, host=None):
         raise ValueError('FILM_APPROVED_BUDGET_REQUIRED')
     if a.job and (not a.job.resolve().is_relative_to(Path.cwd().resolve()) or a.job.is_symlink()):
         raise ValueError('FILM_JOB_OUTSIDE_WORKSPACE')
+    if a.prepare_assets and (not a.job or a.segment is not None or a.inputs):
+        raise ValueError('FILM_BOARD_JOB_REQUIRED')
     if a.segment is not None and not a.job:
         raise ValueError('FILM_JOB_REQUIRED')
     client = Production(a.project_key)

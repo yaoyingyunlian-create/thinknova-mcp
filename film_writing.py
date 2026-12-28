@@ -689,7 +689,14 @@ def advance(path, requested, *, _probe=False):
         if _probe:
             return
         job['writing_steps'] = job.get('writing_steps', [])[:n] + [sha256(material(job, requested))]
-        atomic(path, job)
+        checkpoint = path.with_name('.'+path.name+'.film-handoff.json')
+        if (requested in (5,6) and checkpoint.is_file() and read(checkpoint).get('boards_prepared')
+                and story95.enabled(job) and ordinary(job)):
+            from film_boards import checkpoint_for, save_prepared
+            original = read(path)
+            save_prepared(path,original,job,checkpoint_for(path,original))
+        else:
+            atomic(path, job)
         result = guidance(job, requested, rules, path)
         if requested == 6 and writing96(job):
             from quality91 import checks, required_checks
@@ -801,6 +808,9 @@ def guidance(job, count, rules, path=None):
                                          '未填预留5秒。Add dialogue and optional silent_seconds (default 5s).')
             elif count in (4, 5):
                 result.update(timing_advice(job, count))
+                if job.get('story95_revision')=='95' and path:
+                    result['asset_preparation'] = ['python','.thinknova-run.py','film-direct',
+                        '--project-key',job.get('project_key') or 'default','--job',str(path),'--prepare-assets']
     if count >= 2:
         result['selected_card_id'] = job['selected_card_id']
     if count >= 3:

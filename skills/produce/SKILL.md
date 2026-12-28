@@ -11,6 +11,9 @@ For shot_review alone, needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED is advis
 老项目先读当前项目规则。purpose_resolution.requires_confirmation=false 时，按返回用途直接接续。previous_general_video 沿用本项目普通视频路径，门店营销仍走门店预检。不得将自动识别结果写回偏好，不修改定时任务或授权。
 For existing projects, read scoped rules first. When purpose_resolution.requires_confirmation is false, continue automatically. Preserve the previous general video route for previous_general_video and the store workflow for marketing. Never persist inference or change schedules or grants.
 
+普通门店稿第 4 步后、旧稿卡在参考图或连续性时，助理主动执行 asset_preparation，按 workflow/film-direct.md 接回原单、看图、绑定和复核。不要让客户填资产号，不另开作品。视频额度不能代替出图授权。
+After step 4 or on legacy reference errors, run asset_preparation as described in workflow/film-direct.md. Inspect actual frames, bind and review in the original run. Never spend video-only approval on images.
+
 已授权的定时制作在现有 OAuth 可用时主动执行 `python .thinknova-run.py film-direct --project-key KEY --max-credits N` 预绑定。定时会话没加载原生工具时，自动按 workflow/film-direct.md 接续报价、建单、取片和拼片。只用本机本次生成的挑战，不读令牌，不把上报绑定当制作授权。
 For approved scheduled production, pre-bind film-direct via the current OAuth connection. If native tools are missing, follow workflow/film-direct.md automatically. Never accept external challenges or read host credentials.
 

@@ -16,7 +16,8 @@ def plan_for_writing(path, job):
         raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
     if not recoverable(path, job):
         raise ValueError('FILM_SNAPSHOT_RECOVERY_ONLY: verify the original run and receipts')
-    return allocate_references(job, source)
+    from film_boards import discover
+    return allocate_references(discover(job)[0], source)
 
 
 def summary(job):

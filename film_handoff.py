@@ -121,6 +121,9 @@ def check_job(old, job, raw_hash, original=None, advancing=False):
     require(old['handoff_version'] == 2 and isinstance(old.get('core_fields'), dict)
             and digest(old['core_fields']) == old.get('core_sha256'), 'INVALID_HANDOFF')
     current = core_fields(job)
+    if (old.get('stage')=='writing' and not old.get('task_nos') and not old.get('spent_credits')
+            and old.get('prepared_core_sha256')==digest(current)):
+        return
     if digest(current) != old['core_sha256']:
         error = Blocked('JOB_CHANGED')
         error.fields = sorted(k for k in old['core_fields'].keys() | current.keys()

@@ -41,11 +41,11 @@ def open_media(opener, url, headers):
             raise RuntimeError('UNSAFE_DELIVERY_REDIRECT') from None
     return opener.open(urllib.request.Request(target, headers=headers), timeout=60)
 
-def download(url: str, path: Path, task_id=None):
+def download(url: str, path: Path, task_id=None, *, image_id=None):
     parsed = urllib.parse.urlsplit(url)
     asset = re.fullmatch(r'/api/v1/assets/(asset_[A-Za-z0-9]+)/media', parsed.path)
     if (parsed.scheme != 'https' or parsed.hostname != 'api.thinknova.top'
-            or parsed.username or parsed.password or not asset):
+            or parsed.username or parsed.password or not asset or image_id is not None and image_id!=asset[1]):
         raise RuntimeError('UNSAFE_DELIVERY_URL')
     query = [(key, value) for key, value in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
              if key != 'download']
@@ -69,7 +69,7 @@ def download(url: str, path: Path, task_id=None):
             try:
                 with open_media(opener, url, headers) as response:
                     row.update(status=response.status, request_id=response.headers.get('X-Request-ID'))
-                    if not response.headers.get('Content-Type', '').lower().startswith(('video/', 'application/octet-stream')):
+                    if not response.headers.get('Content-Type', '').lower().startswith(('image/' if image_id else 'video/', 'application/octet-stream')):
                         raise RuntimeError('INVALID_DELIVERY_TYPE')
                     length = response.headers.get('Content-Length', '')
                     if length and not length.isdecimal():
@@ -112,6 +112,11 @@ def download(url: str, path: Path, task_id=None):
                     if received != total:
                         row['error'] = 'DELIVERY_INCOMPLETE'
                         continue
+                if image_id:
+                    with partial.open('rb') as stream:
+                        signature = stream.read(12)
+                    if not (signature.startswith((b'\x89PNG\r\n\x1a\n',b'\xff\xd8\xff')) or signature[8:12]==b'WEBP'):
+                        raise RuntimeError('INVALID_BOARD_IMAGE')
                 validate_media(partial)
                 os.replace(partial, path)
                 failure.unlink(missing_ok=True)
