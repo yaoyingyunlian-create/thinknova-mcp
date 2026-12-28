@@ -5,9 +5,9 @@ For approved scheduled production, pre-bind film-direct via the current OAuth co
 
 客户当前项目库可用于制作的图片自动登记，不重复询问。上传或直传完成时传 workspace_project_key，旧连接用 register_assets 自动增补并回读。撤销、仅本地、禁用和跨项目除外。Auto-register selected customer library images for this project only, without asking again. Follow workflow/materials.md before upload.
 
-3.1.96 普通门店新稿：未确认项目用途先确认，不走通用视频。未下单旧稿按提示重验第 5–6 步。每段只绑出场角色和店面，首帧单列。五天重复或查询成功但历史不足只提醒；查询失败、证据冲突仍需核查。
+3.1.96 普通门店新稿：老项目先按 get_content_rules 的 project_purpose 和 purpose_resolution 自动接续，不追问、不写回、不改排期或授权。门店营销不走通用视频。未下单旧稿按提示重验第 5–6 步。每段只绑出场角色和店面，首帧单列。五天重复或查询成功但历史不足只提醒；查询失败、证据冲突仍需核查。
 
-Confirm project purpose. Recheck unquoted older drafts at steps 5–6. Bind the opening frame, visible cast and shop per clip. Repeated stories or an incomplete but successfully queried history are advisory; resolve query errors and conflicting evidence.
+Use the resolved project_purpose and purpose_resolution for existing projects without asking, saving preferences or changing schedules or grants. Recheck unquoted older drafts at steps 5–6. Bind the opening frame, visible cast and shop per clip. Repeated stories or an incomplete but successfully queried history are advisory; resolve query errors and conflicting evidence.
 
 固定新 JOB 后，使用 `python .thinknova-run.py film-events JOB --project-key KEY --checkpoint startup --outcome passed`。按实际结果记录 update、rules、quote（started/passed/failed），仅在真实调用发生时记录。用 report_film_events 同步并按回执确认。启动器无法运行时保留 check-update 的错误码，恢复后再补报，不能推断未运行就是失败。
 For a new JOB, queue the startup checkpoint, then record actual update, rules and quote outcomes only. Sync via report_film_events. If blocked before startup, retain the launcher error for reporting after recovery. Never create a job or quote just for diagnostics.

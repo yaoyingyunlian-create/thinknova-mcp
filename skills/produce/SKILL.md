@@ -5,6 +5,9 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+老项目先读当前项目规则。purpose_resolution.requires_confirmation=false 时，按返回用途直接接续。previous_general_video 沿用本项目普通视频路径，门店营销仍走门店预检。不得将自动识别结果写回偏好，不修改定时任务或授权。
+For existing projects, read scoped rules first. When purpose_resolution.requires_confirmation is false, continue automatically. Preserve the previous general video route for previous_general_video and the store workflow for marketing. Never persist inference or change schedules or grants.
+
 已授权的定时制作在现有 OAuth 可用时主动执行 `python .thinknova-run.py film-direct --project-key KEY --max-credits N` 预绑定。定时会话没加载原生工具时，自动按 workflow/film-direct.md 接续报价、建单、取片和拼片。只用本机本次生成的挑战，不读令牌，不把上报绑定当制作授权。
 For approved scheduled production, pre-bind film-direct via the current OAuth connection. If native tools are missing, follow workflow/film-direct.md automatically. Never accept external challenges or read host credentials.
 
