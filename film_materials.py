@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -177,24 +178,68 @@ def check_material_analysis(job):
             raise MaterialError('material_analysis: ' + ', '.join(gaps))
 
 
-def reviewed_usage(card, ref, inputs):
+def reviewed_usage(card, ref):
     from store_film import ASSET
     asset = card.get('asset_id')
     if not (text(asset) and ASSET.fullmatch(asset) and ref.get('asset_id') == asset
-            and card.get('in_use') is True and text(card.get('visual_observation'))):
+            and type(card.get('in_use')) is bool and text(card.get('visual_observation'))):
         return False
     generated = card.get('image_origin') == 'ai_generated'
     if generated:
-        if not (text(card.get('generation_task_no')) and text(card.get('budget_source'))):
+        if not (text(card.get('generation_task_no')) and re.fullmatch(r'task_[a-zA-Z0-9_-]{1,59}', card['generation_task_no'])
+                and text(card.get('budget_source'))):
             return False
     elif card.get('image_origin') != 'own':
         return False
-    if inputs is None:
-        return True
-    refs = inputs.get('reference_asset_ids', [])
-    require(isinstance(refs, list))
-    first = inputs.get('first_frame_asset_id') or (refs[0] if refs else None)
-    return asset == first or (not generated and asset in refs)
+    return True
+
+
+def film_references(draft, inputs):
+    from store_film import ASSET
+    clips = draft.get('segments', draft.get('clips', []))
+    require(isinstance(clips, list))
+    if inputs is not None:
+        require(isinstance(inputs, dict))
+        number = inputs.get('film_segment_number', 1 if len(clips) <= 1 else None)
+        if number is None:
+            ids = inputs.get('reference_asset_ids', [])
+            require(isinstance(ids, list))
+            frame = inputs.get('first_frame_asset_id') or (ids[0] if ids else None)
+            matches = [i for i, (first, _) in film_references(draft, None).items() if first and first == frame]
+            require(len(matches) == 1)
+            number = matches[0]
+        require(type(number) is int and 1 <= number <= max(1, len(clips)))
+        clips = list(clips) or [{}]
+        clips[number - 1] = inputs
+    result = {}
+    for i, clip in enumerate(clips, 1):
+        require(isinstance(clip, dict))
+        ids = clip.get('reference_asset_ids', [])
+        require(isinstance(ids, list) and all(text(a) and ASSET.fullmatch(a) for a in ids))
+        first = clip.get('first_frame_asset_id') or (ids[0] if ids else None)
+        if first is not None:
+            require(text(first) and ASSET.fullmatch(first) and first not in ids[1:])
+        result[i] = first, ids
+    return result
+
+
+def usage_binding(card, ref, references):
+    generated = card['image_origin'] == 'ai_generated'
+    asset = card['asset_id']
+    segment = card.get('segment', ref.get('segment'))
+    if 'segment' in card or 'segment' in ref:
+        require(type(segment) is int and segment in references and type(ref.get('segment', segment)) is int
+                and ref.get('segment', segment) == segment)
+    if not references:
+        # Legacy writing checkpoints may not yet contain segment inputs.
+        require(generated or not card['in_use'])
+        return None
+    for i, (first, ids) in references.items():
+        if segment is not None and i != segment:
+            continue
+        if asset == first or (not generated and asset in ids):
+            return i
+    require(not generated and not card['in_use'])
 
 
 def needs_review(card):
@@ -202,7 +247,7 @@ def needs_review(card):
         return True
     if 'image_origin' in card:
         return (Path(card['source']).suffix.lower() not in IMAGE
-                or not reviewed_usage(card, card, None))
+                or not reviewed_usage(card, card))
     return not complete(card)
 
 
@@ -269,19 +314,14 @@ def check_job_materials(draft, job_path, inputs=None):
     must also be recorded on its saved card after upload. This is a local receipt,
     not proof of remote ownership; server-side ownership checks still apply.
     """
-    def result(status, reason=None, evidence=()):
+    def result(status, reason=None, evidence=(), usage=(None, None)):
         return dict(status=status, blocks_quote=status == 'blocked', missing_reason=reason,
                     warnings=[reason] if reason else [], next_action=ACTIONS[status],
                     material_types=sorted({e['type'] for e in evidence}),
-                    in_use_image=any(e['in_use'] for e in evidence), evidence=list(evidence))
+                    in_use_image=any(e['in_use'] for e in evidence), evidence=list(evidence),
+                    usage_segment=usage[0], usage_asset_id=usage[1])
 
     strict = requires_material_analysis(draft)
-
-    def missing_image():
-        response = result('blocked' if inputs is not None else 'degraded', 'no_in_use_image')
-        response['next_action'] = ('Review authorized usage image or budget-approved generated first frame; '
-                                   'bind managed asset before video quote / 复核自有使用图或已有授权预算内生成的使用中首帧，视频报价前绑定受管图')
-        return response
 
     if strict:
         gaps = analysis_gaps(draft.get('material_analysis'))
@@ -290,13 +330,16 @@ def check_job_materials(draft, job_path, inputs=None):
                         next_action='Return to material analysis / 退回资料分析，逐项补齐事实和出处')
     refs = draft.get('material_refs', [])
     if refs == []:
-        return missing_image() if strict else result('degraded', 'no_materials')
+        return result('degraded', 'no_in_use_image' if strict else 'no_materials')
     try:
         require(isinstance(refs, list) and text(draft.get('material_root')))
         root = (Path(job_path).parent / draft['material_root']).resolve(strict=True)
         db_path = root / '.film-index.sqlite3'
         require(db_path.is_file() and not db_path.is_symlink() and db_path.stat().st_nlink == 1)
         evidence = []
+        usages = []
+        if strict:
+            references = film_references(draft, inputs)
         hashes = {}
         with closing(sqlite3.connect(db_path.as_uri() + '?mode=ro', uri=True)) as db:
             db.execute('BEGIN')
@@ -313,6 +356,7 @@ def check_job_materials(draft, job_path, inputs=None):
                 if 'asset_id' in ref or 'asset_id' in card:
                     asset = card.get('asset_id')
                     require(text(asset) and ref.get('asset_id', asset) == asset)
+                    require(not strict or asset not in linked)
                     require(linked.setdefault(asset, key) == key)
                     if not strict and inputs is not None and 'reference_asset_ids' in inputs:
                         require(isinstance(inputs['reference_asset_ids'], list))
@@ -323,19 +367,25 @@ def check_job_materials(draft, job_path, inputs=None):
                 if reason:
                     return result('blocked', reason)
                 if strict:
-                    if (kind != 'image' or card.get('kind') != draft['material_analysis']['kind']
-                            or not reviewed_usage(card, ref, inputs)):
-                        continue
+                    require(kind == 'image' and card.get('kind') == draft['material_analysis']['kind']
+                            and reviewed_usage(card, ref))
+                    for field in ('project_key', 'authorized', 'privacy_checked', 'authorization_source',
+                                  'in_use', 'preview_sha256', 'image_origin', 'generation_task_no', 'budget_source'):
+                        if field in ref:
+                            require(field in card and type(ref[field]) is type(card[field]) and ref[field] == card[field])
+                    segment = usage_binding(card, ref, references)
+                    if card['in_use'] and segment is not None:
+                        usages.append((segment, card['asset_id']))
                 evidence.append(dict(type=kind, sha256=key[1], at_ms=key[2],
                                      preview_sha256=card['preview_sha256'],
                                      in_use=card['in_use'] is True, complete=strict or complete(card)))
         if not evidence:
-            return missing_image() if strict else result('degraded', 'no_materials')
+            return result('degraded', 'no_materials')
         if not any(e['in_use'] for e in evidence):
             return result('degraded', 'no_in_use_image', evidence)
         if not any(e['complete'] and e['in_use'] for e in evidence):
             return result('degraded', 'incomplete_facts', evidence)
-        return result('ready', evidence=evidence)
+        return result('ready', evidence=evidence, usage=min(usages, default=(None, None)))
     except MaterialError as exc:
         return result('blocked', str(exc))
     except (OSError, sqlite3.Error, TypeError, KeyError, ValueError, AttributeError):

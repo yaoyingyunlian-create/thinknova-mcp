@@ -1,6 +1,6 @@
 # 门店剧情短片出片规则（给客户 AI 用 · 详细版 · 2026-12-19）
 
-## 3.1.97 普通门店新稿 / Ordinary new store stories
+## 3.1.98 普通门店新稿 / Ordinary new store stories
 
 以下优先于旧例，包括普通两段式。已有任务按原回执续做；活动、音乐、实验、编号剧情不套用。
 These rules override examples, including two-part stories. Resume saved work as recorded. Exclude events, music, experiments and numbered stories.
@@ -10,7 +10,7 @@ These rules override examples, including two-part stories. Resume saved work as 
    Self-select by default. Library optional. All narrative patterns below are examples only; combine suggestions once, never force a rewrite. Verify facts, rights, privacy, cost, speech fit, references and file integrity.
 2. 第 4 步后助理先执行 asset_preparation（见 workflow/film-direct.md），由程序排图并绑定，缺观察时由助理看图。Run asset_preparation after step 4 and inspect the returned images.
    旧稿不用补写 prompt。工具包从每段地点和第一镜景别、动作自动准备首帧，保留原运行号。Resume legacy jobs with the original run ID. Frame prompts derive from location and the opening shot, without editing the script.
-   用同项目、同运行号的 get_content_rules 原响应执行 `python film_rule_check.py snapshot JOB RULES --project-key KEY`，保存 video_reference_capabilities，不手填 limit。story95_references={cast,scene} 保存授权图，每段填 appearing_cast（含无台词者），
+   用同项目、同运行号的 get_content_rules 原响应执行 `python film_rule_check.py snapshot JOB RULES --project-key KEY`，保存 video_reference_capabilities，不手填 limit。story95_references={cast,cast_roles,scene} 保存授权图及角色，每段填 appearing_cast（含无台词者），
    `reference_asset_ids/reference_roles` 对应首帧、实际出镜人物和场景。复现角色沿用原图，不为未出镜者占位；超限先调整，不丢授权或必需图。
    外景必须注明 scene_scope=offsite 和 location。首帧已覆盖的角色或背景，用 first_frame_coverage={first_frame_asset_id,cast,scene,evidence} 记录核实过的资产与所见；未经核实不省略。第 5 步重排后须再独立审稿，正式报价为准。
    Snapshot the same project's get_content_rules response for this run before step 5. Bind the first frame, visible cast and scene. Mark offsite locations explicitly. Only verified first-frame evidence can replace a matching reference. Recheck a changed board independently before quoting.
@@ -21,6 +21,55 @@ These rules override examples, including two-part stories. Resume saved work as 
 5. 另用第 5 步 story_history、story95_history 模板分别填 story_review 和 quality91_review.story95_history。按项目近五个自然日比较，不足时按模板补看最近记录。
    按起因、关系、反转逐格写 same 和理由，历史注明出处；coverage 不明填 unknown。重复或历史不足只提醒，不自证首条，不跳过审稿。
    Compare separately against five calendar days and examples using both templates. Record sources and reasons; mark unknown coverage honestly. Similarity and sparse history only warn, not waive review.
+
+### 双人参考图示例 / Two-character reference examples
+
+同一份 JOB 的两个分段，仅展示参考图相关字段。用实际授权资产替换示例值。
+`cast_roles` 按名字指定顾客 customer、店员 staff，未指定默认 cast。
+`first_frame_coverage.cast` 是首帧中已核实的名字到原角色资产号的映射，不是名字列表；只核实背景时可省略 cast。
+店内用 `store` 和独立的 `scene`，外景用 `offsite` 加具体 location，不带门店背景。subject 是人物，不可冒充场景。
+
+These two segments share authorized references. Map names to roles in cast_roles (default cast).
+Map verified visible names to their original asset IDs in first_frame_coverage.cast, never a list.
+Use store with scene indoors at the shop, or offsite with a location and no shop reference. Never label a scene as subject.
+
+```json
+{
+  "continuity_asset_id": "asset_lin",
+  "story95_references": {
+    "cast": {"小林": "asset_lin", "阿青": "asset_qing"},
+    "cast_roles": {"小林": "customer", "阿青": "staff"},
+    "scene": "asset_shop"
+  },
+  "segments": [
+    {
+      "scene_scope": "store", "location": "鞋店试鞋区",
+      "appearing_cast": ["小林", "阿青"],
+      "dialogue": [{"speaker": "小林", "text": "这双能走远路吗？"}],
+      "first_frame_asset_id": "asset_indoor",
+      "first_frame_coverage": {
+        "first_frame_asset_id": "asset_indoor",
+        "cast": {"小林": "asset_lin", "阿青": "asset_qing"},
+        "scene": "asset_shop", "evidence": "左侧小林和右侧阿青正脸清楚，后方鞋架和试鞋凳与门店图一致。"
+      }
+    },
+    {
+      "scene_scope": "offsite", "location": "公园石板步道",
+      "appearing_cast": ["小林", "阿青"],
+      "dialogue": [{"speaker": "阿青", "text": "走到桥头试试。"}],
+      "first_frame_asset_id": "asset_park",
+      "first_frame_coverage": {
+        "first_frame_asset_id": "asset_park",
+        "cast": {"小林": "asset_lin"},
+        "evidence": "步道上小林侧脸与原图一致，阿青稍后入镜，需保留她的独立图。"
+      }
+    }
+  ]
+}
+```
+
+由程序按实际模型能力分配 reference_asset_ids 和 reference_roles。数量或组合不支持时调整分镜，不虚报覆盖。
+Let the allocator use the actual model limits and role combinations. Change the shot if unsupported; never invent evidence.
 
 > 写给第一次接手的 AI。每条规则都写了：是什么意思、具体怎么做、好的例子、坏的例子、写完怎么自己检查。
 > 这份规则配合 ThinkNova 工具包使用：job.json 是工具包为每条片建的工作文件，命令、参考图、首帧、转写怎么调用，看工具包里的

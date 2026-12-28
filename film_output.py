@@ -86,7 +86,7 @@ def run_cli(main):
         return main()
     cmd = args[1]
     if compact and (cmd not in SUMMARY_COMMANDS or (cmd == 'doctor' and '--json' not in args)
-                    or {'--quote-segment', '--quote-response', '--quote-input'}.intersection(args)):
+                    or {'--quote-segment', '--quote-response', '--quote-input', '--quote-all'}.intersection(args)):
         print('Use full output for this operation.', file=sys.stderr)
         return 2
     metrics = None

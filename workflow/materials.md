@@ -29,7 +29,7 @@ Inspect frames locally. Save a single reviewed card, preserving source and hashe
 - 自有资料优先，每项出处如 `{"type":"own","source":"说明.md#section=2"}`，可复制索引 locator 或注明真实文件、页码、时间码。目录内的同行资料不是自有证据。
 - 仅 steps 缺通用用法时可填 `{"type":"public_peer","source":"https://example.org/manual#usage","own_gap":"说明书未列握持顺序"}`，须实际核读公开页面。不得据此或据生成图推断本店功能、效果、疗效、授权；变化只写可核事实，不确定就退回。
 - 缺图可继续写脚本，不强求店主提供。先找自有使用图，或在已有授权及预算内生成使用中首帧。无授权、超预算或任务未成，停止生成，不补写成功。下载实际受管图片到项目库并预览；视频抽帧须另存为实际上传的图片再核验。
-- 客户 AI 亲看图片，核对对象、动作和工作状态后填 visual_observation、in_use、授权与隐私字段、asset_id、image_origin（own 或 ai_generated）；生成图另填 generation_task_no 和 budget_source。视觉卡 facts 可为 {}，不是事实来源。保存后将同一 asset_id 明写入 material_refs。报价时自有图须在该段实际参考图中，生成图必须为首帧。仅连续性 ID 无效。工具只核本地记录及摘要，不替代视觉判断、服务端归属或预算核验。
+- 客户 AI 亲看图片，核对对象、动作和工作状态后填 visual_observation、in_use、授权与隐私字段、asset_id、image_origin（own 或 ai_generated）；生成图另填 generation_task_no 和 budget_source。视觉卡 facts 可为 {}，不是事实来源。保存后将同一 asset_id 明写入 material_refs。整片报价不限使用图所在段。第一笔视频付费前至少一张已核实的使用图，自有图须实际被引用，生成图须为对应段首帧。其他段可如实填 in_use=false。仅连续性 ID 无效。工具只核本地记录及摘要，不替代视觉判断、服务端归属或预算核验。
 
 For new ordinary genre drafts only (string revisions 92 and 93), fill JOB.material_analysis with kind, facts and matching fact_sources. Product: user, scene, steps, working_state, visible_change. Service: venue, method, steps, visible_result. Return incomplete entries for analysis. Prefer verified own sources with a locator per field. Only generic steps may cite a checked public_peer URL plus own_gap. Never infer functions, outcomes or rights from peers or AI images.
 

@@ -219,8 +219,8 @@ def reviewed_materials(job, path, data):
             and requires_material_analysis(job), 'MATERIAL_BINDING_INVALID')
     refs = data['material_refs']
     required = {'source', 'sha256', 'at_ms', 'asset_id'}
-    allowed = required | {'authorized', 'authorization_source', 'privacy_checked'}
-    require(isinstance(refs, list) and refs and all(isinstance(ref, dict)
+    allowed = required | {'authorized', 'authorization_source', 'privacy_checked', 'segment', 'in_use'}
+    require(isinstance(refs, list) and all(isinstance(ref, dict)
             and required <= set(ref) <= allowed and isinstance(ref['asset_id'], str)
             and ref.get('authorized', True) is True and ref.get('privacy_checked', True) is True
             for ref in refs) and len({ref['asset_id'] for ref in refs}) == len(refs),
@@ -228,7 +228,7 @@ def reviewed_materials(job, path, data):
     candidate = dict(job, **data)
     require(draft_sha256(candidate) == draft_sha256(job), 'DRAFT_CHANGED')
     report = check_job_materials(candidate, path)
-    require(report['status'] == 'ready' and len(report['evidence']) == len(refs),
+    require(not report['blocks_quote'] and len(report['evidence']) == len(refs),
             'FILM_MATERIAL_UNVERIFIED')
     return data
 
@@ -249,7 +249,8 @@ def preflight_materials(draft, path, inputs=None):
     except (LocalStateBusy, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         reason = str(exc) if isinstance(exc, Blocked) else 'HANDOFF_UNAVAILABLE'
         return dict(status='blocked', blocks_quote=True, missing_reason=reason,
-                    next_action='film-resume', evidence=[], material_types=[], in_use_image=False)
+                    next_action='film-resume', evidence=[], material_types=[], in_use_image=False,
+                    usage_segment=None, usage_asset_id=None)
     return check_job_materials(draft, path, inputs)
 
 
@@ -303,6 +304,12 @@ def run(args, *, material_only=False):
             require(str(script) == old['confirmed_script'] and script_hash == old['script_sha256'],
                     'SCRIPT_CHANGED')
 
+        if old is not None and 'reviewed_materials' in old:
+            reviewed_materials(job, path, materials)
+        elif not bind and ('material_analysis' in job or job.get('material_refs')):
+            from film_materials import check_job_materials, requires_material_analysis
+            if requires_material_analysis(job):
+                require(not check_job_materials(job, path)['blocks_quote'], 'FILM_MATERIAL_UNVERIFIED')
         if bind:
             require(stage == 'writing' and old.get('handoff_version') == 2, 'WRITING_HANDOFF_REQUIRED')
             data = read(bind)

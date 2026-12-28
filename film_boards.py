@@ -232,8 +232,10 @@ def index_frames(path,job,ledger,observations,pending):
     for i,c in enumerate(clips(job),1):
         frame = c['first_frame_asset_id']
         entry = ledger.get('frame:'+str(i),{})
-        if not entry.get('task_id') or not entry.get('sha256') or frame!=entry.get('asset_id'):
+        if not entry.get('sha256'):
             continue
+        if not entry.get('task_id') or frame!=entry.get('asset_id'):
+            raise ValueError('FILM_BOARD_CONFLICT')
         name = frame+'.png'
         loaded = run(root,preview=True,source=name,project_key=job['project_key'])['materials']
         card = loaded['frames'][0]['card'] if loaded['frames'] else {}
@@ -241,24 +243,24 @@ def index_frames(path,job,ledger,observations,pending):
             raise ValueError('FILM_BOARD_FILE_CHANGED')
         seen = observations.get(str(i),{})
         if (seen.get('first_frame_asset_id')!=frame or seen.get('sha256')!=card['sha256']
-                or seen.get('privacy_checked') is not True or seen.get('in_use') is not True
+                or seen.get('task_id',entry['task_id'])!=entry['task_id'] or seen.get('segment',i)!=i
+                or seen.get('privacy_checked') is not True or type(seen.get('in_use')) is not bool
                 or not isinstance(seen.get('visual_observation'),str) or not seen['visual_observation'].strip()):
             if not any(x['segment']==i for x in pending):
                 pending.append(dict(segment=i,first_frame_asset_id=frame,task_id=entry['task_id']))
             continue
         card.update(asset_id=frame,generation_task_no=entry['task_id'],kind=analysis['kind'],facts={},
                     authorization_source='project image order '+entry['task_id'],privacy_checked=True,
-                    authorized=True,in_use=True,image_origin='ai_generated',budget_source=entry['task_id'],
+                    authorized=True,in_use=seen['in_use'],segment=i,image_origin='ai_generated',budget_source=entry['task_id'],
                     visual_observation=seen['visual_observation'])
         dest = root/(frame+'.card.json')
         atomic(dest,card)
         run(root,project_key=job['project_key'],save_card=dest)
         refs.append({k:card[k] for k in ('source','sha256','at_ms','asset_id')})
-    if refs and len(refs)==len(clips(job)) and not pending:
+    if refs and not pending:
         job.update(material_root=root.name,material_refs=refs)
-        for c in clips(job):
-            if check_job_materials(job,path,dict(first_frame_asset_id=c['first_frame_asset_id']))['status']!='ready':
-                raise ValueError('FILM_MATERIAL_UNVERIFIED')
+        if check_job_materials(job,path)['blocks_quote']:
+            raise ValueError('FILM_MATERIAL_UNVERIFIED')
 
 
 def plan_images(path,job,rules,ledger,*,probe=False):

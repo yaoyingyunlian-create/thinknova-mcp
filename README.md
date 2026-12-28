@@ -1,6 +1,6 @@
 # ThinkNova 视频制作工具包
 
-### 3.1.97 首次配置 / First run
+### 3.1.98 首次配置 / First run
 
 新店先看 [前置核对](workflow/intake97.md)。原稿先运行 `film-diagnose JOB`，不删除回执。未报价稿用同项目同运行号刷新规则，重排后重新独立审查；已有任务沿原任务号取件，不重复建单。
 

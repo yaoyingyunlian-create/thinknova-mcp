@@ -1,5 +1,7 @@
 """Local-only allocation and ordinary video quote boundary."""
 from copy import deepcopy
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +34,38 @@ def draft():
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_documented_cast_and_scopes(self):
+        doc = (Path(__file__).parent / 'workflow/story96.md').read_text(encoding='utf-8')
+        job = json.loads(doc.split('```json', 1)[1].split('```', 1)[0])
+        result = story95.allocate_references(job, rules(4))
+        story95.continuity(result)
+        shop, park = result['segments']
+        self.assertEqual(shop['reference_roles'], ['first_frame', 'customer', 'staff', 'scene'])
+        self.assertEqual(park['reference_roles'], ['first_frame', 'staff', 'customer'])
+        self.assertNotIn('asset_shop', park['reference_asset_ids'])
+        with self.assertRaisesRegex(ValueError, 'REFERENCE_LIMIT'):
+            story95.allocate_references(job, rules(1))
+
+    def test_invalid_cast_scope_and_scene_role(self):
+        for value in ([], ['甲'], None, '甲', {'乙': 'asset_b'}, {'甲': 'asset_b'}, {'甲': []}):
+            job = draft()
+            job['segments'][0]['first_frame_coverage']['cast'] = value
+            with self.assertRaisesRegex(ValueError, r'first_frame_coverage\.cast.*映射.*not a list'):
+                story95.allocate_references(job, rules(9))
+        for scope in ('indoor', 'outdoor', 'offsite', None):
+            job = draft()
+            job['segments'][0]['scene_scope'] = scope
+            with self.assertRaisesRegex(ValueError, 'scene_scope.*店内.*外景.*Use store.*offsite'):
+                story95.allocate_references(job, rules(9))
+        job = story95.allocate_references(draft(), rules(3))
+        job['segments'][0]['reference_roles'][-1] = 'subject'
+        with self.assertRaisesRegex(ValueError, '场景.*Use scene, not subject'):
+            story95.continuity(job)
+        job = draft()
+        job['segments'][0].pop('first_frame_coverage')
+        with self.assertRaisesRegex(ValueError, '模型不支持.*Unsupported'):
+            story95.allocate_references(job, rules(3, False, [['first_frame', 'cast', 'subject']]))
+
     def test_two_speakers_mixed_locations_and_minimum(self):
         job = draft()
         job['story95_references']['cast_roles'] = {'甲':'customer', '乙':'staff'}
@@ -85,7 +119,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_frame_evidence_rechecked(self):
         for change in (dict(evidence=''), dict(first_frame_asset_id='asset_old'),
-                       dict(cast={'甲':'asset_b'}), dict(scene='asset_old')):
+                       dict(scene='asset_old')):
             job = story95.allocate_references(draft(), rules(1))
             job['segments'][1]['first_frame_coverage'].update(change)
             with self.assertRaisesRegex(ValueError, 'REFERENCE_LIMIT'):

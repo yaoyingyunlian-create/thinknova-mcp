@@ -1,6 +1,6 @@
-# 低消耗制作 / Low-usage workflow · 3.1.97
+# 低消耗制作 / Low-usage workflow · 3.1.98
 
-**3.1.97 普通剧情新稿**：先 film-worklist 确认项目，已交接才 film-resume。用 film-step-context 只看当前步，按需读返回的章节，不扫描源码、历史示例或整个素材库。第 1 步完成后可一次批检第 2–5 步；第 6 步仍须独立审稿。
+**3.1.98 普通剧情新稿**：先 film-worklist 确认项目，已交接才 film-resume。用 film-step-context 只看当前步，按需读返回的章节，不扫描源码、历史示例或整个素材库。第 1 步完成后可一次批检第 2–5 步；第 6 步仍须独立审稿。
 
 写稿、生成、拼片三个阶段建议分会话，也可原会话继续。交接只带 session.opening 和 session.resume_args，后者通过工作区启动器执行，不传整段聊天、凭据或全库。只批查未完成任务；成功且缺结果时取一次，已核原片直接复用，发布前实时隐私核验除外。
 Use one step at a time or batch steps 2–5 after step 1. Keep independent review separate. A fresh session is optional at each handoff. Pass only the opener and resume arguments; reuse verified files without skipping live publication checks.

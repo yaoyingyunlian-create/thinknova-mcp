@@ -23,8 +23,37 @@ def check_first_segment(job, base):
         if (all(clip.get(key, evidence['task_no']) == evidence['task_no'] for key in ('task_no', 'task_id'))
                 and (not clip.get('file') or (base / clip['file']).resolve() == path.resolve())
                 and path.is_file() and path.stat().st_size and sha256(path) == evidence.get('sha256')):
-            return
-    raise ValueError('FILM_FIRST_SEGMENT_REVIEW_REQUIRED: verify segment 1 before requesting another quote')
+            return evidence
+    raise ValueError('FILM_FIRST_SEGMENT_REVIEW_REQUIRED: verify segment 1 before creating later segments')
+
+
+def creation_gate(job, path, materials, segment):
+    """Local authorization to proceed to budget checks, never permission to charge."""
+    if not quality.writing95(job):
+        return {}
+    receipt = {}
+    if quality.writing96(job):
+        index = (materials or {}).get('usage_segment')
+        asset = (materials or {}).get('usage_asset_id')
+        clips = job.get('segments') or job.get('clips') or []
+        if (not materials or materials.get('status') != 'ready' or not materials.get('in_use_image')
+                or type(index) != int or not 1 <= index <= len(clips) or not asset
+                or asset not in (clips[index-1].get('reference_asset_ids') or []) + [clips[index-1].get('first_frame_asset_id')]):
+            raise ValueError('FILM_USAGE_EVIDENCE_REQUIRED: 全片至少一处已核验使用图 / bind one reviewed in-use image to the film')
+        receipt.update(usage_segment=index, usage_asset_id=asset)
+    if segment > 1:
+        import hashlib
+        sidecar = path.with_name('.' + path.name + '.first-review.json')
+        if sidecar.exists():
+            try:
+                evidence = json.loads(sidecar.read_text(encoding='utf-8-sig'))
+            except (ValueError, OSError):
+                raise ValueError('FILM_FIRST_SEGMENT_REVIEW_REQUIRED: invalid review file') from None
+            job = dict(job, first_segment_review=evidence)
+        review = check_first_segment(job, path.parent)
+        receipt['first_review'] = dict(task_no=review['task_no'], sha256=review['sha256'],
+            observation_sha256=hashlib.sha256(review['observation'].strip().encode('utf-8')).hexdigest())
+    return receipt
 
 
 def audience_context(job):

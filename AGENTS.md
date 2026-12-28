@@ -11,7 +11,9 @@ For approved scheduled production, pre-bind film-direct via the current OAuth co
 
 客户当前项目库可用于制作的图片自动登记，不重复询问。上传或直传完成时传 workspace_project_key，旧连接用 register_assets 自动增补并回读。撤销、仅本地、禁用和跨项目除外。Auto-register selected customer library images for this project only, without asking again. Follow workflow/materials.md before upload.
 
-3.1.97 普通门店新稿：老项目先按 get_content_rules 的 project_purpose 和 purpose_resolution 自动接续，不追问、不写回、不改排期或授权。门店营销不走通用视频。未下单旧稿按提示重验第 5–6 步。按同次规则里的参考图容量编排，首帧单列，外景不带默认门店图。五天重复或查询成功但历史不足只提醒；查询失败、证据冲突仍需核查。
+3.1.98 普通门店新稿：老项目先按 get_content_rules 的 project_purpose 和 purpose_resolution 自动接续，不追问、不写回、不改排期或授权。门店营销不走通用视频。未下单旧稿按提示重验第 5–6 步。按同次规则里的参考图容量编排，首帧单列，外景不带默认门店图。五天重复或查询成功但历史不足只提醒；查询失败、证据冲突仍需核查。
+
+3.1.98：普通片可先按 workflow/writing93.md 的 --quote-all 报全片。全片至少一处真实使用画面才付费，首段复核并同步后才下后续单。Quote all clips before ordering. Check real usage before payment and sync first-clip review before subsequent orders.
 
 Use the resolved project_purpose and purpose_resolution for existing projects without asking, saving preferences or changing schedules or grants. Recheck unquoted older drafts at steps 5–6. Bind the opening frame, visible cast and shop per clip. Repeated stories or an incomplete but successfully queried history are advisory; resolve query errors and conflicting evidence.
 
@@ -21,28 +23,28 @@ For a new JOB, queue the startup checkpoint, then record actual update, rules an
 普通门店默认自主选题。仅选用题材库时在绑定运行号后调用 claim_film_idea，保存原结果；空库自主选题。不对已付款运行重领或重下单。普通剧情的讲法只集中建议一次，不因反转、顾客请求、短句、省略号、行动号召、镜头位置或静默秒数要求重写。事实、授权、隐私、预算、台词容量、素材与交付校验照旧。
 Choose topics independently by default. Only call claim_film_idea for an opted-in library; empty means self-select. Never reclaim or reorder paid clips. Storytelling suggestions are optional, once per draft, with no rewrite loop. Keep facts, rights, privacy, budget, timing, asset and delivery checks.
 
-3.1.97 续做：先查原任务和首段原片。已有报价只交服务端查验，不重用过期报价。已定稿未报价若只缺复述引用，保留原独立审稿，按提示补齐原文并复核第六步。首段已出片须保留原任务号、文件及首段审核，后续段由服务端匹配原定稿及分段证据；不删除原回执、不重复建单。音乐片第三次报价先换拍法，不自动重拍。
+3.1.98 续做：先查原任务和首段原片。已有报价只交服务端查验，不重用过期报价。已定稿未报价若只缺复述引用，保留原独立审稿，按提示补齐原文并复核第六步。首段已出片须保留原任务号、文件及首段审核，后续段由服务端匹配原定稿及分段证据；不删除原回执、不重复建单。音乐片第三次报价先换拍法，不自动重拍。
 
-Resume the original job and verify its first clip before quoting a missing segment. Keep original task IDs, files and receipts. For an unquoted reviewed draft, supply only missing reader citations and recheck step 6. Never treat a local receipt as authorization, recreate a paid clip, or retry an expired quote. Change the shot before a third music take.
+Resume the original job and verify its first clip before creating a missing follow-up segment. Keep original task IDs, files and receipts. For an unquoted reviewed draft, supply only missing reader citations and recheck step 6. Never treat a local receipt as authorization, recreate a paid clip, or retry an expired quote. Change the shot before a third music take.
 
 新门店视频必须先更新工作区、核验正式版本；审批被拒时报告原阶段，不绕过审批。定稿通过后先用 report_film_events 同步预检 diagnostic_events，再原样提交 video_quote_fields。若提示 MCP_WRITING_REVIEW_REQUIRED，核对项目、运行号与定稿，不能手填凭证。原单先回查，不重复生成。
 
 Update and verify the official workspace release before new store films. Respect approval refusals. Sync preflight diagnostic_events with report_film_events before quoting unchanged video_quote_fields. Never fabricate a receipt or regenerate an existing order.
 
-3.1.97：普通门店 shop / genre 同走 92 写稿、93 检查、96 复审，包括预写分段和测试号。店主指定介绍片的 customer_intro_request 要匹配项目中有出处的店主原话，不能靠改片型跳过审核。旧报价仅按原账号、项目、工具、客户端、请求号和授权上限交回服务端核验；过期或缺证须先查原任务，再重审、重新报价。
+3.1.98：普通门店 shop / genre 同走 92 写稿、93 检查、96 复审，包括预写分段和测试号。店主指定介绍片的 customer_intro_request 要匹配项目中有出处的店主原话，不能靠改片型跳过审核。旧报价仅按原账号、项目、工具、客户端、请求号和授权上限交回服务端核验；过期或缺证须先查原任务，再重审、重新报价。
 
 Keep one authorized person in one role. Put each line only in dialogue, never repeat it in the visual prompt. Keep product_overlays and closing_overlay local to editing. Read prompt_warnings; revise conflicting directions once before quoting. Aim for 50s raw, 40s at 1.25× (38–42s suggested; 60s hard cap). A previous quote is not a new budget. Only the server can validate an unexpired original quote. For an owner-directed shop introduction use the exact stored customer statement, not a self-declared exception.
 
 **巡检 / Patrol** · 先按 workflow/publication.md 运行 python .thinknova-run.py film-recover . --project-key KEY。Run recovery before writing a new draft. Never recreate a pending task.
 
-**3.1.97 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
+**3.1.98 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
 
 规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺证仅预览，发布单独确认并用 Ego Lite。
 
 New ordinary stories: use only the current stage and CLI next action, not source code. Protect facts, privacy, consent, owner instructions and spending limits. Apply platform standards over legacy templates, then server project, local preferences, account and defaults. Do not overwrite local files. Use three handoffs; only a clean viewer context sees film-audience-context. No automatic posting.
 
 
-3.1.97 新会话先按当前项目运行 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue`，列出各稿状态，再按返回结果选择，不按文件先后接稿。明确另写或写明天的用 `--intent new` 和全新目录，保留旧稿。停稿不要求原任务号。同级多选请店主选。工作清单不授权生成。
+3.1.98 新会话先按当前项目运行 `python .thinknova-run.py film-worklist . --project-key KEY --intent continue`，列出各稿状态，再按返回结果选择，不按文件先后接稿。明确另写或写明天的用 `--intent new` 和全新目录，保留旧稿。停稿不要求原任务号。同级多选请店主选。工作清单不授权生成。
 Start each session with film-worklist for the current project. Check ongoing jobs first, then finalized drafts. Never resume stopped drafts by default. For new stories choose a fresh path; never resubmit an uncertain task.
 
 普通门店剧情新稿：阅读 workflow/materials.md、workflow/writing93.md 和 workflow/source-review93.md。只用本次有效规则，不把已停用的旧模板再贴回。先核资料出处，再做七稿语义对照及四项检查；拼片前亲看并听原片。失败时保留原件，不额外收费补拍，不自动发布。

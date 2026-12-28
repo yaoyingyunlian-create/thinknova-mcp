@@ -180,6 +180,26 @@ def _capacity(caps):
     return min(count, 9 if expanded else 3)
 
 
+def _check_scope_and_coverage(clip, index, cast, scene, names):
+    error = f'STORY95_CONTINUITY_REQUIRED: 第{index}段 / Segment {index}: '
+    scope = clip.get('scene_scope', 'store')
+    if scope not in ('store', 'offsite') or scope == 'offsite' and not _valid(clip.get('location')):
+        raise ValueError(error + 'scene_scope 店内填 store，外景填 offsite 并注明地点 location。'
+                         'Use store for in-store or offsite with a specific location.')
+    coverage = clip.get('first_frame_coverage', {})
+    if not isinstance(coverage, dict):
+        raise ValueError(error + 'first_frame_coverage 必须是对象 / must be an object')
+    observed = coverage.get('cast', {})
+    if not isinstance(observed, dict) or any(
+            name not in names or cast.get(name) != asset for name, asset in observed.items()):
+        raise ValueError(error + 'first_frame_coverage.cast 必须是本段出镜名字到对应资产号的映射，不是列表。'
+                         'Map visible names to matching asset IDs, not a list: {"小林":"asset_lin"}')
+    ids, roles = clip.get('reference_asset_ids'), clip.get('reference_roles')
+    if isinstance(ids, list) and isinstance(roles, list) and any(
+            asset == scene and role != 'scene' for asset, role in zip(ids, roles)):
+        raise ValueError(error + '门店场景只能用 scene，不能用 subject。Use scene, not subject, for the store.')
+
+
 def _segment_refs(clip, index, refs, names, limit, baseline):
     from store_film import ASSET
     cast, scene = refs['cast'], refs['scene']
@@ -194,13 +214,11 @@ def _segment_refs(clip, index, refs, names, limit, baseline):
     if (not isinstance(first, str) or not ASSET.fullmatch(first) or first in cast.values()
             or first == scene or ids and ids[0] != first or len(set(ids)) != len(ids)):
         raise ValueError(error + 'first_frame_asset_id')
-    coverage = _obj(clip.get('first_frame_coverage'))
+    coverage = clip.get('first_frame_coverage', {})
     covered = set()
     # Only explicit, frame-bound observations can replace an independent identity/scene.
     if coverage.get('first_frame_asset_id') == first and _valid(coverage.get('evidence')):
-        for name, asset in _obj(coverage.get('cast')).items():
-            if name in names and cast[name] == asset:
-                covered.add(asset)
+        covered.update(coverage.get('cast', {}).values())
         if coverage.get('scene') == scene:
             covered.add(scene)
 
@@ -240,8 +258,6 @@ def _segment_refs(clip, index, refs, names, limit, baseline):
     ordered = [(first, 'first_frame'), *people.items(), *((v, 'product') for v in products),
                (scene, 'scene'), *((v, 'prop') for v in props)]
     scope = clip.get('scene_scope', 'store')
-    if scope not in ('store', 'offsite') or scope == 'offsite' and not _valid(clip.get('location')):
-        raise ValueError(error + 'scene_scope / location')
     if scope == 'offsite':
         ordered = [(v, role) for v, role in ordered if role != 'scene']
     required = {v for v, _ in ordered} - covered
@@ -271,7 +287,8 @@ def _segment_refs(clip, index, refs, names, limit, baseline):
         if size <= 2 and not props and (not products or clip.get('product_photo_asset_id')
                 or clip.get('product_sheet_asset_id') or _obj(clip.get('reference_boards')).get('product')):
             return result, None
-    raise ValueError(error + '模型不支持该 reference_roles 组合')
+    raise ValueError(error + '模型不支持该 reference_roles 组合，不能用 subject 代替 scene。'
+                     'Unsupported role combination; do not substitute subject for scene.')
 
 
 def continuity(job):
@@ -305,11 +322,12 @@ def _continuity(job, *, allocate):
                 or any(not isinstance(name, str) or name not in cast for name in appearing)
                 or not speakers.issubset(appearing)):
             raise ValueError(f'STORY95_CONTINUITY_REQUIRED: 第{i}段出场角色不一致')
+        names = speaking + [n for n in (appearing or []) if n not in speakers]
+        _check_scope_and_coverage(clip, i, cast, scene, names)
         if planned:
             if (not speakers.issubset(cast)
                     or clip.get('continuity_asset_id', job['continuity_asset_id']) != job['continuity_asset_id']):
                 raise ValueError(f'STORY95_CONTINUITY_REQUIRED: 第{i}段角色或连续性资产不符')
-            names = speaking + [n for n in (appearing or []) if n not in speakers]
             expected, labels = _segment_refs(clip, i, refs, names, limit, baseline)
             if allocate:
                 clip.update(first_frame_asset_id=expected[0], reference_asset_ids=expected)

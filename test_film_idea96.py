@@ -233,6 +233,24 @@ class Idea96Tests(unittest.TestCase):
         self.assertEqual(w.advance(self.path, 6)['completed'], 6)
         saved = w.read(self.path)
         self.assertEqual(saved['story_receipt'], w.story_receipt(saved))
+        if refresh:
+            import toolkit
+            shots = self.path.with_name('shots.json')
+            shots.write_text(json.dumps({str(i):dict(prompt='Observe the two actors.') for i in range(1,4)}), encoding='utf-8')
+            def preflight(*args):
+                with patch('sys.argv', ['toolkit.py','film-preflight',str(self.path),'--script-only',*args]), patch.object(toolkit,'emit') as output:
+                    code = toolkit.main()
+                result = output.call_args.args[0]
+                self.assertEqual(code, 0, result.get('error'))
+                return result
+            self.assertEqual(len(preflight()['video_quote_fields']), 3)
+            batch = preflight('--quote-all','--quote-input',str(shots))['quote_batch']
+            self.assertEqual([c.get('error') for c in batch['segments']], [None]*3)
+            self.assertTrue(all('get_balance' in c for c in batch['segments']))
+            shots.write_text(json.dumps(dict(prompt='Observe the two actors.')), encoding='utf-8')
+            second = preflight('--quote-segment','2','--quote-input',str(shots))
+            self.assertIn('get_balance', second)
+            self.assertEqual(second['creation_check']['reason'], 'FILM_USAGE_EVIDENCE_REQUIRED')
         for _ in range(2):
             self.assertEqual(self.script_only(0)['status'], 'ready')
             self.assertEqual(w.read(self.path), saved)

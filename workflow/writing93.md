@@ -8,10 +8,18 @@ Self-select by default. Only claim when using the idea library; resume with the 
 1. 先确认谁、在哪里、怎么用、使用前后变化。填服务、特色、痛点、期望行动；缺事实就问。新店 get_content_rules 返回 MCP_PROJECT_NOT_FOUND 时用返回的 rules_version 作 expected_version，merge 只传要改的规则，replace 仅用于确认整份替换。两者都不带 authorization_reference；素材授权单独 register_assets。冲突重读，不盲目覆盖。保存失败只留本地草稿并报告字段；没取得有效规则快照不报价。
 2. 新稿按详细规则执行。选片型、风格、荒诞档；动笔前算预算，超 300 或店主上限需另行确认。把 `film-audience-context job.json` 的输出交给独立 AI 盲读；不把质量审稿清单或结论传给它。
 3. 用真实授权素材，六层首帧写法见详细规则第 9 步。接镜用上一段品牌前末帧。
-4. 先看第一段。新版普通稿请求后续段报价前，在 JOB 根级 first_segment_review 填 film_run_id、draft_sha256、segment（数字 1）、task_no、file、sha256、status（通过才写 pass）和 observation（实看片段中的人物、商品和对白）。摘要取实际文件与本次定稿，不修改定稿分镜。已有报价先回查，勿重复建单。店主催查用 get_task 或 get_tasks_status 查一次，真实限流照等。
+4. 允许提前报全片价格。后续段付费前先看第一段，在 JOB 旁的 .<JOB文件名>.first-review.json（或原有 first_segment_review）填 film_run_id、draft_sha256、segment（数字 1）、task_no、file、sha256、status（通过才写 pass）和 observation（实看片段中的人物、商品和对白）。摘要取实际文件与本次定稿，不修改定稿分镜。已有报价先回查，勿重复建单。店主催查用 get_task 或 get_tasks_status 查一次，真实限流照等。
 5. 先用 get_film_history(project_key, film_run_id)，再按 source-review93.md 查重、逐段对照联系表与声音。排查多出人物、穿帮、动物消失、假字、使用画面及音画不同步。缺证只预览。仅明显变形、换脸或音画错位才建议授权重出问题段，同镜连错两次改写，不直接第三次。白字黑描边按真实开口对齐；尾卡用真实店名、服务、片区。让独立 AI 只看成片抽帧和转写复述、指出异常，再交店主。
 
-New ordinary scripts: use real facts, causal escalation, a visible service reveal and an independent retelling. Bind the first clip review to this draft, run, task, file hash and observations before quoting further clips. Check project history and every source through the last frame before assembly. Unknown evidence is preview only. Keep the original receipt; never restart paid work to fix missing evidence.
+New ordinary scripts: use real facts, causal escalation, a visible service reveal and an independent retelling. Bind the first clip review to this draft, run, task, file hash and observations before ordering further clips. Check project history and every source through the last frame before assembly. Unknown evidence is preview only. Keep the original receipt; never restart paid work to fix missing evidence.
+
+### 3.1.98 全片报价 / Quote all segments
+
+`python .thinknova-run.py film-preflight job.json --script-only --quote-all --quote-input shots.json`。shots.json 按字符串段号组织单段补充参数，例如 {"1":{"prompt":"开场"},"2":{"prompt":"到店"}}。按 quote_batch.segments 逐个调用 get_balance，按同样段号保存响应，再加 --quote-response replies.json 核对。报价不建单；任一段过期或缺失不报全片总价。已付片段只取回，不能重做。只在原预算内付费，价格超过授权时停下。
+
+首段前须有一张实际用于本片、核准且真实展示使用动作的图片，不要求开场有。若全片缺图，在展示服务或商品的段落补证，不要把家庭铺垫写成使用中。对 job.json 复核时用 .job.json.first-review.json 保存上述首段记录。复核后重跑预检，同步 report_film_events；只有 creation_check.ready 且预算、授权、正式报价有效才可提交。发布交给 Ego Lite。
+
+Use segment-number maps for --quote-input and --quote-response. Quote all clips first; never treat partial estimates as the full price. Check one real, authorized usage image anywhere in the film before ordering video. Record the reviewed first clip in .job.json.first-review.json, rerun preflight and sync evidence before paying for later clips. Retain the original files, request IDs and budget limits.
 
 仅对新建普通剧情稿生效：本机 JOB 同时有字符串 `writing_policy_revision="92"`、`writing_checks_revision="93"`，且为 genre。93 是本地检查版本，不替换服务端 92 或报价契约。已有稿、报价和任务按原快照续做；写实、活动、音乐、编号剧情和实验路线不用本流程。不得手改版本、步骤摘要、运行号或定稿凭据。
 
@@ -129,7 +137,7 @@ usage_segment、usage_shot 从 1 起，usage_action 与镜头动作完全相同�
 ```
 
 将完整报告存到 JOB.story_review。同篇三格或更多同义或历史不足只提醒，不免除独立审稿和事实、授权、预算检查。不同作品不得复用报告。历史变化、摘要失配时重新运行 film-writing 读取模板；不能虚填结论。历史和报告只留本机，不放进报价、生成提示或对外消息。工具核对绑定和结构，不认证审稿人或代替语义判断。
-For 3.1.97 compare the five-day project history separately from blind review. Similarity and insufficient history only warn. Preserve evidence, authorization and budget checks.
+For 3.1.98 compare the five-day project history separately from blind review. Similarity and insufficient history only warn. Preserve evidence, authorization and budget checks.
 
 ## 5. 按真实进度更新
 

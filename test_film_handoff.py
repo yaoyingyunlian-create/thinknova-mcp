@@ -107,6 +107,32 @@ class HandoffTest(unittest.TestCase):
         fixture.local.save(card)
         self.assertTrue(preflight_materials(self.data,self.job)['blocks_quote'])
 
+    def test_non_usage_binding_and_revoked_rights(self):
+        from film_handoff import preflight_materials
+        from test_film_materials93 import Materials93
+        fixture = Materials93()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        card = dict(fixture.image(), in_use=False, visual_observation='顾客在家')
+        fixture.local.save(card)
+        self.data.update(fixture.job, segments=[dict(first_frame_asset_id='asset_demo')])
+        self.data.pop('material_root')
+        config = self.job.parent / 'reviewed.json'
+        write(config, dict(material_root=str(fixture.local.root), material_refs=self.data.pop('material_refs')))
+        write(self.job, self.data)
+        self.save('writing', 0)
+        self.resume('--bind-materials', config)
+        self.assertEqual(self.resume()['bound_material_count'], 1)
+        for args in (None, dict(film_segment_number=1, reference_asset_ids=['asset_demo'])):
+            result = preflight_materials(self.data, self.job, args)
+            self.assertEqual(result['missing_reason'], 'no_in_use_image', result)
+            self.assertFalse(result['blocks_quote'])
+            self.assertIsNone(result['usage_segment'])
+            self.assertIsNone(result['usage_asset_id'])
+        fixture.local.save(dict(card, authorized=False))
+        self.resume(error='FILM_MATERIAL_UNVERIFIED')
+        self.assertTrue(preflight_materials(self.data, self.job)['blocks_quote'])
+
     def test_directory_script(self):
         self.script = self.job.parent / '今日脚本'
         self.script.mkdir()

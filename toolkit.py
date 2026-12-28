@@ -495,6 +495,7 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
     film_preflight_parser.add_argument('job', type=Path, nargs='?', help='Film job path for queuing diagnostic events')
     film_preflight_parser.add_argument('--creative-review-report', type=Path, help='Save the completed review against its current fingerprint')
     film_preflight_parser.add_argument('--quote-segment', type=int, help='Build get_balance arguments for one guided video segment (1-based)')
+    film_preflight_parser.add_argument('--quote-all', action='store_true', help='Prepare all quotes, with optional input/response maps keyed by segment number')
     film_preflight_parser.add_argument('--quote-input', type=Path, help='Segment prompt, references and original request ID JSON')
     film_preflight_parser.add_argument('--quote-response', type=Path, help='Verify an existing get_balance response locally')
     film_preflight_parser.add_argument('--script-only', action='store_true', help='Check draft dialogue and segment durations without a media or network probe')
@@ -827,18 +828,28 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                                      draft_sha256=quality90_report['draft_sha256'])
             if materials is not None:
                 result['writing']['writing_policy_revision'] = draft['writing_policy_revision']
-            if args.quote_segment is None:
+            if args.quote_segment is None and not args.quote_all:
                 try:
                     result['video_quote_fields'] = quote_fields(draft, run_id)
-                    from film_review_audit import check_first_segment
-                    try:
-                        check_first_segment(draft, job_path.parent)
-                    except (ValueError, OSError):
-                        result['video_quote_fields'] = result['video_quote_fields'][:1]
-                        result['next_action'] = 'review_first_segment_before_quoting_more'
                 except ValueError as exc:
                     result.update(status='blocked', error=str(exc))
-        if result.get('status') == 'ready' and (args.quote_segment is not None or args.quote_input or args.quote_response):
+        if result.get('status') == 'ready' and args.quote_all:
+            from film_quotes98 import batch
+            try:
+                if not guided or not job_path or args.quote_segment is not None:
+                    raise ValueError('FILM_GUIDED_QUOTE_SEGMENT_REQUIRED')
+                maps = [json.loads(p.read_text(encoding='utf-8-sig')) if p else {}
+                        for p in (args.quote_input, args.quote_response)]
+                if not all(isinstance(m, dict) for m in maps):
+                    raise ValueError('FILM_QUOTE_FILE_INVALID')
+                result['quote_batch'] = batch(draft, job_path, quote_fields(draft, run_id), *maps)
+                result.update(creates_task=False, reserves_credits=False, next_action='verify_segment_quotes_and_budget')
+                if result['quote_batch']['status'] == 'blocked':
+                    result.update(status='blocked', error='FILM_QUOTE_SEGMENT_BLOCKED',
+                                  next_action='repair_blocked_segments_and_requote')
+            except (OSError, ValueError) as exc:
+                result.update(status='blocked', error='FILM_QUOTE_FILE_INVALID' if isinstance(exc, OSError) else str(exc))
+        elif result.get('status') == 'ready' and (args.quote_segment is not None or args.quote_input or args.quote_response):
             try:
                 from quality91 import video_request
                 from automation import verify_generation_quote
@@ -847,9 +858,13 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                 fields = quote_fields(draft, run_id)
                 if not 1 <= args.quote_segment <= len(fields):
                     raise ValueError('FILM_QUOTE_SEGMENT_INVALID')
-                if args.quote_segment > 1 and not args.quote_response:
-                    from film_review_audit import check_first_segment
-                    check_first_segment(draft, job_path.parent)
+                from film_review_audit import creation_gate
+                try:
+                    creation_gate(draft, job_path, materials, args.quote_segment)
+                    result['creation_check'] = dict(ready=True, budget_check_required=True)
+                except (OSError, ValueError) as exc:
+                    result['creation_check'] = dict(ready=False, reason=str(exc).split(':')[0],
+                                                    next_action='verify_materials_or_first_segment_before_creation')
                 inputs = json.loads(args.quote_input.read_text(encoding='utf-8-sig')) if args.quote_input else {}
                 warnings = []
                 request = video_request(draft, fields[args.quote_segment-1], inputs, warnings=warnings)

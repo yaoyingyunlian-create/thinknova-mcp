@@ -1,6 +1,6 @@
 # 片型与风格库（给写稿的 AI 看）
 
-**3.1.97 普通新稿**：片型 1–3 均按 story96.md。领到点子后只选适合它的一种写法，不抽签，不列三稿。
+**3.1.98 普通新稿**：片型 1–3 均按 story96.md。领到点子后只选适合它的一种写法，不抽签，不列三稿。
 三级可见升级、服务破局、两次不同机制反转；末句服务和行动，地区与时间可选。按段绑定出镜者和场景。
 独立比较 shoulders、rain、soup、boarding、cake、helmet 及近五天历史的起因、人物关系和反转。相似或记录不足只提醒，照实记录。
 Use one treatment for the claimed idea. Show three escalations, real use and two distinct twists. Close with service and action; place and time optional.

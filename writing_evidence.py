@@ -84,6 +84,14 @@ def record_summary(root, path, job, draft_digest, materials, *, reviewed=False):
             if bind:
                 story95.verify_history(path, reviewed_job)
                 report['review96']['story95'] = story95.summary(reviewed_job)
+                from film_review_audit import creation_gate
+                try:
+                    report['creation98'] = creation_gate(job, path, materials, 2 if len(fields) > 1 else 1)
+                except (ValueError, OSError):
+                    try:
+                        report['creation98'] = creation_gate(job, path, materials, 1)
+                    except (ValueError, OSError):
+                        pass  # Missing production evidence cannot prevent a read-only quote.
     if not all(re.fullmatch('[0-9a-f]{64}', report[key] or '') for key in ('policy_digest', 'draft_sha256')):
         raise ValueError('FILM_WRITING_DIGEST_MISSING')
     fingerprint = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()

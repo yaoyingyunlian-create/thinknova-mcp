@@ -65,7 +65,7 @@ class Production:
         return data
 
 
-def generate(client, request, cap, execute, guided=False, *, before_image=None):
+def generate(client, request, cap, execute, guided=False, *, before_image=None, before_video=None):
     name, args = request['tool'], dict(request['arguments'])
     rid = args.get('client_request_id')
     if name not in GENERATE or not isinstance(rid,str) or not rid.strip() or rid != rid.strip():
@@ -107,6 +107,8 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None):
         state = dict(signature=signature,estimated_credits=cost,client_request_id=rid)
         if before_image is not None:
             before_image(cost)
+        if before_video is not None:
+            before_video()
         atomic(path,state)
         created = client.call(name,dict(client_request_id=rid,quote_id=ticket,max_credits=cost))
         task = created.get('task_id')
@@ -304,7 +306,23 @@ def run(a, client):
             raise ValueError('FILM_USE_JOB_PREFLIGHT')
     else:
         return client.call('get_balance',{})
-    state = generate(client,request,a.limit,a.execute,bool(a.job))
+    def check_video():
+        from film_review_audit import creation_gate
+        from film_handoff import preflight_materials
+        from quality91 import writing95
+        if not writing95(job):
+            return
+        if a.job.read_bytes() != original:
+            raise ValueError('FILM_REQUEST_CHANGED')
+        gate = preflight.get('creation_check') or {}
+        if not gate.get('ready'):
+            raise ValueError(gate.get('reason') or 'FILM_USAGE_EVIDENCE_REQUIRED')
+        materials = preflight_materials(job, a.job, request['arguments'])
+        if materials['blocks_quote']:
+            raise ValueError('FILM_MATERIAL_UNVERIFIED')
+        creation_gate(job, a.job, materials, a.segment)
+
+    state = generate(client,request,a.limit,a.execute,bool(a.job),before_video=check_video if a.job else None)
     if not state.get('task_id'):
         return state
     item = collect(client,state['task_id'],a.wait,a.folder)

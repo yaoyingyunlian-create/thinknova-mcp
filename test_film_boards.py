@@ -206,7 +206,8 @@ class TestBoards(unittest.TestCase):
             state = self.prepare()
             self.assertEqual(state['status'],'inspect_frames')
             proof = {str(r['segment']):dict(r,evidence='店内打印机和柜台可见',privacy_checked=True,
-                     in_use=True,visual_observation='两人使用打印机') for r in state['frames']}
+                     in_use=r['segment']==2,visual_observation='两人使用打印机' if r['segment']==2 else '两人交谈')
+                     for r in state['frames']}
             boards.atomic(Path(state['observation_file']),proof)
             self.assertEqual(self.prepare()['status'],'bound')
         j = boards.read(self.path)
@@ -215,7 +216,9 @@ class TestBoards(unittest.TestCase):
                 args = quality91.video_request(j,fields,{})['quote_request']['arguments']
                 self.assertEqual(args['continuity_asset_id'],'asset_1')
                 self.assertEqual(args['reference_asset_ids'],['asset_'+str(i+4)]+(['asset_2','asset_1'] if i==1 else ['asset_1','asset_2']))
-                self.assertEqual(film_materials.check_job_materials(j,self.path,args)['status'],'ready')
+                report = film_materials.check_job_materials(j,self.path,args)
+                self.assertEqual(report['status'],'ready')
+                self.assertEqual((report['usage_segment'],report['usage_asset_id']),(2,'asset_5'))
         self.assertEqual(len(self.client.tasks),6)
 
     def test_protect(self):

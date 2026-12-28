@@ -17,6 +17,20 @@ class DirectTests(unittest.TestCase):
                 specification=dict(duration_seconds=10,ratio='9:16'),estimated_credits=60))
         self.task = dict(task_id='task_111111111111',status='queued')
 
+    def test_payment_gate_runs_only_on_new_orders(self):
+        gate = Mock(side_effect=ValueError('FILM_FIRST_SEGMENT_REVIEW_REQUIRED'))
+        self.client.call.return_value = self.quote
+        generate(self.client,self.request,None,False,before_video=gate)
+        gate.assert_not_called()
+        with self.assertRaisesRegex(ValueError,'FIRST_SEGMENT_REVIEW_REQUIRED'):
+            generate(self.client,self.request,60,True,before_video=gate)
+        self.assertEqual([c.args[0] for c in self.client.call.call_args_list], ['get_balance','get_balance'])
+        self.assertFalse(list(self.client.directory.glob('*.json')))
+        self.client.call.side_effect = [self.quote,self.task]
+        generate(self.client,self.request,60,True,before_video=lambda: None)
+        self.assertEqual(generate(self.client,self.request,60,True,before_video=gate)['task_id'], self.task['task_id'])
+        gate.assert_called_once()
+
     def test_quote_only(self):
         self.client.call.return_value = self.quote
         self.assertFalse(generate(self.client,self.request,None,False)['creates_task'])
