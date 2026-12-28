@@ -27,8 +27,53 @@ def rule_version(job):
     return value if re.fullmatch(r'[A-Za-z0-9_.-]{1,32}', value) else 'default'
 
 
+def _local_file(root, name):
+    if not isinstance(name, str) or not name:
+        return None
+    candidate = root / name
+    if root not in candidate.parents or '..' in candidate.parts:
+        return None
+    file = candidate.resolve()
+    if root in file.parents and file.is_file() and file.stat().st_size:
+        return file
+    return None
+
+
+def _handoff_evidence(path, job, state):
+    from types import SimpleNamespace
+    from film_handoff import STAGES as stages, check_job, digest, identity, read, same_draft
+    checkpoint = path.with_name('.' + path.name + '.film-handoff.json')
+    if not checkpoint.exists():
+        return 'missing', None, []
+    try:
+        old = read(checkpoint)
+        if not isinstance(old, dict) or old.pop('checksum', None) != digest(old):
+            return 'invalid', None, []
+        if (old['stage'] not in stages or not path.is_file() or type(old['spent_credits']) is not int
+                or old['spent_credits'] < 0 or not isinstance(old['task_nos'], list)):
+            return 'invalid', None, []
+        rules = path.with_name('.' + path.name + '.rule-check.json')
+        version = None if rules.exists() or 'rules_version' in job else old['binding']['rules_version']
+        args = SimpleNamespace(project_key=None, run_id=None, rules_version=version)
+        binding = identity(args, job, state, rules)
+        if not same_draft(old, job, state, binding, None):
+            if binding != old['binding']:
+                return 'mismatch', None, []
+            check_job(old, job, sha256(path))
+        script = _local_file(path.parent, old['confirmed_script'])
+        if not script or sha256(script) != old['script_sha256']:
+            return 'script_unverified', None, []
+        return 'bound', old, ['film-resume', str(path), '--project-key', binding['project_key'],
+                              '--run-id', binding['run_id'], '--rules-version', str(binding['rules_version'])]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+        return 'invalid', None, []
+
+
 def diagnose(path):
     """Inspect local evidence only. Do not create a run, acknowledge events or authorize a retry."""
+    from store_film import ASSET
+    from draft_recovery97 import recoverable, retry_state
+    path = path.resolve()
     journal = path.with_name('.' + path.name + '.film-state.json')
     job = json.loads(path.read_text(encoding='utf-8-sig')) if path.exists() else {}
     state = json.loads(journal.read_text(encoding='utf-8-sig')) if journal.exists() else {}
@@ -54,23 +99,77 @@ def diagnose(path):
     clips = job.get('clips') or job.get('segments', [])
     if not isinstance(clips, list) or not all(isinstance(c, dict) for c in clips):
         raise ValueError('invalid clips')
-    local, tasks = [], {}
+    handoff, checkpoint, resume = _handoff_evidence(path, job, state)
+    draft = job.get('segments') or clips
+    if not isinstance(draft, list) or not all(isinstance(c, dict) for c in draft):
+        raise ValueError('invalid segments')
+    local, tasks, missing = [], {}, []
+    task_numbers = {}
+
+    def collect(value):
+        if isinstance(value, str) and re.fullmatch('task_[a-f0-9]{12}', value):
+            task_numbers[value] = None
+            return value
+
+    for item in [job, state, *rows, checkpoint or {}, *draft, *clips]:
+        if isinstance(item, dict):
+            receipt = item.get('generation_quote')
+            if isinstance(receipt, dict):
+                collect(receipt.get('task_no'))
+                collect(receipt.get('task_id'))
+            for key in ('task_no', 'task_id'):
+                collect(item.get(key))
+            if isinstance(item.get('task_nos'), list):
+                for number in item['task_nos']:
+                    collect(number)
     for i, clip in enumerate(clips, 1):
-        task = clip.get('task_no') or clip.get('task_id')
-        if isinstance(task, str) and re.fullmatch('task_[a-f0-9]{12}', task):
+        task = collect(clip.get('task_no')) or collect(clip.get('task_id'))
+        if task:
             tasks[str(i)] = task
-        if clip.get('file'):
-            file = (path.parent / clip['file']).resolve()
-            if path.parent in file.parents and file.is_file() and file.stat().st_size > 0:
-                local.append(i)
+        if _local_file(path.parent, clip.get('file')):
+            local.append(i)
+    for i, segment in enumerate(draft, 1):
+        refs = segment.get('reference_asset_ids')
+        roles = segment.get('reference_roles')
+        implicit = not roles and 'story95_references' not in job
+        has_first = implicit or isinstance(roles, list) and roles and roles[0] == 'first_frame'
+        first = segment.get('first_frame_asset_id') or (refs[0] if isinstance(refs, list) and refs and has_first else None)
+        if not isinstance(first, str) or not ASSET.fullmatch(first):
+            missing.append(i)
+    task_numbers = list(task_numbers)
+    lookups = [dict(tool='get_tasks_status', arguments=dict(task_nos=task_numbers[i:i+10]))
+               for i in range(0, len(task_numbers), 10)]
+    script = 'bound' if checkpoint else ('candidate' if _local_file(path.parent, 'DRAFT.txt') else 'unknown')
+    backup = re.compile(re.escape('.' + path.name) + r'\.before-(?:writing-[0-9a-f]{16}\.json|rebind-[0-9a-f]{16}\.bak)')
+    backup_present = path.parent.is_dir() and any(backup.fullmatch(p.name) and _local_file(path.parent, p.name)
+                                                  for p in path.parent.iterdir())
+    draft_present = any(c.get('dialogue') or c.get('storyboard') for c in draft)
+    stage, action = 'unknown', 'check_scheduler_update_login_and_server_history'
+    if checkpoint:
+        stage, action = checkpoint['stage'], 'verify_handoff'
+    elif handoff != 'missing':
+        action = 'verify_original_handoff_and_tasks'
+    elif task_numbers or local:
+        stage = 'assembly' if local and len(local) == len(clips) == len(draft) else 'generation'
+        action = 'verify_original_tasks_and_review_sources'
+    elif draft_present:
+        action = 'verify_original_run_and_history'
+        if recoverable(path, job) and retry_state(path, job) != 'stopped':
+            stage, action = 'writing', 'check_original_script_only'
+            resume = ['film-preflight', str(path), '--script-only']
     # Acknowledged events leave the queue. Absence is not proof of inactivity.
-    return dict(status='observed' if rows or clips else 'unknown', run_id=run, job_present=path.is_file(),
+    return dict(status='observed' if rows or clips or checkpoint or draft_present else 'unknown',
+                run_id=run, job_present=path.is_file(), draft_present=draft_present, original_script=script,
+                draft_backup_present=backup_present, handoff_status=handoff, missing_reference_segments=missing,
+                task_nos=task_numbers, task_lookup_requests=lookups,
+                pending_event_count=len(rows), reporting_status='pending' if rows else 'unknown',
+                pending_args=['film-events', str(path)] if rows and state.get('run_id') else None,
+                recoverable_stage=stage, resume_args=resume or None, allow_create=False,
                 segment_count=len(clips), local_nonempty_segments=local, task_refs=tasks,
                 last_pending=summary(rows[-1]) if rows else None,
                 last_pending_failure=next((summary(e) for e in reversed(rows) if e.get('outcome') == 'failed'), None),
                 delivery_marker_present=bool(state.get('last_delivery_event_id')),
-                next_action=('verify_original_tasks_and_review_sources' if tasks or local
-                             else 'check_scheduler_update_login_and_server_history'),
+                next_action=action,
                 creates_task=False, reserves_credits=False, allow_delivery=False)
 
 

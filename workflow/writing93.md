@@ -129,7 +129,7 @@ usage_segment、usage_shot 从 1 起，usage_action 与镜头动作完全相同�
 ```
 
 将完整报告存到 JOB.story_review。同篇三格或更多同义或历史不足只提醒，不免除独立审稿和事实、授权、预算检查。不同作品不得复用报告。历史变化、摘要失配时重新运行 film-writing 读取模板；不能虚填结论。历史和报告只留本机，不放进报价、生成提示或对外消息。工具核对绑定和结构，不认证审稿人或代替语义判断。
-For 3.1.96 compare the five-day project history separately from blind review. Similarity and insufficient history only warn. Preserve evidence, authorization and budget checks.
+For 3.1.97 compare the five-day project history separately from blind review. Similarity and insufficient history only warn. Preserve evidence, authorization and budget checks.
 
 ## 5. 按真实进度更新
 

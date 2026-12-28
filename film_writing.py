@@ -11,6 +11,7 @@ from automation import atomic
 from cli_output95 import emit
 from creative_review import normalize, story_gate
 import story95
+from draft_recovery97 import rebind, retry_state
 from local_state import state_lock
 from quality91 import check_structure, form, preflight, sha256, writing93, writing94, writing96
 from quality_policy import EXP_QUALITY, experimental_store, require_experiment_rules
@@ -24,7 +25,14 @@ def idea_path(job):
             and form(job) in ('genre', 'shop') and not experimental_store(job) and not job.get('event_promo'))
 
 
-def writing_rules(job, *, review_context=False, legacy_context=False, archived95=False):
+REF_GUIDE = ('每段必须有授权首帧 first_frame_asset_id。按 appearing_cast 核实人物和场景，'
+             '仅有对应首帧的 first_frame_coverage 及可核实证据时才可省对应独立图。'
+             '上限读取 video_reference_capabilities，勿填 limit。'
+             'Require an authorized first frame per clip. Only evidenced first-frame coverage can replace '
+             'matching cast or scene images. Use model capabilities; do not enter limit.')
+
+
+def writing_rules(job, *, review_context=False, legacy_context=False, archived95=False, archived96=False):
     if job.get('writing_policy_revision') == '92':
         rules = read(RULES/'writing-v03.json')
         # Retain the exact original review context for saved drafts.
@@ -57,8 +65,9 @@ def writing_rules(job, *, review_context=False, legacy_context=False, archived95
                                     '不把对照材料交给盲审。Compare separately from blind review.')
                 elif story95.enabled(job):
                     rules[3][2] += ' 两次反转用不同机关。Use two distinct twists.'
-                    rules[4][4] += (' story95_references={cast,scene,limit}；每段按 appearing_cast 绑定实际出镜者、首帧和场景。'
-                                    'Bind authorized references for the visible cast, first frame and scene per clip.')
+                    rules[4][4] += ((' story95_references={cast,scene,limit}；每段按 appearing_cast 绑定实际出镜者、首帧和场景。'
+                                     'Bind authorized references for the visible cast, first frame and scene per clip.')
+                                    if archived96 else ' story95_references={cast,scene}；' + REF_GUIDE)
                     rules[5][3] = ('独立核对顾客对白、实际使用、三级后果、破局特写、反转、无声尾声与原稿证据。'
                                    '末句说服务和行动，片区和时间可省。blind_retelling.source_quotes 引麻烦、发现、结局。'
                                    'Review speech, use, escalations, reveal, twist and silent ending independently. '
@@ -87,8 +96,7 @@ def writing_rules(job, *, review_context=False, legacy_context=False, archived95
                                  '自由叙事，开头、升级、服务动作和反转仅供参考。'
                                  'Opening, escalation, service and twists are optional.']
                 rules[4][1] = 'segments[]: location, duration_seconds, storyboard, dialogue'
-                rules[4][2] = ('按模型时长安排对白和分镜，核验授权、首帧、人物和场景引用。'
-                               'Check dialogue timing, permissions and frame, cast and scene references.')
+                rules[4][2] = '按模型时长安排对白和分镜。Check dialogue timing. ' + REF_GUIDE
                 rules[5][2] = '核对原稿及来源，复用未改稿的有效审核。Verify sources; reuse valid unchanged reviews.'
                 rules[5][3] = ('保留独立审核证据，核对事实、隐私、授权和预算。盲读及剧情建议不要求改稿。'
                                'Keep independent evidence for facts, privacy, permissions and budget. '
@@ -291,7 +299,7 @@ def prepare(path, *, advice=None):
         job = read(path)
         if route(job, path.parent) != 'guided':
             return None
-        if len(job.get('writing_rejected_drafts', [])) >= 2:
+        if retry_state(path, job) == 'stopped':
             return DraftStopped('WRITING_REVIEW_FAILED: stop this draft after one rewrite').result()
         if job.get('quality_policy_revision', '91') not in ('90','91',90,91,EXP_QUALITY):
             raise ValueError('FILM_QUALITY_POLICY_REVISION_INVALID')
@@ -352,13 +360,17 @@ def has_reader_quotes(job):
     context = report.get('independent_context') if isinstance(report, dict) else None
     if story95.enabled(job) and not snapshot(job) and isinstance(context, dict) and context.get('isolated') is True:
         from quality91 import review_context
-        return context.get('sha256') == sha256(review_context(job))
+        return (context.get('sha256') == sha256(review_context(job))
+                or not any(c.get('first_frame_coverage') for c in job.get('segments', job.get('clips', [])))
+                and context.get('sha256') == sha256(review_context(job, archived96=True)))
     return False
 
 
-def bind_snapshot(path, job):
+def bind_snapshot(path, job, *, allow_rebind=False):
     from film_recovery import film_run_id
     from quality91 import bind_policy
+    if job.get('film_run_id') and not path.with_name('.' + path.name + '.film-state.json').is_file():
+        raise ValueError('WRITING_POLICY_RUN_CHANGED')
     run_id = film_run_id(path)
     key = job.get('project_key') or 'default'
     if job.get('film_run_id', run_id) != run_id:
@@ -370,14 +382,21 @@ def bind_snapshot(path, job):
         if (saved.get('run_id') != run_id or saved.get('project_key', key) != key
                 or snap.get('project_key') != key or snap.get('source') != 'get_content_rules'):
             raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
-        bind_policy(job, rules=snap)
+        rules = snap
     elif 'content_rules' in job:
         rules = job['content_rules']
         if not isinstance(rules, dict) or rules.get('film_run_id') != run_id or (rules.get('project_key') or 'default') != key:
             raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
-        bind_policy(job, rules=rules)
     elif not job.get('writing_policy_digest') or job.get('film_run_id', run_id) != run_id:
         raise ValueError('WRITING_POLICY_UNAVAILABLE: snapshot get_content_rules for this run')
+    else:
+        rules = job
+    if (allow_rebind and rules is not job and job.get('writing_policy_digest')
+            and (job['writing_policy_digest'] != rules.get('writing_policy_digest')
+                 or 'rules_version' in job and 'version' in rules and job['rules_version'] != rules['version'])):
+        rebind(path, job, rules, run_id)
+    else:
+        bind_policy(job, rules=rules)
     bind_policy(job)
 
 
@@ -432,16 +451,29 @@ def advance(path, requested, *, _probe=False):
             raise ValueError('Existing versioned jobs keep their original workflow.')
         if route(job) == 'customer_directed':
             return {'status':'customer_directed', 'request':job['customer_intro_request']}
-        if len(job.get('writing_rejected_drafts', [])) >= 2:
+        retry = retry_state(path, job)
+        if retry == 'stopped':
             raise DraftStopped('WRITING_REVIEW_FAILED: stop this draft after one rewrite')
         if 'writing_policy_digest' in job and job.get('writing_policy_revision') != '92':
             raise ValueError('WRITING_POLICY_REVISION_REQUIRED')
         initialize_policy(job)
         current = job.get('writing_policy_revision') == '92'
-        if current and (requested or job.get('writing_version')):
-            bind_snapshot(path, job)
+        if current and (requested or job.get('writing_version') or job.get('film_run_id')):
+            bind_snapshot(path, job, allow_rebind=not _probe and ordinary(job))
         rules = writing_rules(job)
         n = completed(job)
+        if n == 5 and requested == 6 and not _probe and story95.enabled(job) and ordinary(job):
+            from draft_recovery97 import backup, recoverable
+            from references97 import plan_for_writing
+            if recoverable(path, job):
+                updated = plan_for_writing(path, job)
+                if updated != job:
+                    backup(path, job)
+                    job = updated
+                    for field in ('quality91_review', 'story_review'):
+                        job.pop(field, None)
+                    job['writing_steps'] = job['writing_steps'][:4]
+                    n, requested = 4, 5
         if requested is None or (requested <= n):
             return guidance(job, n, rules, path)
         if not _probe and requested != n+1:
@@ -584,6 +616,9 @@ def advance(path, requested, *, _probe=False):
                 story.setdefault('absurd_element', 'none')
                 required(story['absurd_element'], 'writing_story.absurd_element')
         elif requested == 5:
+            if story95.enabled(job) and ordinary(job):
+                from references97 import plan_for_writing
+                job = plan_for_writing(path, job)
             check_structure(job)
             clips = job.get('segments', job.get('clips', []))
             if current:
@@ -627,13 +662,16 @@ def advance(path, requested, *, _probe=False):
                 digest = report['draft_sha256']
                 if digest not in rejected:
                     job['writing_rejected_drafts'] = rejected + [digest]
+                if len(job['writing_rejected_drafts']) >= 2:
+                    job['writing_recheck97'] = dict(status='failed', draft=digest, run_id=job.get('film_run_id'))
+                if digest not in rejected or retry == 'retry':
                     atomic(path, job)
                 fixes = (' ' + issue_summary(report) if report.get('repair_examples')
                          else ''.join(' ' + s for s in report.get('writing_fixes', [])))
                 if len(job['writing_rejected_drafts']) >= 2:
                     raise DraftStopped('WRITING_REVIEW_FAILED: stop this draft after one rewrite' + fixes)
                 raise ValueError('WRITING_REVIEW_FAILED: revise once' + fixes)
-            if report['draft_sha256'] in rejected:
+            if report['draft_sha256'] in rejected and retry == 'normal':
                 raise ValueError('WRITING_REVIEW_FAILED: revise the rejected draft before review')
             if report['status'] != 'ready':
                 issues = report.get('missing_fields', []) + report.get('writing_fixes', [])
@@ -645,6 +683,9 @@ def advance(path, requested, *, _probe=False):
                     story95.verify_history(path, job)
                 finalized = story_gate(path, job, finalize=True)
                 job['story_receipt'] = story_receipt(job)
+            if retry == 'retry':
+                job['writing_recheck97'] = dict(status='passed', draft=report['draft_sha256'],
+                                               review=sha256(job['quality91_review']), run_id=job['film_run_id'])
         if _probe:
             return
         job['writing_steps'] = job.get('writing_steps', [])[:n] + [sha256(material(job, requested))]
@@ -727,6 +768,12 @@ def guidance(job, count, rules, path=None):
         from music_brand import steps
         rules = rules[:3] + steps(job)
     result = {'completed':count, 'next':rules[count] if count < 6 else None}
+    if count == 0 and ordinary(job):
+        from film_intake97 import intake
+        result['intake'] = intake(job, job.get('content_rules') or {})
+    if count == 5 and story95.enabled(job):
+        from references97 import summary
+        result['reference_plan'] = summary(job)
     if idea_path(job):
         result['film_idea'] = job['film_idea']
     if writing93(job):
@@ -773,7 +820,7 @@ def step_context(path, step=None):
     if route_name in ('resume', 'numbered_story', 'customer_directed'):
         return dict(status=route_name, next_action='use_original_snapshot' if route_name != 'customer_directed'
                     else 'follow_customer_direction', allow_create=False)
-    if len(job.get('writing_rejected_drafts', [])) >= 2:
+    if retry_state(path, job) == 'stopped':
         return DraftStopped('WRITING_REVIEW_FAILED').result()
     # Only initialize an unsaved workflow in memory. Never bind or create a run here.
     if not job.get('writing_version') and 'writing_review_revision' not in job:

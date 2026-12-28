@@ -1,6 +1,6 @@
 # 门店剧情短片出片规则（给客户 AI 用 · 详细版 · 2026-12-19）
 
-## 3.1.96 普通门店新稿 / Ordinary new store stories
+## 3.1.97 普通门店新稿 / Ordinary new store stories
 
 以下优先于旧例，包括普通两段式。已有任务按原回执续做；活动、音乐、实验、编号剧情不套用。
 These rules override examples, including two-part stories. Resume saved work as recorded. Exclude events, music, experiments and numbered stories.
@@ -8,9 +8,10 @@ These rules override examples, including two-part stories. Resume saved work as 
 1. 默认自主选题。仅使用题材库时调用 `claim_film_idea(project_key, film_run_id)`，把返回的 idea 保存到 JOB.film_idea。
    未使用题材库或空库时自行选题，已领则按原点子写一稿。下文所有讲故事的方式仅供参考，不要求重写，提醒合并一次。事实、隐私、授权、预算、台词容量、参考图及文件完整性仍强制检查。
    Self-select by default. Library optional. All narrative patterns below are examples only; combine suggestions once, never force a rewrite. Verify facts, rights, privacy, cost, speech fit, references and file integrity.
-2. `story95_references={cast,scene,limit}` 保存授权角色表、店面和模型上限。每段填 `appearing_cast`（含出镜但无台词者），
+2. 用同项目、同运行号的 get_content_rules 原响应执行 `python film_rule_check.py snapshot JOB RULES --project-key KEY`，保存 video_reference_capabilities，不手填 limit。story95_references={cast,scene} 保存授权图，每段填 appearing_cast（含无台词者），
    `reference_asset_ids/reference_roles` 对应首帧、实际出镜人物和场景。复现角色沿用原图，不为未出镜者占位；超限先调整，不丢授权或必需图。
-   Bind the first frame, visible cast including silent roles, and scene per clip. Reuse identities and honor reference limits.
+   外景必须注明 scene_scope=offsite 和 location。首帧已覆盖的角色或背景，用 first_frame_coverage={first_frame_asset_id,cast,scene,evidence} 记录核实过的资产与所见；未经核实不省略。第 5 步重排后须再独立审稿，正式报价为准。
+   Snapshot the same project's get_content_rules response for this run before step 5. Bind the first frame, visible cast and scene. Mark offsite locations explicitly. Only verified first-frame evidence can replace a matching reference. Recheck a changed board independently before quoting.
 3. 升级次数、反转、服务镜头时长、顾客请求、短句和省略号、结尾地点与对白、静默秒数均由故事决定。
    No required twist count, customer request, closing action, final location or pause length.
 4. 只给独立盲审者 review_context 和核准资料，不附历史、点子原文或作者结论。按模板填 quality91_review.story95，核对镜号、动作、授权与预算。

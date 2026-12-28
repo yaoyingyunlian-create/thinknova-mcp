@@ -429,7 +429,7 @@ def form(job):
     return 'event_promo' if category == 'event_promo' else job.get('film_form', 'genre')
 
 
-def review_context(job, *, legacy_context=False, archived95=False):
+def review_context(job, *, legacy_context=False, archived95=False, archived96=False):
     """Allowlist only. Never send the job wholesale or attach creation history."""
     shop = job.get('shop_profile') or {}
     shop = shop if isinstance(shop, dict) else {}
@@ -464,7 +464,7 @@ def review_context(job, *, legacy_context=False, archived95=False):
     if job.get('writing_version') == '0.2':
         from film_writing import writing_rules
         context['writing_rules'] = writing_rules(job, review_context=True, legacy_context=legacy_context,
-                                                 archived95=archived95)
+                                                 archived95=archived95, archived96=archived96)
         if job.get('writing_policy_revision') == '92':
             context['draft'].update(writing_policy_revision='92', writing_policy_digest=job.get('writing_policy_digest'))
         if music(job):
@@ -490,7 +490,10 @@ def review_context(job, *, legacy_context=False, archived95=False):
             context['story95_references'] = {k: refs[k] for k in ('cast', 'scene', 'limit')
                                               if isinstance(refs, dict) and k in refs}
             for row, clip in zip(draft, segments):
-                row.update({k: clip[k] for k in ('reference_asset_ids', 'reference_roles') if k in clip})
+                keys = ('reference_asset_ids', 'reference_roles')
+                if not (archived95 or archived96 or legacy_context):
+                    keys += ('first_frame_asset_id', 'first_frame_coverage', 'scene_scope')
+                row.update({k: clip[k] for k in keys if k in clip})
             context['shop_facts'].update({k: shop[k] for k in ('city', 'location') if k in shop})
     return context
 
@@ -871,6 +874,9 @@ def legacy_reader_context(job):
 def _context_matches(job, digest):
     context = review_context(job)
     if digest == sha256(context):
+        return True
+    if (story95.enabled(job) and not any(c.get('first_frame_coverage') for c in job.get(
+            'segments', job.get('clips', []))) and digest == sha256(review_context(job, archived96=True))):
         return True
     # Reconstruct 3.1.95 only for a saved reader report. Never issue obsolete instructions.
     if (story95.enabled(job) and 'film_idea' not in job and refs96.snapshot(job)

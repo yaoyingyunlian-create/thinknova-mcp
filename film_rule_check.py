@@ -135,6 +135,10 @@ def run(args):
         if args.command == 'snapshot':
             response = read(args.rules)
             snap = snapshot(response, project)
+            # Route capacity is not part of the merchant's writing-policy digest.
+            state.pop('video_reference_capabilities', None)
+            if isinstance(response.get('video_reference_capabilities'), dict):
+                state['video_reference_capabilities'] = response['video_reference_capabilities']
             if 'writing_policy_digest' in response:
                 require(response.get('film_run_id') == run_id)
                 require(re.fullmatch('[a-f0-9]{64}', response['writing_policy_digest']))
@@ -145,6 +149,11 @@ def run(args):
                 state.pop('report', None)
             state['read_at'] = now()
             result = {'version': snap['version'], 'items': len(snap['items'])}
+            if job.is_file() and 'video_reference_capabilities' in state:
+                from film_intake97 import intake
+                draft = read(job)
+                if draft.get('film_form', 'shop') in ('shop', 'genre') and not draft.get('writing_steps'):
+                    result['intake'] = intake(draft, response)
             if 'writing_policy_digest' in snap:
                 result.update(writing_policy_digest=snap['writing_policy_digest'],
                               writing_policy_revision=snap['writing_policy_revision'])

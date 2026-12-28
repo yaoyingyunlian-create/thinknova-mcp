@@ -438,6 +438,10 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
     reference_parser.add_argument("--min-edge", type=int, default=256)
     reference_parser.add_argument("--max-edge", type=int, default=5760)
     sub.add_parser("film-diagnose", help="Read local JOB evidence without resubmission").add_argument("job", type=Path)
+    intake_parser = sub.add_parser("film-intake", help="Check shop facts, rights and budget before writing (read only)")
+    intake_parser.add_argument("job", type=Path)
+    intake_parser.add_argument("--rules", type=Path)
+    intake_parser.add_argument("--script-only", action="store_true")
     film_events_parser = sub.add_parser("film-events", help="List pending film diagnostics or acknowledge delivered events")
     film_events_parser.add_argument("job", type=Path)
     film_events_parser.add_argument("--ack", action="append", default=[])
@@ -505,6 +509,21 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
     week_parser = sub.add_parser("validate-week", description="Validate weekly rotation, opening and supplied platform copy. JSON: {schema_version: 3, rows: [...], history: [...], shop_profile: {...}, platforms: {...}}. Exit 2 if invalid.")
     week_parser.add_argument("input", type=Path)
     args = parser.parse_args()
+    if args.command == "film-intake":
+        from film_intake97 import intake
+        try:
+            job = json.loads(args.job.read_text(encoding='utf-8-sig'))
+            rules = json.loads(args.rules.read_text(encoding='utf-8-sig')) if args.rules else job.get('content_rules', {})
+            if not isinstance(job, dict) or not isinstance(rules, dict):
+                raise ValueError()
+            if args.script_only:
+                job['script_only'] = True
+            result = intake(job, rules)
+        except (AttributeError, TypeError, ValueError, OSError):
+            emit(dict(status='blocked', error='FILM_INTAKE_INVALID', creates_task=False, reserves_credits=False))
+            return 2
+        emit(dict(result, creates_task=False, reserves_credits=False))
+        return 0
     if args.command == "film-diagnose":
         from film_recovery import diagnose
         try:

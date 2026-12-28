@@ -180,10 +180,37 @@ class Idea96Tests(unittest.TestCase):
         self.assertEqual(self.script_only(0)['status'], 'ready')
 
     def test_controlled_review_and_preflight(self):
+        self.controlled_review(False)
+
+    def test_refresh_old_board_before_review(self):
+        self.controlled_review(True)
+
+    def controlled_review(self, refresh):
         import quality91 as q
         from test_quality91 import bind
+        if refresh:
+            for clip in self.job['segments']:
+                clip['first_frame_coverage'] = dict(first_frame_asset_id=clip['reference_asset_ids'][0],
+                    scene='asset_shop', evidence='已核对画面中的头疗室门店背景与门店图一致')
+            self.save(self.job)
         self.script_only(2)
         job = w.read(self.path)
+        if refresh:
+            from types import SimpleNamespace
+            import film_rule_check
+            rules = self.path.with_name('rules.json')
+            rules.write_text(json.dumps(dict(project_key='fixture', film_run_id=job['film_run_id'],
+                version=1, defaults_revision='64', effective_rules={}, rule_sources={},
+                writing_policy_digest=job['writing_policy_digest'], writing_policy_revision='92',
+                video_reference_capabilities=dict(status='configured', minimum_reference_count=1,
+                    supported_reference_count=3, expanded_board_supported=False,
+                    reference_role_combinations=[['first_frame','customer','staff']]))), encoding='utf-8')
+            film_rule_check.run(SimpleNamespace(command='snapshot', job=self.path, project_key='fixture', rules=rules))
+            self.assertEqual(w.advance(self.path, 6)['completed'], 5)
+            job = w.read(self.path)
+            self.assertTrue(list(self.path.parent.glob('.*.before-rebind-*.bak')))
+            for clip in job['segments']:
+                self.assertEqual(clip['reference_roles'], ['first_frame','customer','staff'])
         fifth = w.advance(self.path, 5)
         context = q.review_context(job)
         self.assertNotIn(self.idea['code'], json.dumps(context))

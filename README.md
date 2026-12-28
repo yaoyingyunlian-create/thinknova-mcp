@@ -1,6 +1,10 @@
 # ThinkNova 视频制作工具包
 
-### 3.1.96 首次配置 / First run
+### 3.1.97 首次配置 / First run
+
+新店先看 [前置核对](workflow/intake97.md)。原稿先运行 `film-diagnose JOB`，不删除回执。未报价稿用同项目同运行号刷新规则，重排后重新独立审查；已有任务沿原任务号取件，不重复建单。
+
+New stores: run `film-intake JOB --rules RULES`. Resume with `film-diagnose JOB`. Refresh only unquoted drafts within the original project and run. Preserve existing quotes, paid clips and receipts.
 
 普通门店新稿先用 film-events JOB --project-key KEY --checkpoint startup --outcome passed 取得并同步运行号，读取 get_content_rules 后默认自主选题。题材库可选。已有片段不重领、不重下单。仅用 Ego Lite 发布。
 

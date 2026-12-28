@@ -14,6 +14,9 @@ reference_asset_ids reference_roles privacy_requirements writing_draft_sha256 kn
 story95.mechanisms story95.escalations story95.area story95.store_change story95_history story95_references
 shop_profile.featured_service shop_profile.confirmed_facts closing_overlay writing_story.absurdity
 segments[*].dialogue segments[*].dialogue[*] segments[*].storyboard segments[*].storyboard[*] segments[*].location""".split())
+UNMAPPED_FIELDS = ('quality91_review.fact_evidence', 'quality91_review.action_evidence',
+                   'quality91_review.checks', 'writing_checks.standards', 'knowledge_cards',
+                   'privacy_requirements', 'shop_profile', 'story95', 'segments')
 CODE_FIELDS = {
     'MCP_PROJECT_PURPOSE_REQUIRED': ('project_purpose', 'MISSING'),
     'FILM_DIALOGUE_CAPACITY': ('dialogue', 'CAPACITY'),
@@ -43,12 +46,15 @@ def failure_detail(code, job, report=None):
     if job.get('project_purpose') in ('store_marketing', 'education', 'fiction'):
         detail['project_purpose'] = job['project_purpose']
     issues = []
+    unmapped = 0
+    fields = []
     for source, reason in (('writing_fixes', 'CHECK_FAILED'), ('missing_fields', 'REVIEW_REQUIRED')):
         entries = report.get(source)
         if not isinstance(entries, list):
             continue
         for entry in entries[:50]:
             if not isinstance(entry, str):
+                unmapped += 1
                 continue
             path = re.sub(r'\[-?[0-9]+\]', '[*]', entry.partition(':')[0].strip())
             if path in ('STORY95_HISTORY_CHANGED', 'STORY95_HISTORY_REQUIRED', 'STORY95_HISTORY_SOURCE_REQUIRED',
@@ -61,14 +67,19 @@ def failure_detail(code, job, report=None):
             elif path.startswith('story95.') and path[8:] in CHECKS:
                 path = path[8:]
             clause = path.removeprefix('quality91_review.checks.').removeprefix('writing_checks.standards.')
-            if clause in CHECKS:
+            if clause in CHECKS and path in (clause, 'quality91_review.checks.' + clause,
+                                              'writing_checks.standards.' + clause):
                 if path == clause:
                     path = 'quality91_review.checks.' + clause
-                elif path not in ('quality91_review.checks.' + clause, 'writing_checks.standards.' + clause):
-                    continue
             elif path in FIELDS:
                 clause = path.split('.')[-1].removesuffix('[*]')
             else:
+                unmapped += 1
+                for field in UNMAPPED_FIELDS:
+                    if path == field or path.startswith((field + '.', field + '[*]')):
+                        if field not in fields and len(fields) < 5:
+                            fields.append(field)
+                        break
                 continue
             cause = reason
             if clause == 'dialogue':
@@ -82,6 +93,8 @@ def failure_detail(code, job, report=None):
             issue = dict(clause=clause, field_path=path, reason_code=cause)
             if issue not in issues and len(issues) < 5:
                 issues.append(issue)
+    if unmapped:
+        detail.update(unmapped_count=unmapped, unmapped_fields=fields)
     if not issues and code in CODE_FIELDS:
         field, reason = CODE_FIELDS[code]
         issues.append(dict(clause=field, field_path=field, reason_code=reason))

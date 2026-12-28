@@ -147,7 +147,138 @@ def template():
     return dict(mechanisms=['', ''])
 
 
+def allocate_references(job, rules):
+    """Return a new draft. Never re-plan even one segment of a quoted film."""
+    from copy import deepcopy
+    from draft_recovery97 import committed
+    clips = job.get('segments', job.get('clips'))
+    if not isinstance(clips, list) or not clips or not all(isinstance(c, dict) for c in clips):
+        raise ValueError('STORY95_REFERENCE_REQUIRED: segments')
+    if committed(job):
+        raise ValueError('FILM_SNAPSHOT_RECOVERY_ONLY: 已报价或已生成，请按原回执续做')
+    draft = deepcopy(job)
+    refs = _obj(draft.get('story95_references'))
+    caps = _obj(_obj(rules).get('video_reference_capabilities'))
+    refs['video_reference_capabilities'] = deepcopy(caps)
+    refs.pop('limit', None)
+    _continuity(draft, allocate=True)
+    return draft
+
+
+def _capacity(caps):
+    count = caps.get('supported_reference_count')
+    expanded = caps.get('expanded_board_supported')
+    combos = caps.get('reference_role_combinations')
+    minimum = caps.get('minimum_reference_count', 1)
+    if (caps.get('status', 'configured') != 'configured'
+            or type(minimum) is not int or not 1 <= minimum <= 9
+            or type(count) is not int or count < minimum or type(expanded) is not bool
+            or not isinstance(combos, list)
+            or any(not isinstance(c, list) or not c or c[0] != 'first_frame'
+                   or not all(isinstance(r, str) for r in c) for c in combos)):
+        raise ValueError('STORY95_REFERENCE_LIMIT: 请读取 get_content_rules.video_reference_capabilities')
+    return min(count, 9 if expanded else 3)
+
+
+def _segment_refs(clip, index, refs, names, limit, baseline):
+    from store_film import ASSET
+    cast, scene = refs['cast'], refs['scene']
+    caps = refs['video_reference_capabilities']
+    error = f'STORY95_CONTINUITY_REQUIRED: 第{index}段 '
+    ids, roles = clip.get('reference_asset_ids', []), clip.get('reference_roles')
+    if not isinstance(ids, list) or any(not isinstance(v, str) or not ASSET.fullmatch(v) for v in ids):
+        raise ValueError(error + 'reference_asset_ids')
+    first = clip.get('first_frame_asset_id')
+    if first is None and ids and isinstance(roles, list) and roles[:1] == ['first_frame']:
+        first = ids[0]
+    if (not isinstance(first, str) or not ASSET.fullmatch(first) or first in cast.values()
+            or first == scene or ids and ids[0] != first or len(set(ids)) != len(ids)):
+        raise ValueError(error + 'first_frame_asset_id')
+    coverage = _obj(clip.get('first_frame_coverage'))
+    covered = set()
+    # Only explicit, frame-bound observations can replace an independent identity/scene.
+    if coverage.get('first_frame_asset_id') == first and _valid(coverage.get('evidence')):
+        for name, asset in _obj(coverage.get('cast')).items():
+            if name in names and cast[name] == asset:
+                covered.add(asset)
+        if coverage.get('scene') == scene:
+            covered.add(scene)
+
+    people = {cast[n]: _obj(refs.get('cast_roles')).get(n, 'cast') for n in names}
+    products, props = [], []
+    if roles is not None and (not isinstance(roles, list) or len(roles) != len(ids)
+                              or not roles or roles[0] != 'first_frame'):
+        raise ValueError(error + 'reference_roles')
+    for j, asset in enumerate(ids[1:], 1):
+        role = roles[j] if roles else None
+        if asset in people:
+            if role is not None:
+                people[asset] = role
+        elif asset == scene and role in (None, 'scene'):
+            continue
+        elif role == 'prop':
+            props.append(asset)
+        elif role == 'product' or (roles is None and asset in (
+                clip.get('product_photo_asset_id'), clip.get('product_sheet_asset_id'),
+                _obj(clip.get('reference_boards')).get('product'))):
+            products.append(asset)
+        else:
+            raise ValueError(error + '参考图与出镜角色或场景不符')
+    for asset, role in people.items():
+        if role not in ('cast', 'customer', 'staff', 'subject') or baseline.setdefault(asset, role) != role:
+            raise ValueError(error + '参考角色变化')
+    for asset in (clip.get('product_photo_asset_id'), clip.get('product_sheet_asset_id'),
+                  _obj(clip.get('reference_boards')).get('product')):
+        if asset is not None and asset not in products:
+            products.append(asset)
+    if (clip.get('customer_product') or clip.get('product_required')) and not products:
+        raise ValueError(error + '缺少必要商品图')
+    if any(not isinstance(v, str) or not ASSET.fullmatch(v) or v in cast.values()
+           or v in (scene, first) for v in products + props) or set(products).intersection(props):
+        raise ValueError(error + '商品或道具图无效')
+
+    ordered = [(first, 'first_frame'), *people.items(), *((v, 'product') for v in products),
+               (scene, 'scene'), *((v, 'prop') for v in props)]
+    scope = clip.get('scene_scope', 'store')
+    if scope not in ('store', 'offsite') or scope == 'offsite' and not _valid(clip.get('location')):
+        raise ValueError(error + 'scene_scope / location')
+    if scope == 'offsite':
+        ordered = [(v, role) for v, role in ordered if role != 'scene']
+    required = {v for v, _ in ordered} - covered
+    for v in (clip.get('character_sheet_asset_id'), clip.get('same_scene_reference_asset_id')):
+        if v is not None:
+            if not isinstance(v, str):
+                raise ValueError(error + '必要参考图无效')
+            required.add(v)
+    if not required.issubset(v for v, _ in ordered):
+        raise ValueError(error + '必要参考图未绑定')
+    if len(required) > limit:
+        raise ValueError(f'STORY95_REFERENCE_LIMIT: 第{index}段必需{len(required)}图，上限{limit}，请补首帧覆盖证据或调整分镜')
+    optional = [v for v, _ in ordered if v not in required]
+    minimum = max(len(required), caps.get('minimum_reference_count', 1))
+    for size in range(min(len(ordered), limit), minimum - 1, -1):
+        keep = required.union(optional[:size - len(required)])
+        selected = [(v, role) for v, role in ordered if v in keep]
+        result = [v for v, _ in selected]
+        labels = [role for _, role in selected]
+        allowed = caps.get('expanded_supplement_roles', labels[1:])
+        if caps['expanded_board_supported'] and isinstance(allowed, list) and all(r in allowed for r in labels[1:]):
+            return result, labels
+        for combo in caps['reference_role_combinations']:
+            if sorted(combo) == sorted(labels):
+                return [v for v, role in sorted(selected, key=lambda item: combo.index(item[1]))], combo
+        # Legacy one/two-image inputs are positional. Never lose a role-only product/prop.
+        if size <= 2 and not props and (not products or clip.get('product_photo_asset_id')
+                or clip.get('product_sheet_asset_id') or _obj(clip.get('reference_boards')).get('product')):
+            return result, None
+    raise ValueError(error + '模型不支持该 reference_roles 组合')
+
+
 def continuity(job):
+    _continuity(job, allocate=False)
+
+
+def _continuity(job, *, allocate):
     from store_film import ASSET
     refs = _obj(job.get('story95_references'))
     cast, scene, limit = _obj(refs.get('cast')), refs.get('scene'), refs.get('limit')
@@ -156,17 +287,39 @@ def continuity(job):
             or any(not isinstance(v, str) or not ASSET.fullmatch(v) for v in assets)
             or len(set(assets)) != len(assets) or job.get('continuity_asset_id') not in assets):
         raise ValueError('STORY95_REFERENCE_REQUIRED: 每个角色独立形象、门店独立场景，固定连续性资产')
-    if type(limit) is not int or limit < 2:
+    planned = 'video_reference_capabilities' in refs
+    if planned:
+        limit = _capacity(_obj(refs['video_reference_capabilities']))
+    elif type(limit) is not int or limit < 2:
         raise ValueError('STORY95_REFERENCE_LIMIT: 核对每段首帧、出场角色及场景的参考图上限')
     baseline = {}
     for i, clip in enumerate(job.get('segments', job.get('clips')), 1):
         ids, roles = clip.get('reference_asset_ids'), clip.get('reference_roles')
-        speakers = {line['speaker'].strip() for line in clip['dialogue']}
+        dialogue = clip.get('dialogue', [])
+        if not isinstance(dialogue, list) or any(not isinstance(_obj(line).get('speaker'), str) for line in dialogue):
+            raise ValueError(f'STORY95_CONTINUITY_REQUIRED: 第{i}段 dialogue')
+        speaking = list(dict.fromkeys(line['speaker'].strip() for line in dialogue))
+        speakers = set(speaking)
         appearing = clip.get('appearing_cast')
         if appearing is not None and (not isinstance(appearing, list)
                 or any(not isinstance(name, str) or name not in cast for name in appearing)
                 or not speakers.issubset(appearing)):
             raise ValueError(f'STORY95_CONTINUITY_REQUIRED: 第{i}段出场角色不一致')
+        if planned:
+            if (not speakers.issubset(cast)
+                    or clip.get('continuity_asset_id', job['continuity_asset_id']) != job['continuity_asset_id']):
+                raise ValueError(f'STORY95_CONTINUITY_REQUIRED: 第{i}段角色或连续性资产不符')
+            names = speaking + [n for n in (appearing or []) if n not in speakers]
+            expected, labels = _segment_refs(clip, i, refs, names, limit, baseline)
+            if allocate:
+                clip.update(first_frame_asset_id=expected[0], reference_asset_ids=expected)
+                if labels is None:
+                    clip.pop('reference_roles', None)
+                else:
+                    clip['reference_roles'] = labels
+            elif ids != expected or roles != labels:
+                raise ValueError(f'STORY95_CONTINUITY_REQUIRED: 第{i}段参考分配已变化')
+            continue
         people = {'cast', 'customer', 'staff', 'subject'}
         if (not isinstance(ids, list) or not isinstance(roles, list) or not ids
                 or len(ids) != len(roles) or len(ids) > min(limit, 9)

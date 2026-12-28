@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from automation import atomic
+from draft_recovery97 import editable
 from cli_output95 import emit, poll_hint
 from file_integrity import sha256
 from film_recovery import PROJECT
@@ -35,6 +36,56 @@ def digest(value):
 def core_fields(job):
     # Only root review evidence is mutable. Its validity is checked by source_review93.
     return {key: digest(value) for key, value in job.items() if key not in REVIEW_FIELDS}
+
+
+REFERENCE_FIELDS = {'reference_asset_ids', 'reference_roles', 'first_frame_asset_id',
+                    'first_frame_coverage', 'continuity_asset_id'}
+DRAFT_FIELDS = REFERENCE_FIELDS | {'story95_references', 'writing_policy_digest', 'rules_version', 'content_rules',
+                                   'writing_rebind97', 'writing_steps', 'writing_summary',
+                                   'story_review', 'quality91_review', 'creative_record'}
+
+
+def draft_core(job):
+    body = {k: v for k, v in job.items() if k not in DRAFT_FIELDS}
+    for key in ('segments', 'clips'):
+        if key in body:
+            body[key] = [{k: v for k, v in clip.items() if k not in REFERENCE_FIELDS}
+                         for clip in body[key]]
+    return core_fields(body)
+
+
+def unfinished(job, journal):
+    return (job.get('writing_version') == '0.2' and not job.get('story_receipt')
+            and len(job.get('writing_steps', [])) < 6 and editable(job, journal))
+
+
+def same_draft(old, job, journal, binding, original):
+    if (old.get('handoff_version') != 2 or old['stage'] != 'writing' or old['spent_credits']
+            or not isinstance(old.get('core_fields'), dict) or digest(old['core_fields']) != old.get('core_sha256')
+            or old['task_nos'] or not unfinished(job, journal)
+            or any(old['binding'][k] != binding[k] for k in ('project_key', 'run_id', 'revisions'))
+            or binding['rules_version'] < old['binding']['rules_version']):
+        return False
+    if 'content_rules' in job:
+        rules = job['content_rules']
+        if (not isinstance(rules, dict) or rules.get('project_key') != binding['project_key']
+                or rules.get('film_run_id') != binding['run_id']):
+            return False
+    fields = old['core_fields']
+    if 'draft_core' in old:
+        expected = old['draft_core']
+    elif original is not None:
+        raw = original.read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == old['job_sha256'], 'LEGACY_JOB_UNVERIFIED')
+        prior = json.loads(raw.decode('utf-8-sig'))
+        expected = draft_core(prior) if unfinished(prior, journal) else None
+    else:
+        # Earlier v2 checkpoints have only per-field hashes; keep opaque clips exact.
+        if 'story_receipt' in fields or fields.get('writing_version') != digest('0.2'):
+            return False
+        return ({k: v for k, v in fields.items() if k not in DRAFT_FIELDS}
+                == {k: v for k, v in core_fields(job).items() if k not in DRAFT_FIELDS})
+    return expected is not None and expected == draft_core(job)
 
 
 def legacy_match(job, expected, original=None):
@@ -177,10 +228,14 @@ def run(args):
         require(isinstance(job, dict), 'INVALID_JOB')
         journal = read(journal_path)
         binding = identity(args, job, journal, rules_path)
+        revising = False
         if old is not None:
-            require(old['binding'] == binding, 'HANDOFF_MISMATCH')
             require(old['stage'] in STAGES and type(old['spent_credits']) is int
                     and old['spent_credits'] >= 0, 'INVALID_HANDOFF')
+            if ((not saving or args.stage == 'writing' and not args.spent_credits and not args.task_no)
+                    and (old['binding'] != binding or old.get('core_fields') != core_fields(job))):
+                revising = same_draft(old, job, journal, binding, getattr(args, 'original_job', None))
+            require(old['binding'] == binding or revising, 'HANDOFF_MISMATCH')
 
         stage = args.stage if saving else old['stage']
         spent = args.spent_credits if saving else old['spent_credits']
@@ -188,7 +243,7 @@ def run(args):
         if saving and old is not None:
             require(STAGES.index(stage) >= STAGES.index(old['stage'])
                     and spent >= old['spent_credits'], 'STALE_HANDOFF')
-        if old is not None:
+        if old is not None and not revising:
             check_job(old, job, job_hash, getattr(args, 'original_job', None),
                       advancing=saving and stage != old['stage'])
         script = (path.parent / args.script).absolute() if saving else Path(old['confirmed_script'])
@@ -210,6 +265,7 @@ def run(args):
             require(name not in prior or prior[name] == files[name], 'ASSET_CHANGED')
         require(stage != 'assembly' or files, 'ASSET_MISSING')
         latest = read(journal_path)
+        require(not revising or editable(job, latest), 'INPUT_CHANGED')
         require(sha256(path) == job_hash and identity(args, job, latest, rules_path) == binding,
                 'INPUT_CHANGED')
         tasks = task_numbers(job, latest, old['task_nos'] if old is not None else [],
@@ -221,6 +277,8 @@ def run(args):
                           handoff_version=2, core_fields=fields, core_sha256=digest(fields),
                           confirmed_script=str(script), script_sha256=script_hash,
                           assets=files, task_nos=tasks, spent_credits=spent)
+            if stage == 'writing':
+                record['draft_core'] = draft_core(job) if unfinished(job, latest) else None
             if old is not None:
                 require(checkpoint.read_bytes() == checkpoint_bytes, 'INPUT_CHANGED')
                 backup_checkpoint(checkpoint, checkpoint_bytes)
@@ -228,6 +286,8 @@ def run(args):
             atomic(checkpoint, dict(record, checksum=digest(record)))
         action = {'writing': 'film-preflight', 'generation': 'verify_submission',
                   'assembly': 'resume_assembly'}[stage]
+        if revising:
+            action = 'film-writing'
         result = dict(status='saved' if saving else 'resumed', stage=stage,
                     project_key=binding['project_key'], run_id=binding['run_id'],
                     rules_version=binding['rules_version'], confirmed_script=str(script),
