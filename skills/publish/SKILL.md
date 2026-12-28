@@ -5,6 +5,9 @@ description: Prepare platform-specific copy and hand off an existing ThinkNova f
 
 # 发布 / Publish
 
+仅 shot_review 报 needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED 时，保留原回执，用原片继续剪辑和发布检查。不要只因此等待、送人工、重审或补拍，也不要标为通过。独立审稿、编号剧情 segment_review、适用的隐私检查、质检和发布授权仍须满足。
+For shot_review alone, needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED is advisory. Preserve the receipt and continue editing and publication checks with the original. Do not wait, escalate, retry, regenerate or assume approval on that basis. Independent review, required segment and privacy checks, quality and consent still apply.
+
 老客户更新后，在已有巡检任务的第一次运行中逐一核对项目已配置的平台，即使当天没有待发作品也补录；单平台未登录只跳过该平台，不新建定时任务。
 On the first existing patrol after upgrade, check each configured platform even without a scheduled post. Skip signed-out platforms independently.
 
@@ -21,9 +24,9 @@ When Ego Lite verifies this project's signed-in publishing identity, open its pu
 
 For 91, read unchanged attachment 3 and the explicit latest overrides. Prepare separate per-platform title/body/topics from verified originals; bind the local evidence report to the actual copy and asset/task hashes. Run publication-preflight before publication-handoff. Pass means ready_for_handoff only. Use Ego Lite to verify the account, duplicates, native AI toggle and actual platform receipt. Unknown remains pending manual; true/hashtags are not platform proof. Preserve explicit customer text/brands and report conflicts without deletion. No new uploader or paid review.
 
-发布前通过当前OAuth认证get_result回读原任务privacy_review.status，核对asset/task/run/project及摘要；本机报告只做离线绑定，不能以自填true或抽帧声称已认证/每帧保证。缺认证回读待人工，不新增付费调用。
+有适用隐私限制时，发布前通过当前OAuth认证get_result回读原任务privacy_review.status，核对asset/task/run/project及摘要；本机报告只做离线绑定，不能以自填true或抽帧声称已认证/每帧保证。缺认证回读待人工，不新增付费调用。
 
-Before publishing, use the current authenticated OAuth get_result to re-read source-task privacy_review.status and scope. Offline binding is not authenticated receipt verification or an every-frame guarantee. Missing authenticated evidence remains pending manual; no paid review is called here.
+When privacy restrictions apply, use the current authenticated OAuth get_result to re-read source-task privacy_review.status and scope. Offline binding is not authenticated receipt verification or an every-frame guarantee. Missing authenticated evidence remains pending manual; no paid review is called here.
 
 - 按各目标平台已生效的规则写独立标题、正文、关键词或标签，核对作品版本、目标账号、已确认时段及已有审核要求。开头直接说观众会关心的事，正文用已核实的事实。小红书可先选题，再写标题、配图和正文，使用该平台适用的行动指引。
 - 发布由客户 AI 助理用 Ego Lite 核对账号并执行。工具包提供交接和回执入口，使用 README 中的 `publication-handoff` 与 `publication-receipt`。单个平台掉登录只影响该平台。提交不明先核对平台作品，确认未发且仍在已授权时段内才允许重试。

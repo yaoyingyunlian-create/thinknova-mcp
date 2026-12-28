@@ -5,6 +5,9 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+仅 shot_review 报 needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED 时，保留原回执，用原片继续剪辑和发布检查。不要只因此等待、送人工、重审或补拍，也不要标为通过。独立审稿、编号剧情 segment_review、适用的隐私检查、质检和发布授权仍须满足。
+For shot_review alone, needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED is advisory. Preserve the receipt and continue editing and publication checks with the original. Do not wait, escalate, retry, regenerate or assume approval on that basis. Independent review, required segment and privacy checks, quality and consent still apply.
+
 老项目先读当前项目规则。purpose_resolution.requires_confirmation=false 时，按返回用途直接接续。previous_general_video 沿用本项目普通视频路径，门店营销仍走门店预检。不得将自动识别结果写回偏好，不修改定时任务或授权。
 For existing projects, read scoped rules first. When purpose_resolution.requires_confirmation is false, continue automatically. Preserve the previous general video route for previous_general_video and the store workflow for marketing. Never persist inference or change schedules or grants.
 

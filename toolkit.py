@@ -244,6 +244,11 @@ def film_review(job_path, recheck=False, existing=False):
                'film_receipt': str(Path(result['film_receipt'])), 'video': str(video), 'sha256': digest,
                'cover': str(cover) if cover.is_file() else None,
                'contact_sheet': result.get('contact_sheet'), 'platforms': review, 'run_id': result['run_id'], 'project_key': job.get('project_key')}
+    from quality_policy import unavailable_shot_advice
+    advice = [dict(note, segment=i) for i, clip in enumerate(job.get('clips', []), 1)
+              if (note := unavailable_shot_advice(clip))]
+    if advice:
+        package['shot_review_advice'] = advice
     if silence91(job):
         package['quality_policy_revision'] = job['quality_policy_revision']
         for field in ('asset_sha256', 'task_sha256', 'required_identifiers', 'privacy_requirements', 'film_run_id'):
@@ -251,7 +256,9 @@ def film_review(job_path, recheck=False, existing=False):
                 package[field] = job[field]
         from quality91 import source_clips
         package['source_clips'] = source_clips(job, job_path.parent)
-        package['privacy_publication_check'] = 'authenticated_get_result_required_before_publication'
+        package['privacy_publication_check'] = ('authenticated_get_result_required_before_publication'
+                                                if package.get('privacy_requirements') is not None
+                                                else 'no_applicable_privacy_requirements')
     if review93:
         package.update(writing_policy_revision='92', writing_checks_revision='93',
                        source_job93=str(job_path), source_review93_sha256=review93)

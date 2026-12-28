@@ -61,6 +61,17 @@ class DirectTests(unittest.TestCase):
             self.assertNotIn('private',json.dumps(item))
             self.assertEqual(item['task_id'],task)
 
+    def test_old_auxiliary_review_does_not_retry_or_overwrite_receipt(self):
+        task = self.task['task_id']
+        review = dict(status='needs_review', code='FILM_REVIEW_ENGINE_NOT_CONFIGURED', task_id=task)
+        self.client.call.return_value = dict(self.task, status='succeeded', shot_review=review,
+            assets=[dict(type='video', asset_id='asset_123', download_url='private')])
+        with patch('film_direct.download', side_effect=lambda url,path,**kw:path.write_bytes(b'test')):
+            item = collect(self.client, task, 0, self.client.directory)
+        self.assertEqual(item['shot_review'], review)
+        self.assertFalse(item['shot_review_advice']['blocks_assembly'])
+        self.assertEqual([c.args[0] for c in self.client.call.call_args_list], ['get_task', 'get_result'])
+
     def test_render_preserves_reviewed_draft(self):
         from film_direct import attach, run
         from types import SimpleNamespace

@@ -99,6 +99,32 @@ class PublicationHandoffTests(unittest.TestCase):
                 film_review(job, existing=True)
             render.assert_not_called()
 
+    def test_advisory_preserves_independent_review_and_authorization(self):
+        from browser_receipt import read
+        from quality_policy import unavailable_shot_advice
+        review = dict(status='needs_review', code='FILM_REVIEW_ENGINE_NOT_CONFIGURED')
+        clip = dict(shot_review=review, task_id='task_original')
+        self.assertIsNone(unavailable_shot_advice(dict(clip, segment_review=review)))
+        self.assertIsNone(unavailable_shot_advice(dict(shot_review=dict(review, status='fail'))))
+        self.assertIsNone(unavailable_shot_advice(dict(shot_review=dict(review, code='FILM_REVIEW_INCONCLUSIVE'))))
+        job = self.root / 'job.json'
+        atomic(job, dict(out=self.video.name, project_key='shop', project_purpose='fiction', clips=[clip]))
+        atomic(self.root / '.job.json.film-state.json', {'run_id': 'a' * 32, 'events': []})
+        with patch('toolkit.shutil.which', return_value=None):
+            result = film_review(job, existing=True)
+        self.assertEqual(result['delivery_status'], 'delivered')
+        self.assertEqual(result['review_requirements']['visual_review'], 'pending')
+        self.assertFalse(result['shot_review_advice'][0]['blocks_publication'])
+        atomic(self.package, dict(read(self.package), shot_review_advice=result['shot_review_advice']))
+        approval = self.plan['targets']['youtube']['approval']
+        approval['content_review_pending'] = True
+        self.assertEqual(reserve(self.root, self.package, self.plan, 'youtube', '@right', now=self.now)['status'],
+                         'awaiting_review')
+        approval['content_review_pending'] = False
+        with patch('browser_receipt.check_media'):
+            self.assertEqual(reserve(self.root, self.package, self.plan, 'youtube', '@right', now=self.now)['status'],
+                             'ready_to_publish')
+
     def test_uncertain_dialogue_warns_under_standing_authorization(self):
         atomic(self.proof, {'machine_check': 'pass', 'sha256': self.digest, 'speech_status': 'checked',
                             'warnings': [{'code': 'FILM_DIALOGUE_REVIEW_REQUIRED'}]})

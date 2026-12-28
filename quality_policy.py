@@ -55,6 +55,23 @@ def check_playback_receipt(revision, proof):
         raise ValueError('FILM_81_PLAYBACK_UNVERIFIED: render the original clips with film job.json')
 
 
+def unavailable_shot_advice(clip):
+    """Explain old and new advisory receipts without changing any approval."""
+    if not isinstance(clip, dict) or 'segment_review' in clip:
+        return None
+    review = clip.get('shot_review')
+    task = clip.get('task_id') or clip.get('task_no')
+    if (not isinstance(review, dict) or review.get('status') != 'needs_review'
+            or review.get('code') != 'FILM_REVIEW_ENGINE_NOT_CONFIGURED'
+            or review.get('scope') not in (None, 'advisory', 'thermal')
+            or review.get('blocking_checks') or review.get('delivery_disposition') == 'hold_segment'
+            or review.get('blocks_assembly') or review.get('blocks_publication')
+            or (review.get('task_id') and review['task_id'] != task)):
+        return None
+    return dict(code=review['code'], task_id=task, blocks_assembly=False, blocks_publication=False,
+                next_action='continue_with_original_and_required_checks')
+
+
 def thermal_review_decision(clip, source_digest):
     review = clip.get('shot_review')
     if not isinstance(review, dict) or review.get('scope') != 'thermal':

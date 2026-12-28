@@ -148,6 +148,10 @@ def collect(client, task, wait, folder):
         item['file'] = str(path)
         if result.get('shot_review'):
             item['shot_review'] = result['shot_review']
+            from quality_policy import unavailable_shot_advice
+            advice = unavailable_shot_advice(result)
+            if advice:
+                item['shot_review_advice'] = advice
     return item
 
 
