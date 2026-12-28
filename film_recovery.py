@@ -16,7 +16,7 @@ from local_state import LocalStateBusy, state_lock
 TRANSIENT = {'FILM_CHECK_TIMEOUT', 'CONTACT_SHEET_FAILED', 'SPEECH_CHECK_PENDING', 'FILM_PACE_UNAVAILABLE'}
 CAPTION = {'FILM_CAPTIONS_REQUIRED', 'FILM_SUBTITLE_SPLIT_REQUIRED', 'FILM_DIALOGUE_CHECK_PENDING'}
 RECOVERY_ACTIONS = {'captions': 'THINKNOVA_FILM_REPAIR_CAPTIONS', 'recheck': 'THINKNOVA_FILM_REPAIR_RECHECK'}
-EXTRA_STAGES = ('writing', 'rule_check', 'publication')
+EXTRA_STAGES = ('writing', 'rule_check', 'publication', 'patrol')
 STAGES = ('preflight', 'generation', 'download', 'assembly', 'quality', 'captions', 'recheck', 'delivery') + EXTRA_STAGES
 COUNTS = ('met_count', 'unmet_count', 'unknown_count')
 PROJECT = re.compile('[a-z][a-z0-9_-]{0,47}')
@@ -307,7 +307,7 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
                 key = versioned_job.get('project_key')
                 if isinstance(key, str) and PROJECT.fullmatch(key):
                     project_key = key
-            if isinstance(versioned_job, dict) and not task_no:
+            if isinstance(versioned_job, dict) and not task_no and stage != "patrol":
                 if stage == 'delivery' and isinstance(versioned_job.get('clips'), list) and len(versioned_job['clips']) == 1:
                     segment = 1
                 task_no = clip_task(versioned_job, segment)

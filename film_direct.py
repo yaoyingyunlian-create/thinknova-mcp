@@ -191,11 +191,23 @@ def attach(a, original, item):
             return dict(item, next_action='reload_changed_job')
         edit, job = edit_job(a.job,json.loads(original.decode('utf-8-sig')))
         clip = job['clips'][a.segment-1]
-        if clip.get('file') or (clip.get('task_id') or clip.get('task_no')) not in (None,item['task_id']):
+        replaces = getattr(a, 'replace_task', None)
+        if clip.get('file') or (clip.get('task_id') or clip.get('task_no')) not in (None,item['task_id'],replaces):
             return dict(item, next_action='preserve_existing_edit')
+        if replaces:
+            clip.pop('task_no', None)
+            clip['replaces_task'] = replaces
         clip.update(file=os.path.relpath(item['file'], a.job.parent),task_id=item['task_id'],asset_id=item['asset_id'])
         if item.get('shot_review'):
             clip['shot_review'] = item['shot_review']
+        run_id = job.get('film_run_id')
+        if run_id and re.fullmatch('[a-f0-9]{32}',run_id):
+            journal = edit.with_name('.'+edit.name+'.film-state.json')
+            with state_lock(journal):
+                if not journal.exists():
+                    atomic(journal,dict(run_id=run_id,project_key=job.get('project_key') or 'default',events=[]))
+                elif json.loads(journal.read_text(encoding='utf-8')).get('run_id') != run_id:
+                    raise ValueError('FILM_EDIT_CONFLICT')
         atomic(edit,job)
     item = dict(item,edit_job=str(edit))
     if all(c.get('file') for c in job['clips']):
@@ -233,7 +245,7 @@ def run(a, client):
         if source.get('file'):
             return dict(status='reuse_local',file=source['file'])
         prior = clip.get('task_id') or clip.get('task_no') or source.get('task_id') or source.get('task_no')
-        if prior:
+        if prior and prior != getattr(a,"replace_task",None):
             if not re.fullmatch('task_[A-Za-z0-9_-]{1,59}',prior):
                 raise ValueError('FILM_TASK_INVALID')
             return attach(a,original,collect(client,prior,a.wait,a.folder))
@@ -252,6 +264,14 @@ def run(a, client):
             if len(accepted)!=len(evidence):
                 raise RuntimeError('FILM_EVIDENCE_PENDING')
         request = preflight['get_balance']['quote_request']
+        if getattr(a,'recovery_id',None):
+            args = request['arguments']
+            if (args.get('film_run_id'), args.get('film_segment_number')) != (a.run_id,a.segment):
+                raise RuntimeError('FILM_RECOVERY_MISMATCH')
+            previous = client.call('get_task',dict(client_request_id=args['client_request_id']))
+            if previous.get('status') != 'not_found' and (not a.replace_task or previous.get('task_id') != a.replace_task):
+                raise RuntimeError('FILM_REQUEST_UNCERTAIN')
+            args['client_request_id'] = a.recovery_id
     elif a.request:
         request = json.loads(a.request.read_text(encoding='utf-8-sig'))
         if request.get('tool') not in GENERATE:

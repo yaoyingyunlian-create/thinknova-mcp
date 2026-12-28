@@ -378,7 +378,7 @@ def prepare_video_tail(source: Path, output: Path, min_edge: int = 256, max_edge
 local_tools = {
     'film-direct': 'film_direct',
     'film-source-review': 'source_review93', 'film-review-audit': 'film_review_audit',
-    'film-index': 'film_index', 'film-handoff': 'film_handoff', 'film-worklist': 'film_worklist',
+    'film-index': 'film_index', 'film-handoff': 'film_handoff', 'film-worklist': 'film_worklist', 'film-recover': 'film_recover',
     'film-resume': 'film_handoff', 'film-cost-report': 'film_cost',
 }
 
@@ -396,7 +396,7 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
         command = sys.argv[1]
         arguments = sys.argv[1:] if command in ('film-handoff', 'film-resume') else sys.argv[2:]
         try:
-            if command == 'film-direct':
+            if command in ('film-direct','film-recover'):
                 return import_module(local_tools[command]).main(arguments, host=oauth_host)
             return import_module(local_tools[command]).main(arguments)
         except (ValueError, OSError, RuntimeError) as error:

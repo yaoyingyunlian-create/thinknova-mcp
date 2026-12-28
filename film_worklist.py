@@ -255,6 +255,8 @@ def main(argv=None):
         emit(dict(status='blocked', error='FILM_WORKLIST_UNAVAILABLE',
                   allow_create=False, allow_charge=False, allow_overwrite=False))
         return 2
+    if args.intent == 'continue':
+        result['patrol_command'] = ['python','.thinknova-run.py','film-recover','.', '--project-key',args.project_key]
     if result['next_action'] in ('get_task', 'get_tasks_status'):
         result['poll_hint'] = poll_hint()
     emit(result)

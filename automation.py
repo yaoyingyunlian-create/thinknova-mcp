@@ -1125,6 +1125,9 @@ def assistant_schedule():
                                          'reuse_existing_task_ids_before_generation': True},
                            'patrol': {
                                'social_profiles': patrol_instructions(),
+                               'recover_before_new_work': 'python .thinknova-run.py film-recover . --project-key KEY',
+                               'recovery_window_days': 7, 'past_work_free_only': True, 'publish_expired': False,
+                               'recovery_budget': 'Only with active project approval append --execute --film-budget F --daily-budget D --weekly-budget W using existing caps.',
                                'inspect_today_before_waiting_for_publication': True,
                                'when_tasks_exist': 'Recover original task IDs and media before generating anything new.',
                                'when_no_draft': 'Start film-writing for the same project and date using local facts. Complete the returned step and repeat film-preflight until ready.',

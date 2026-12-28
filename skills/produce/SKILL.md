@@ -18,6 +18,8 @@ For approved scheduled production, pre-bind film-direct via the current OAuth co
 
 已交接写稿缺使用图时，按 workflow/source-review93.md 用 film-resume --bind-materials 补绑，勿改原 JOB。For missing usage images on a writing handoff, bind verified cards with film-resume --bind-materials before the first video quote. Keep the original JOB unchanged.
 
+**巡检 / Patrol** · 先按 workflow/publication.md 运行 python .thinknova-run.py film-recover . --project-key KEY。Run recovery before writing a new draft. Never recreate a pending task.
+
 **3.1.97 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
 
 规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺原片或授权证据仅预览，已成功查询但缺历史仅提醒，发布单独确认并用 Ego Lite。

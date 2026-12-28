@@ -27,6 +27,8 @@ Update and verify the official workspace release before new store films. Respect
 
 Keep one authorized person in one role. Put each line only in dialogue, never repeat it in the visual prompt. Keep product_overlays and closing_overlay local to editing. Read prompt_warnings; revise conflicting directions once before quoting. Aim for 50s raw, 40s at 1.25× (38–42s suggested; 60s hard cap). A previous quote is not a new budget. Only the server can validate an unexpired original quote. For an owner-directed shop introduction use the exact stored customer statement, not a self-declared exception.
 
+**巡检 / Patrol** · 先按 workflow/publication.md 运行 python .thinknova-run.py film-recover . --project-key KEY。Run recovery before writing a new draft. Never recreate a pending task.
+
 **3.1.97 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。
 
 规则冲突：保护事实、隐私、授权、店主明确要求及付费上限。平台标准覆盖旧通用模板；其余按当前后台项目、本地普通偏好、后台账号、默认值补缺。来源不明的历史禁令不得自行删除；真实冲突先核实。不要改客户原文件。写稿、生成、交付各 film-handoff 一次（writing/generation/assembly，--script 传 JOB 相对的 DRAFT.txt 或所在目录）。可在同一会话继续；独立盲读只交 film-audience-context 输出。新会话只带交接和必要材料。缺证仅预览，发布单独确认并用 Ego Lite。
