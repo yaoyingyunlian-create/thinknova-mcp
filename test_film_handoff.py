@@ -50,6 +50,63 @@ class HandoffTest(unittest.TestCase):
     def resume(self, *args, error=None):
         return self.invoke('film-resume', *args, error=error)
 
+    def test_reviewed_materials_on_paid_writing_checkpoint(self):
+        from test_film_materials93 import Materials93
+        from film_handoff import preflight_materials
+        from quality91 import draft_sha256
+        fixture = Materials93()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        card = fixture.image()
+        self.data.update(fixture.job)
+        refs = dict(material_root=str(fixture.local.root), material_refs=self.data.pop('material_refs'))
+        self.data.pop('material_root')
+        self.data['story_receipt'] = {'review':'unchanged'}
+        write(self.job,self.data)
+        original = self.job.read_bytes()
+        journal = self.journal.read_bytes()
+        draft = draft_sha256(self.data)
+        image = fixture.local.root / card['source']
+        self.save('writing',6,'--task-no',TASK,'--asset',str(image))
+        old = self.checkpoint.read_bytes()
+        config = self.job.parent/'reviewed.json'
+        write(config,dict(refs,segments=[]))
+        self.resume('--bind-materials',config,error='MATERIAL_BINDING_INVALID')
+        write(config,dict(refs,material_refs=[dict(refs['material_refs'][0],asset_id='asset_wrong')]))
+        self.resume('--bind-materials',config,error='FILM_MATERIAL_UNVERIFIED')
+        self.assertEqual(self.checkpoint.read_bytes(),old)
+        write(config,dict(refs,material_refs=refs['material_refs'] * 2))
+        self.resume('--bind-materials',config,error='MATERIAL_REFS_INVALID')
+        write(config,refs)
+        self.resume('--bind-materials',config,'--run-id','b'*32,error='RUN_MISMATCH')
+        self.assertEqual(self.checkpoint.read_bytes(),old)
+        self.assertEqual(preflight_materials(self.data,self.job,{})['missing_reason'],'no_in_use_image')
+        receipt = self.resume('--bind-materials',config,'--run-id',self.run_id)
+        self.assertEqual(receipt['task_nos'],[TASK])
+        self.assertEqual(receipt['spent_credits'],6)
+        self.assertEqual(receipt['bound_material_count'],1)
+        saved = self.checkpoint.read_bytes()
+        self.resume('--bind-materials',config)
+        self.assertEqual(saved,self.checkpoint.read_bytes())
+        self.assertEqual(next(self.job.parent.glob('*.bak')).read_bytes(),old)
+        self.assertEqual(self.job.read_bytes(),original)
+        self.assertEqual(self.journal.read_bytes(),journal)
+        self.assertEqual(draft_sha256(json.loads(original)),draft)
+        self.assertEqual(preflight_materials(self.data,self.job)['status'],'ready')
+        self.assertEqual(preflight_materials(self.data,self.job,dict(reference_asset_ids=['asset_demo']))['status'],'ready')
+        self.assertTrue(preflight_materials(self.data,self.job,dict(reference_asset_ids=['asset_wrong']))['blocks_quote'])
+        write(config,dict(refs,material_refs=[]))
+        self.resume('--bind-materials',config,error='MATERIAL_BINDING_CONFLICT')
+        write(self.job,dict(self.data,segments=[{}]))
+        self.resume(error='JOB_CHANGED')
+        self.job.write_bytes(original)
+        self.save('generation',6)
+        self.assertEqual(self.resume()['bound_material_count'],1)
+        self.resume('--bind-materials',config,error='WRITING_HANDOFF_REQUIRED')
+        card['authorized'] = False
+        fixture.local.save(card)
+        self.assertTrue(preflight_materials(self.data,self.job)['blocks_quote'])
+
     def test_directory_script(self):
         self.script = self.job.parent / '今日脚本'
         self.script.mkdir()

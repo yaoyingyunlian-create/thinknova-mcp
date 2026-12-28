@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.97",
   "text_line_endings": "lf",
-  "revision": "345d701c1da097f3ddaa35f0b090aa907c509401512e30029c00650963339960",
+  "revision": "ff5d707839b31a92696709814ef6a9f37c0ea3dfecad51a786a1869c52dc87bd",
   "files": [
     {
       "path": ".gitignore",
@@ -117,7 +117,7 @@
     },
     {
       "path": "film_handoff.py",
-      "sha256": "c1e7e5799502aa275a2b84e0ba8f792e897bbc6a5a1d64b8fe9eec78b3e12a6a"
+      "sha256": "ff57070a4f53058e6584f841ae69eb333e1f3d83d340bc3eed6d0bc119580175"
     },
     {
       "path": "film_index.py",
@@ -601,7 +601,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "b8c199fdb25475482371ebed01b0c2baa2e43856c1f9320d96dc71c325fcda39"
+      "sha256": "acb9a3140135560838f49484eb8751e87ce3820ff8bba21522b5d072c050f03e"
     },
     {
       "path": "skills/produce/event-promo.md",
@@ -709,7 +709,7 @@
     },
     {
       "path": "test_film_handoff.py",
-      "sha256": "209e16b157f42a73cdc753addf6b464f3fb8dcc09eb00f9958dae1e0e730e1be"
+      "sha256": "33673948dc6366cb42463abba6b1416831d76030869b9d4597c65f47d110c45d"
     },
     {
       "path": "test_film_idea96.py",
@@ -885,7 +885,7 @@
     },
     {
       "path": "toolkit.py",
-      "sha256": "03172027d456422a7eb0caae6ec00fe2b89f6ba91e1395383d8d3cfb2943a2a9"
+      "sha256": "2da8956fe0d2dc90f591ace137195281a3a9357fcc4dca48ce15bb4c0a0a3e45"
     },
     {
       "path": "update.py",
@@ -925,7 +925,7 @@
     },
     {
       "path": "workflow/source-review93.md",
-      "sha256": "62f23061d7a2e2ed639ae0f488a8fdf5061e78dd9ed46f40a196734583ae8fb1"
+      "sha256": "9c5ac6bb4059c3c6dc300f9ce2e657fd670ac8809a2b9dde64df3e880871a837"
     },
     {
       "path": "workflow/story96.md",

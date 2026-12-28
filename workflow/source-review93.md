@@ -22,6 +22,10 @@ Use the original JOB and clips. Read every contact_sheet_paths image, verify the
 
 在客户工作目录运行 `python .thinknova-run.py film-resume job.json`。同一份 JOB 仅更新顶层 film_history 或 source_review93 后，不要重存交接。恢复只核对原单；仍须按下文验证历史归属、原片、对白和嘴形。恢复成功不代表通过审查，不授权下单。
 
+已交接写稿、尚无视频报价或任务时，如果出现 no_in_use_image，保留原 JOB。在独立 reviewed.json 中只放 material_root（相对 JOB 目录或绝对路径）和 material_refs（数组，每项从同项目已核验使用图卡复制 source、sha256、at_ms、asset_id）。执行 `python .thinknova-run.py film-resume job.json --run-id RUN_ID --bind-materials reviewed.json`。命令备份交接记录并只补绑一次。确认 bound_material_count，按原流程用实际首帧逐段预检。禁止改写原 JOB 或重建已付费图片。
+
+For no_in_use_image on a writing handoff before video quotes/orders, use the command above. Keep the JOB intact. Supply only material_root (relative to the JOB directory or absolute) and material_refs (copy source, sha256, at_ms and asset_id from each verified project usage card). Check bound_material_count and repeat segment preflight with the actual first frame. Binding backs up the handoff and never replaces existing bindings or orders media.
+
 旧交接首次核验通过后会保存 .bak 并升级。若 LEGACY_JOB_UNVERIFIED，使用 `python .thinknova-run.py film-resume job.json --original-job "原始备份路径"`，必须提供交接时逐字节一致的 JOB 备份，不是当前文件。无备份且不能验证时，保留原单请支持核实。JOB_CHANGED 时检查 changed_fields，找回原数据。不要删除凭据、换阶段重存、重新报价或生成。
 
 After updating only top-level film_history or source_review93, resume the same JOB without re-saving the handoff. A verified legacy checkpoint is backed up and upgraded once. If verification fails, use --original-job with the exact original JOB backup; otherwise stop and preserve all evidence. Never overwrite a mismatch. Resume does not approve review, authorize spending or trigger a new submission.

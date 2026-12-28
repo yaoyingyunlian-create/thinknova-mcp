@@ -208,7 +208,49 @@ def session_advice(path, binding, stage):
                              '--run-id', binding['run_id'], '--rules-version', str(binding['rules_version'])])
 
 
-def run(args):
+def reviewed_materials(job, path, data):
+    from film_materials import check_job_materials, requires_material_analysis
+    from quality91 import draft_sha256
+    require(isinstance(data, dict) and set(data) == {'material_root', 'material_refs'}
+            and not job.get('material_refs') and job.get('material_root', data['material_root']) == data['material_root']
+            and requires_material_analysis(job), 'MATERIAL_BINDING_INVALID')
+    refs = data['material_refs']
+    required = {'source', 'sha256', 'at_ms', 'asset_id'}
+    allowed = required | {'authorized', 'authorization_source', 'privacy_checked'}
+    require(isinstance(refs, list) and refs and all(isinstance(ref, dict)
+            and required <= set(ref) <= allowed and isinstance(ref['asset_id'], str)
+            and ref.get('authorized', True) is True and ref.get('privacy_checked', True) is True
+            for ref in refs) and len({ref['asset_id'] for ref in refs}) == len(refs),
+            'MATERIAL_REFS_INVALID')
+    candidate = dict(job, **data)
+    require(draft_sha256(candidate) == draft_sha256(job), 'DRAFT_CHANGED')
+    report = check_job_materials(candidate, path)
+    require(report['status'] == 'ready' and len(report['evidence']) == len(refs),
+            'FILM_MATERIAL_UNVERIFIED')
+    return data
+
+
+def preflight_materials(draft, path, inputs=None):
+    from film_materials import check_job_materials
+    from types import SimpleNamespace
+    path = path.resolve()
+    checkpoint = path.with_name('.' + path.name + '.film-handoff.json')
+    try:
+        old = read(checkpoint) if checkpoint.is_file() else {}
+        if 'reviewed_materials' in old:
+            args = SimpleNamespace(job=path, command='film-resume', project_key=None,
+                                   run_id=draft.get('film_run_id'), rules_version=old['binding']['rules_version'],
+                                   expected_draft=draft)
+            data = run(args, material_only=True)
+            draft = dict(draft, **data)
+    except (LocalStateBusy, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        reason = str(exc) if isinstance(exc, Blocked) else 'HANDOFF_UNAVAILABLE'
+        return dict(status='blocked', blocks_quote=True, missing_reason=reason,
+                    next_action='film-resume', evidence=[], material_types=[], in_use_image=False)
+    return check_job_materials(draft, path, inputs)
+
+
+def run(args, *, material_only=False):
     path = args.job.resolve(strict=True)
     journal_path = path.with_name('.' + path.name + '.film-state.json')
     rules_path = path.with_name('.' + path.name + '.rule-check.json')
@@ -237,6 +279,10 @@ def run(args):
                 revising = same_draft(old, job, journal, binding, getattr(args, 'original_job', None))
             require(old['binding'] == binding or revising, 'HANDOFF_MISMATCH')
 
+        materials = old.get('reviewed_materials') if old else None
+        bind = getattr(args, 'bind_materials', None)
+        if materials or bind:
+            require(not revising, 'MATERIAL_DRAFT_CHANGED')
         stage = args.stage if saving else old['stage']
         spent = args.spent_credits if saving else old['spent_credits']
         require(spent >= 0, 'INVALID_CREDITS')
@@ -254,6 +300,15 @@ def run(args):
             require(str(script) == old['confirmed_script'] and script_hash == old['script_sha256'],
                     'SCRIPT_CHANGED')
 
+        if bind:
+            require(stage == 'writing' and old.get('handoff_version') == 2, 'WRITING_HANDOFF_REQUIRED')
+            data = read(bind)
+            require(materials is None or materials == data, 'MATERIAL_BINDING_CONFLICT')
+            if materials is None:
+                from writing_refs96 import snapshot
+                # A paid first-frame task can also have a generation event.
+                require(not snapshot(job), 'VIDEO_ALREADY_STARTED')
+            materials = reviewed_materials(job, path, data)
         # Retain original receipts and explicit files even when a later stage omits them.
         prior = old['assets'] if old is not None else {}
         files = dict.fromkeys(prior.keys())
@@ -270,6 +325,17 @@ def run(args):
                 'INPUT_CHANGED')
         tasks = task_numbers(job, latest, old['task_nos'] if old is not None else [],
                              args.task_no if saving else [])
+        if material_only:
+            require(materials is not None, 'MATERIAL_BINDING_MISSING')
+            from quality91 import draft_sha256
+            require(args.expected_draft.get('project_key') == binding['project_key']
+                    and draft_sha256(args.expected_draft) == draft_sha256(job), 'DRAFT_CHANGED')
+            return materials
+        if bind and 'reviewed_materials' not in old:
+            require(checkpoint.read_bytes() == checkpoint_bytes and read(journal_path) == journal, 'INPUT_CHANGED')
+            backup_checkpoint(checkpoint, checkpoint_bytes)
+            updated = dict(old, reviewed_materials=materials)
+            atomic(checkpoint, dict(updated, checksum=digest(updated)))
         upgrading = old is not None and 'handoff_version' not in old and not saving
         if saving or upgrading:
             fields = core_fields(job)
@@ -277,6 +343,8 @@ def run(args):
                           handoff_version=2, core_fields=fields, core_sha256=digest(fields),
                           confirmed_script=str(script), script_sha256=script_hash,
                           assets=files, task_nos=tasks, spent_credits=spent)
+            if materials:
+                record['reviewed_materials'] = materials
             if stage == 'writing':
                 record['draft_core'] = draft_core(job) if unfinished(job, latest) else None
             if old is not None:
@@ -294,6 +362,8 @@ def run(args):
                     task_nos=tasks, assets=list(files), spent_credits=spent,
                     next_action=('get_tasks_status' if len(tasks) > 1 else 'get_task') if tasks else action,
                     allow_create=False)
+        if materials:
+            result['bound_material_count'] = len(materials['material_refs'])
         if saving:
             result['session'] = session_advice(path, binding, stage)
         if tasks:
@@ -311,6 +381,7 @@ def main(argv=None):
         sub.add_argument('--run-id')
         sub.add_argument('--rules-version', type=int)
         if name == 'film-resume':
+            sub.add_argument('--bind-materials', type=Path, help='Attach reviewed usage cards to the original writing checkpoint / 绑定已核验使用图')
             sub.add_argument('--original-job', type=Path, help='Exact original JOB backup for legacy verification only')
         if name == 'film-handoff':
             sub.add_argument('--stage', choices=STAGES, required=True)

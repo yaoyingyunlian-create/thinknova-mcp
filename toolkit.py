@@ -771,7 +771,7 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
             result['story_timing'] = story_timing
         materials = None
         if (guided and result.get('status') == 'ready' and draft.get('writing_policy_revision') == '92'):
-            from film_index import check_job_materials
+            from film_handoff import preflight_materials as check_job_materials
             materials = check_job_materials(draft, job_path)
             result['materials'] = materials
             if materials['blocks_quote']:
