@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.98",
   "text_line_endings": "lf",
-  "revision": "9b407c9401a3cd0348aae3408e6db9fb2fe3c04e89131cc192d91c6e15a08503",
+  "revision": "ce9fd790a172f0dfbb921b3f40c28fb7343680e63db51f12169f46abc91294d1",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "e2cf60cfcca192a03f569dddb750ebf392a6989c0ccfec63a6e195000d073bc0"
+      "sha256": "4799ffb7b3eed5233ee1c5b91a01672c507f93c4a927d77986a5c76abfd2a7ff"
     },
     {
       "path": "AUTOMATION.md",
@@ -185,7 +185,7 @@
     },
     {
       "path": "film_writing.py",
-      "sha256": "9e0705546b5cf64aeaac86d260db4af50d121ca8b40c9340b33412135f4f22c0"
+      "sha256": "1fe0d6f757c98ea9c91bf8ca73a3d4cca1c81d9727e4c0d4801a7cf5c5eddb48"
     },
     {
       "path": "frame_sync.py",
@@ -617,7 +617,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "f5c5f7c6f1cd0a28fc08ea7b9722629c0c4d597ce2c9a7aabe5a54aa71e4f451"
+      "sha256": "7345286ff5bbba30c481da002974bc572d813abf8485b98dba9b9b3c3b69748b"
     },
     {
       "path": "skills/produce/event-promo.md",
@@ -709,7 +709,7 @@
     },
     {
       "path": "test_fiction_preflight.py",
-      "sha256": "3e93473118f75e3e31fe2e6735e8afc72fe2c57ccf8039c3ba09dbc885d45743"
+      "sha256": "bfe7096864d367fee48876afec263911472ef7c54a75fba46aebb6a415776ebf"
     },
     {
       "path": "test_film_boards.py",
@@ -973,7 +973,7 @@
     },
     {
       "path": "workflow/writing.md",
-      "sha256": "ac653d695231d76965e918fd8c80db2419c9555ebb7b05af0dd93d3665408515"
+      "sha256": "de82134fd2a079bad2df44da998d86abdf2cd1ba37e818191c636d7ee693e54d"
     },
     {
       "path": "workflow/writing93.md",

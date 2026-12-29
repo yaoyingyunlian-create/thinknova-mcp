@@ -89,6 +89,18 @@ class FictionTests(unittest.TestCase):
         rules['writing_policy']['applicable']=True
         self.assertFalse(ordinary_fiction(self.job))
 
+    def test_integral_float_no_rewrite_or_dual_pass(self):
+        for clip in self.job['clips']:
+            clip['duration_seconds'] = 8.0
+        self.job['independent_review'] = dict(status='failed')
+        result = self.cli('film-preflight','--script-only')
+        self.assertEqual(result['status'],'ready')
+        self.assertFalse(result['requires_dual_pass'] or result['repeat_review'])
+        self.assertEqual(result['quote_duration_seconds'],[8]*4)
+        self.assertIs(type(result['quote_duration_seconds'][0]),int)
+        self.job['clips'][1]['duration_seconds'] = 8.5
+        self.assertEqual(self.cli('film-preflight','--script-only',code=2)['error'],'FILM_SCRIPT_SEGMENT_INVALID')
+
     def test_snapshot_and_scope(self):
         self.job['clips'][0]['task_id']='task_123456789abc'
         self.assertEqual(self.cli('film-writing')['status'],'resume_original')

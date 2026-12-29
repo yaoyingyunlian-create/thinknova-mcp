@@ -4,6 +4,8 @@ Story95 门店稿第 4 步后优先按 workflow/film-direct.md 使用 film-direc
 For Story95 after step 4 use film-direct --whole-film to estimate cast, scene, frames and video together. Continue the same run under existing approval without repeated prompts.
 
 普通短剧优先按同项目 get_content_rules 返回的 project_purpose=fiction 识别。JOB 保留该字段；不套门店六步、三地点、卖点卡或到店结尾。单场可多镜，locations 只记真实地点。直接运行 python .thinknova-run.py film-preflight JOB.json --script-only。status=ready 即可按原普通视频流程询价。盲读、独审、重复提示仅供优化，无需双过、反复退稿或凑地点。已建单先查原单，仍遵守预算、媒体质检和发布授权。
+普通短剧先预检，别先等双审。若本轮已有退稿，保留原稿，选最完整一份，只修具体动作或因果一次，不循环换题。ready 后按 next_action 续原单或只读报价。报价秒数用 quote_duration_seconds 的整数。尊重本人明确暂停、审核、授权和预算。
+Fiction: preflight first. Salvage the strongest existing draft, fix concrete action or causality once and stop cycling reviews. Follow next_action and integer quote_duration_seconds. Respect explicit holds, review requirements, permissions and budgets.
 For ordinary fiction retain the matching project_purpose=fiction. A single location may span multiple shots. Skip store steps, cards and closing requirements. Run film-preflight JOB.json --script-only. On ready use the standard video quote flow. Blind reads, independent opinions and repeat warnings are advisory. Preserve original tasks, budgets, media checks and publishing permissions.
 
 普通门店稿第 4 步后、旧稿卡在参考图或连续性时，助理主动执行 asset_preparation，按 workflow/film-direct.md 接回原单、看图、绑定和复核。不要让客户填资产号，不另开作品。视频额度不能代替出图授权。

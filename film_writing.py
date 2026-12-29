@@ -455,6 +455,8 @@ def fiction_script(job):
         if not isinstance(clip,dict):
             raise ValueError(f'FILM_SCRIPT_SEGMENT_INVALID: segment {index}')
         duration = clip.get('duration_seconds',clip.get('planned_seconds'))
+        if isinstance(duration,float) and duration.is_integer():
+            duration = int(duration)
         lines = clip.get('dialogue',[])
         if type(duration) is not int or duration<=0:
             raise ValueError(f'FILM_SCRIPT_SEGMENT_INVALID: segment {index} duration_seconds')
@@ -469,7 +471,9 @@ def fiction_script(job):
         check_dialogue_capacity(dict(dialogue=lines),index,language,duration=duration)
         spoken.extend(line['text'] for line in lines)
     digest = hash_bytes('\n'.join(spoken).encode('utf-8')).hexdigest()
-    report = dict(project_purpose='fiction',capacity=[],reviews_advisory_only=True)
+    report = dict(project_purpose='fiction',capacity=[],reviews_advisory_only=True,
+                  requires_dual_pass=False, repeat_review=False,
+                  quote_duration_seconds=[int(c.get('duration_seconds',c.get('planned_seconds'))) for c in clips])
     for field,key in (('blind_review','blind_dialogue_review'),('independent_review','independent_review')):
         review = job.get(key)
         status = 'not_checked'
