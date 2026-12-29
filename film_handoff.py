@@ -227,7 +227,11 @@ def reviewed_materials(job, path, data):
             'MATERIAL_REFS_INVALID')
     candidate = dict(job, **data)
     require(draft_sha256(candidate) == draft_sha256(job), 'DRAFT_CHANGED')
-    report = check_job_materials(candidate, path)
+    report = check_job_materials(candidate, path, repair=True)
+    if report['blocks_quote']:
+        error = Blocked('FILM_MATERIAL_UNVERIFIED')
+        error.material_report = report
+        raise error
     require(not report['blocks_quote'] and len(report['evidence']) == len(refs),
             'FILM_MATERIAL_UNVERIFIED')
     return data
@@ -247,11 +251,13 @@ def preflight_materials(draft, path, inputs=None):
             data = run(args, material_only=True)
             draft = dict(draft, **data)
     except (LocalStateBusy, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        if isinstance(exc, Blocked) and hasattr(exc, 'material_report'):
+            return exc.material_report
         reason = str(exc) if isinstance(exc, Blocked) else 'HANDOFF_UNAVAILABLE'
         return dict(status='blocked', blocks_quote=True, missing_reason=reason,
                     next_action='film-resume', evidence=[], material_types=[], in_use_image=False,
                     usage_segment=None, usage_asset_id=None)
-    return check_job_materials(draft, path, inputs)
+    return check_job_materials(draft, path, inputs, repair=inputs is None)
 
 
 def run(args, *, material_only=False):
@@ -309,7 +315,7 @@ def run(args, *, material_only=False):
         elif not bind and ('material_analysis' in job or job.get('material_refs')):
             from film_materials import check_job_materials, requires_material_analysis
             if requires_material_analysis(job):
-                require(not check_job_materials(job, path)['blocks_quote'], 'FILM_MATERIAL_UNVERIFIED')
+                require(not check_job_materials(job, path, repair=True)['blocks_quote'], 'FILM_MATERIAL_UNVERIFIED')
         if bind:
             require(stage == 'writing' and old.get('handoff_version') == 2, 'WRITING_HANDOFF_REQUIRED')
             data = read(bind)

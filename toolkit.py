@@ -383,7 +383,7 @@ local_tools = {
 }
 
 
-def main(oauth_get_result=None, oauth_host=None) -> int:
+def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
     if os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
         git_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/mingit/cmd'
         if (git_bin / 'git.exe').is_file():
@@ -810,16 +810,24 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                     if reviewed and draft.get('writing_review_revision') == '96':
                         result['before_quote'] = 'sync_pending_film_events_then_quote'
                 if result['status'] != 'ready':
+                    code = result['error']
+                    if code == 'FILM_MATERIAL_UNVERIFIED' and materials:
+                        from trial_material_codes import material_code
+                        code = material_code(materials.get('missing_reason'))
+                        result['diagnostic_code'] = code
                     if args.script_only:
                         from hashlib import sha256
                         source = job_path.read_bytes() if job_path.is_file() else b''
-                        record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'],
-                                              fingerprint=sha256(source + result['error'].encode('ascii')).hexdigest(),
+                        record_external_event(ROOT, job_path, 'preflight', 'failed', code,
+                                              fingerprint=sha256(source + code.encode('ascii')).hexdigest(),
                                               failure_report=result)
                     else:
-                        record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'], failure_report=result)
-                from film_sync import after_stage
-                after_stage(job_path, result, oauth_host)
+                        record_external_event(ROOT, job_path, 'preflight', 'failed', code, failure_report=result)
+                if offline_trial:
+                    result['diagnostic_status'] = 'local_only'
+                else:
+                    from film_sync import after_stage
+                    after_stage(job_path, result, oauth_host)
             except (OSError, ValueError, LocalStateBusy):
                 result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'
         if job_path and result.get('status') == 'ready' and guided:

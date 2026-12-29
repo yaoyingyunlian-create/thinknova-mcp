@@ -5,6 +5,7 @@ import math
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import tempfile
 from contextlib import closing
@@ -51,6 +52,7 @@ def local(root, source):
             and path.relative_to(root).as_posix() == source
             and all(not part.startswith('.') for part in Path(source).parts)
             and path.suffix.lower() in VIDEO | IMAGE)
+    require(path.stat().st_nlink == 1)
     return path
 
 
@@ -80,26 +82,85 @@ def positions(path, at):
     return [int(i * interval * 1000) for i in range(MAX_FRAMES) if i * interval < seconds]
 
 
+def _preview_node(path, directory=False):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    require(not (getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT))
+    require(stat.S_ISDIR(info.st_mode) if directory else
+            stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+    require(path.resolve(strict=True) == path)
+    return True
+
+
+def _preview_paths(root, sha, ms):
+    require(type(ms) is int and ms >= 0 and re.fullmatch('[0-9a-f]{64}', sha))
+    for name in ('.film-previews', '.film-previews-fallback'):
+        yield root / name / f'{sha}-{ms}.jpg'
+
+
+def _find_preview(root, sha, ms, proof):
+    writable = []
+    mismatch = False
+    for dest in _preview_paths(root, sha, ms):
+        try:
+            if not _preview_node(dest.parent, directory=True) or not _preview_node(dest):
+                writable.append(dest)
+            elif proof:
+                if digest(dest) == proof:
+                    return dest, writable, None
+                mismatch = True
+        except OSError:
+            continue
+    return None, writable, 'evidence_invalid' if mismatch else 'preview_unreadable'
+
+
+def _write_preview(dest, data, proof):
+    folder = dest.parent
+    if not _preview_node(folder, directory=True):
+        # On Windows 0700 creates a private ACL instead of inheriting the library ACL.
+        folder.mkdir(mode=0o777 if os.name == 'nt' else 0o700, exist_ok=True)
+    require(_preview_node(folder, directory=True) and not _preview_node(dest))
+    tmp = tempfile.NamedTemporaryFile(dir=folder, delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        require(_preview_node(folder, directory=True) and _preview_node(Path(tmp.name)))
+        require(not _preview_node(dest))
+        if os.name == 'nt':
+            os.rename(tmp.name, dest)  # Windows refuses to overwrite a racing writer.
+        else:
+            os.link(tmp.name, dest)
+    finally:
+        if _preview_node(folder, directory=True):
+            Path(tmp.name).unlink(missing_ok=True)
+    require(_preview_node(folder, directory=True) and _preview_node(dest) and digest(dest) == proof)
+
+
 def frame(db, root, path, sha, ms):
-    folder = root / '.film-previews'
-    folder.mkdir(mode=0o700, exist_ok=True)
-    require(folder.resolve() == folder)
-    dest = folder / f'{sha}-{ms}.jpg'
-    require(not dest.is_symlink())
     row = db.execute('SELECT hash FROM previews WHERE sha=? AND ms=?', (sha, ms)).fetchone()
-    if row and dest.is_file() and digest(dest) == row[0]:
+    dest, writable, reason = _find_preview(root, sha, ms, row and row[0])
+    if dest:
         return dest, row[0]
+    require(writable, reason)
     seek = ['-ss', str(ms / 1000)] if ms else []
     data = media('ffmpeg', *seek, '-i', str(path), '-map', '0:V:0',
                  '-frames:v', '1', '-vf', 'scale=640:640:force_original_aspect_ratio=decrease',
                  '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1')
     require(data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9'))
-    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
-        tmp.write(data)
-    os.replace(tmp.name, dest)
     value = hashlib.sha256(data).hexdigest()
-    db.execute('INSERT OR REPLACE INTO previews VALUES (?,?,?)', (sha, ms, value))
-    return dest, value
+    require(not row or row[0] == value)
+    require(digest(local(root, path.relative_to(root).as_posix())) == sha)
+    for dest in writable:
+        try:
+            _write_preview(dest, data, value)
+        except OSError:
+            continue
+        if not row:
+            db.execute('INSERT INTO previews VALUES (?,?,?)', (sha, ms, value))
+        return dest, value
+    raise MaterialError('preview_unreadable')
 
 
 def binding(item):
@@ -108,16 +169,24 @@ def binding(item):
     return item['source'], item['sha256'], item['at_ms']
 
 
-def verify(db, root, item, hashes):
+def verify(db, root, item, hashes, *, repair=False):
     source, sha, ms = binding(item)
-    path = local(root, source)
-    if path not in hashes:
-        hashes[path] = digest(path)
+    try:
+        path = local(root, source)
+        if path not in hashes:
+            hashes[path] = digest(path)
+    except OSError:
+        raise MaterialError('source_unreadable') from None
     require(hashes[path] == sha)
     row = db.execute('SELECT hash FROM previews WHERE sha=? AND ms=?', (sha, ms)).fetchone()
-    preview = root / '.film-previews' / f'{sha}-{ms}.jpg'
-    require(row and preview.resolve() == preview and digest(preview) == row[0]
-            and item.get('preview_sha256') == row[0])
+    require(row and item.get('preview_sha256') == row[0])
+    preview, _, reason = _find_preview(root, sha, ms, row[0])
+    if repair and not preview and reason == 'preview_unreadable':
+        try:
+            preview, _ = frame(db, root, path, sha, ms)
+        except (OSError, subprocess.SubprocessError):
+            raise MaterialError('preview_unreadable') from None
+    require(preview, reason)
     return 'image' if path.suffix.lower() in IMAGE else 'video'
 
 
@@ -223,23 +292,51 @@ def film_references(draft, inputs):
     return result
 
 
-def usage_binding(card, ref, references):
+def usage_binding(card, ref, references, *, legacy_draft=False):
     generated = card['image_origin'] == 'ai_generated'
     asset = card['asset_id']
     segment = card.get('segment', ref.get('segment'))
     if 'segment' in card or 'segment' in ref:
         require(type(segment) is int and segment in references and type(ref.get('segment', segment)) is int
-                and ref.get('segment', segment) == segment)
+                and ref.get('segment', segment) == segment, 'usage_binding_mismatch')
+    elif generated and not card['in_use']:
+        # Unassigned portraits and storefronts are not proof of product use.
+        return None
     if not references:
-        # Legacy writing checkpoints may not yet contain segment inputs.
-        require(generated or not card['in_use'])
+        # A pre-board writing checkpoint can retain the card but cannot yet prove usage.
+        require(not card['in_use'] or (legacy_draft and generated), 'usage_binding_mismatch')
         return None
     for i, (first, ids) in references.items():
         if segment is not None and i != segment:
             continue
         if asset == first or (not generated and asset in ids):
             return i
-    require(not generated and not card['in_use'])
+    require(not generated and not card['in_use'] and segment is None, 'usage_binding_mismatch')
+
+
+def same_authorization_source(root, saved, supplied):
+    """Only after project, asset, source, frame and content verification."""
+    if not text(saved) or not text(supplied):
+        return False
+    if saved == supplied:
+        return True
+    # Treat opaque IDs as exact-only. Never follow external paths or change
+    # the selected record within a shared authorization document.
+    paths = []
+    for value in (saved, supplied):
+        name, separator, selector = value.partition('#')
+        path = root / name
+        if (not name or (separator and not text(selector))
+                or not path.is_relative_to(root) or '..' in path.parts
+                or ':' in path.relative_to(root).as_posix()
+                or path.resolve() != path or not path.is_file()):
+            return False
+        info = path.stat()
+        if info.st_nlink != 1 or not info.st_size:
+            return False
+        paths.append((path, selector))
+    (original, original_id), (candidate, candidate_id) = paths
+    return original_id == candidate_id and (original.samefile(candidate) or digest(original) == digest(candidate))
 
 
 def needs_review(card):
@@ -300,23 +397,33 @@ def inspect_media(db, root, project, query, limit, source, at, save_card):
                                 facts=dict.fromkeys(FIELDS['product'], ''))
                 results.append(dict(preview=dest.relative_to(root).as_posix(), card=card,
                                     needs_review=needs_review(card)))
-        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        except MaterialError as exc:
+            errors.append(dict(source=name, error=str(exc)))
+        except OSError:
+            errors.append(dict(source=name, error='source_unreadable'))
+        except (subprocess.SubprocessError, ValueError, TypeError):
             errors.append(dict(source=name, error='preview_unavailable'))
     return dict(frames=results, errors=errors, fact_fields=FIELDS,
                 fact_source_types=['own', 'public_peer'], public_peer_fields=['steps'],
                 needs_review=bool(errors or not results or any(r['needs_review'] for r in results)))
 
 
-def check_job_materials(draft, job_path, inputs=None):
-    """Read only. Pass effective video arguments for a quote; None for script review.
+def check_job_materials(draft, job_path, inputs=None, *, repair=False):
+    """Read only by default. Repair can recreate a verified local preview, never its receipt.
 
     Each ref copies source, sha256 and at_ms from a saved card. Optional asset_id
     must also be recorded on its saved card after upload. This is a local receipt,
     not proof of remote ownership; server-side ownership checks still apply.
     """
     def result(status, reason=None, evidence=(), usage=(None, None)):
+        action = {
+            'preview_unreadable': 'Check library access and rebuild the preview only / 检查素材目录权限并重建预览，不换图',
+            'source_unreadable': 'Check original file permissions / 检查原件读取权限',
+            'authorization_mismatch': 'Verify authorization identity / 核对原授权记录',
+            'usage_binding_mismatch': 'Verify segment and opening frame / 核对段号和首帧',
+        }.get(reason, ACTIONS[status])
         return dict(status=status, blocks_quote=status == 'blocked', missing_reason=reason,
-                    warnings=[reason] if reason else [], next_action=ACTIONS[status],
+                    warnings=[reason] if reason else [], next_action=action,
                     material_types=sorted({e['type'] for e in evidence}),
                     in_use_image=any(e['in_use'] for e in evidence), evidence=list(evidence),
                     usage_segment=usage[0], usage_asset_id=usage[1])
@@ -362,18 +469,25 @@ def check_job_materials(draft, job_path, inputs=None):
                         require(isinstance(inputs['reference_asset_ids'], list))
                         if asset not in inputs['reference_asset_ids'] and asset != inputs.get('first_frame_asset_id'):
                             continue
-                kind = verify(db, root, card, hashes)
+                kind = verify(db, root, card, hashes, repair=repair)
                 reason = permission(card)
                 if reason:
                     return result('blocked', reason)
                 if strict:
                     require(kind == 'image' and card.get('kind') == draft['material_analysis']['kind']
                             and reviewed_usage(card, ref))
-                    for field in ('project_key', 'authorized', 'privacy_checked', 'authorization_source',
+                    if 'authorization_source' in ref:
+                        require(same_authorization_source(root, card['authorization_source'], ref['authorization_source']),
+                                'authorization_mismatch')
+                    for field in ('project_key', 'authorized', 'privacy_checked',
                                   'in_use', 'preview_sha256', 'image_origin', 'generation_task_no', 'budget_source'):
                         if field in ref:
-                            require(field in card and type(ref[field]) is type(card[field]) and ref[field] == card[field])
-                    segment = usage_binding(card, ref, references)
+                            reason = {'authorized': 'authorization_mismatch', 'in_use': 'usage_binding_mismatch',
+                                      'project_key': 'project_mismatch', 'privacy_checked': 'privacy_unverified'}
+                            require(field in card and type(ref[field]) is type(card[field]) and ref[field] == card[field],
+                                    reason.get(field, 'evidence_invalid'))
+                    segment = usage_binding(card, ref, references, legacy_draft=(
+                        inputs is None and 'segments' not in draft and 'clips' not in draft))
                     if card['in_use'] and segment is not None:
                         usages.append((segment, card['asset_id']))
                 evidence.append(dict(type=kind, sha256=key[1], at_ms=key[2],

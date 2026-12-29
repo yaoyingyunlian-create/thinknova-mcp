@@ -309,6 +309,46 @@ class TestBoards(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'SCRIPT_CHANGED'):
             self.prepare()
 
+    def test_patrol_window_and_cumulative_budget(self):
+        run = self.job['film_run_id']
+        self.job['plan_date']='2025-12-30'
+        self.save()
+        snapshot = self.client.rules['recovery']
+        def pay(caps=(216,300,500),scope=run):
+            return boards.prepare(self.client,self.path,6,True,patrol_caps=caps,patrol_run=scope)['status']
+        self.assertEqual(pay(),'free_only')
+        for value in ('2026-01-06','2025-12-29','20260105','invalid',None):
+            snapshot['business_date']=value
+            self.assertEqual(pay(),'free_only')
+        snapshot['business_date']='2026-01-04'
+        self.assertEqual(pay(),'free_only')
+        snapshot['image_guard_version']=99
+        self.assertEqual(self.prepare()['status'],'free_only')
+        self.assertEqual(pay(scope='b'*32),'free_only')
+        for caps in (None,(216,300,0),(216,5,500),(216,True,500)):
+            self.assertEqual(pay(caps),'free_only')
+        self.assertFalse(self.client.tasks)
+        self.assertEqual(pay(),'processing')
+        self.assertRegex(next(iter(self.client.tasks)),rf'^fi99-{run}-20251230-6-300-500-[a-f0-9]{{16}}$')
+        snapshot['business_date']='2026-01-05'
+        self.assertEqual(pay(),'budget_blocked')
+        self.assertEqual(len(self.client.tasks),1)
+
+    def test_recover_cross_day_lost_receipt_does_not_order_again(self):
+        run = self.job['film_run_id']
+        self.job['plan_date'] = '2025-12-31'
+        self.save()
+        self.client.rules['recovery'].update(business_date='2026-01-01', image_guard_version=99)
+        self.client.timeout = True
+        with self.assertRaisesRegex(RuntimeError,'PENDING'):
+            boards.prepare(self.client,self.path,6,True,patrol_caps=(216,300,500),patrol_run=run)
+        self.assertEqual(len(self.client.tasks), 1)
+        self.client.rules['recovery']['business_date'] = '2026-01-02'
+        outcome = boards.prepare(self.client,self.path,6,True,patrol_caps=(216,300,500),patrol_run=run)
+        self.assertEqual(outcome['status'], 'budget_blocked')
+        self.assertEqual(len(self.client.tasks), 1)
+        self.assertEqual(len(self.client.requests), 1)
+
     def test_old_day_and_scope(self):
         self.job['plan_date']=(date.today()-timedelta(days=1)).isoformat()
         self.save()
