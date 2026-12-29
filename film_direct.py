@@ -65,7 +65,7 @@ class Production:
         return data
 
 
-def generate(client, request, cap, execute, guided=False, *, before_image=None, before_video=None):
+def generate(client, request, cap, execute, guided=False, *, before_image=None, before_video=None, spend_guard=None):
     name, args = request['tool'], dict(request['arguments'])
     rid = args.get('client_request_id')
     if name not in GENERATE or not isinstance(rid,str) or not rid.strip() or rid != rid.strip():
@@ -105,10 +105,12 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None, 
         if not isinstance(ticket,str) or not re.fullmatch('[a-f0-9]{48}',ticket):
             raise RuntimeError('FILM_QUOTE_ID_REQUIRED')
         state = dict(signature=signature,estimated_credits=cost,client_request_id=rid)
-        if before_image is not None:
-            before_image(cost)
         if before_video is not None:
             before_video()
+        if spend_guard:
+            spend_guard(cost, balance, rid)
+        if before_image is not None:
+            before_image(cost)
         atomic(path,state)
         created = client.call(name,dict(client_request_id=rid,quote_id=ticket,max_credits=cost))
         task = created.get('task_id')
@@ -224,7 +226,7 @@ def attach(a, original, item):
 
 def run(a, client):
     boards = getattr(a,'prepare_assets',False)
-    if a.job and a.segment is None and not boards:
+    if a.job and a.segment is None and not boards and not getattr(a,'whole_film',False):
         return local('film',a.job)
     if not client.key.exists():
         return client.bind(a.limit)
@@ -233,6 +235,9 @@ def run(a, client):
             bound_limit = secure_state.load(client.key)['limit']
         if bound_limit == 0 and a.limit > 0:
             return client.bind(a.limit, renew=True)
+    if getattr(a,'whole_film',False):
+        from film_budget_plan import produce
+        return produce(a,client)
     if boards:
         from film_boards import prepare
         end = time.monotonic()+a.wait
@@ -322,7 +327,8 @@ def run(a, client):
             raise ValueError('FILM_MATERIAL_UNVERIFIED')
         creation_gate(job, a.job, materials, a.segment)
 
-    state = generate(client,request,a.limit,a.execute,bool(a.job),before_video=check_video if a.job else None)
+    state = generate(client,request,a.limit,a.execute,bool(a.job),before_video=check_video if a.job else None,
+                     spend_guard=getattr(a,'spend_guard',None))
     if not state.get('task_id'):
         return state
     item = collect(client,state['task_id'],a.wait,a.folder)
@@ -361,6 +367,9 @@ def main(argv, host=None):
     for option in ['job','request']:
         src.add_argument('--'+option,type=Path)
     src.add_argument('--task')
+    parser.add_argument('--whole-film',action='store_true',help='Estimate the whole film, or resume within approved budgets / 整片估算或按既有授权接续')
+    parser.add_argument('--daily-budget',type=int)
+    parser.add_argument('--weekly-budget',type=int)
     parser.add_argument('--prepare-assets',action='store_true',help='Recover image tasks and prepare missing story boards / 自动接续人物、场景和首帧')
     parser.add_argument('--segment',type=int)
     parser.add_argument('--quote-input',dest='inputs',type=Path)
@@ -375,6 +384,9 @@ def main(argv, host=None):
         raise ValueError('FILM_APPROVED_BUDGET_REQUIRED')
     if a.job and (not a.job.resolve().is_relative_to(Path.cwd().resolve()) or a.job.is_symlink()):
         raise ValueError('FILM_JOB_OUTSIDE_WORKSPACE')
+    if a.whole_film and (not a.job or a.segment is not None or a.inputs or a.prepare_assets
+            or any(v is not None and v<0 for v in (a.daily_budget,a.weekly_budget))):
+        raise ValueError('FILM_JOB_REQUIRED')
     if a.prepare_assets and (not a.job or a.segment is not None or a.inputs):
         raise ValueError('FILM_BOARD_JOB_REQUIRED')
     if a.segment is not None and not a.job:

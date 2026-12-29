@@ -1,5 +1,12 @@
 # 定时制作接续 / Scheduled production
 
+Story95 门店稿第 4 步后优先按 workflow/film-direct.md 使用 film-direct --whole-film，先估人物、场景、首帧和视频总费用。已有有效授权时由助理按原运行分阶段执行，勿逐项要求客户确认。
+For Story95 after step 4 use film-direct --whole-film to estimate cast, scene, frames and video together. Continue the same run under existing approval without repeated prompts.
+
+python .thinknova-run.py film-direct --project-key KEY --job JOB --whole-film
+只估算，不冻结。执行时追加 --execute --max-credits N，N 为本片含已花费的总授权上限。另有日周限制时传最新剩余 --daily-budget D --weekly-budget W，每次接续重新核算。保留原分项额度和先出图授权，未知价格不付款。每段输入用同目录 shot1.json、shot2.json 等。按下文完成缺图计划、真实画面核验和写稿步骤；首段需助理查原片后保存既有首段复核凭据。完成后用同一命令续跑，勿另起请求。旧版 --prepare-assets 仅处理图片，--quote-all 仅汇总视频。
+Estimate only by default. For approved execution add --execute --max-credits N (total film cap including prior spend) and refreshed --daily-budget D --weekly-budget W where applicable. Keep category limits and image-first consent. Never pay on unknown pricing. Supply shot1.json etc. beside JOB. Complete the image plan, inspect actual frames, finish writing and record the first clip review as below. Resume the same command. Legacy --prepare-assets covers images, --quote-all covers video only.
+
 ## 助理自动准备参考图 / Automatic reference preparation
 
 普通门店稿第 4 步完成后，保留原 JOB、film_run_id 与项目，先执行 python .thinknova-run.py film-direct --project-key KEY --job JOB --prepare-assets。缺图只报价，已有任务优先取回。客户不用填 ID。

@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.98",
   "text_line_endings": "lf",
-  "revision": "0a1d9bbaf4b7e2eb9f22e8e641f06dc1db6d8433884b122e8e35d29190f42258",
+  "revision": "9b407c9401a3cd0348aae3408e6db9fb2fe3c04e89131cc192d91c6e15a08503",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "f40637c489bad3e042f0dbebdc6da5e68379f8f47845fb6c705778ddc0775f8b"
+      "sha256": "e2cf60cfcca192a03f569dddb750ebf392a6989c0ccfec63a6e195000d073bc0"
     },
     {
       "path": "AUTOMATION.md",
@@ -105,7 +105,11 @@
     },
     {
       "path": "film_boards.py",
-      "sha256": "c6e4b86074b5bd41a82a9e8b6f8469c32b4ce2c783c90b6c5f9281c14d8bbf5e"
+      "sha256": "1b7f3bfca7fd53b863523e61b91fd21bebb26c8979c9b48a4b0a89eadafb8752"
+    },
+    {
+      "path": "film_budget_plan.py",
+      "sha256": "8f9d024e2e632a40610ac14dcb686dd7679bf660b86306f2653e2ee8c25d9b7d"
     },
     {
       "path": "film_cost.py",
@@ -113,7 +117,7 @@
     },
     {
       "path": "film_direct.py",
-      "sha256": "6ea7c95c52cd8e99f7f905b1e1f45513084e3fac1b38a1477a62526628ff724b"
+      "sha256": "0db4926e07af617cc14281a6ba195af8d74409a1a4d34567b8d10aac31a54cf9"
     },
     {
       "path": "film_events.py",
@@ -613,7 +617,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "1dbec663b765af4e9995fc17747fd6f41d88688a69b9e02f000487d52382fcf8"
+      "sha256": "f5c5f7c6f1cd0a28fc08ea7b9722629c0c4d597ce2c9a7aabe5a54aa71e4f451"
     },
     {
       "path": "skills/produce/event-promo.md",
@@ -710,6 +714,10 @@
     {
       "path": "test_film_boards.py",
       "sha256": "20fc631524a59479c49bef7bdbcc6b68bda16b23013b23ba4caa64d8a2961401"
+    },
+    {
+      "path": "test_film_budget_plan.py",
+      "sha256": "60a4bb73c0004aaa11ef6aeb54bc095cbb7030aa2937f7a423b71721a93fc2d6"
     },
     {
       "path": "test_film_cost.py",
@@ -921,7 +929,7 @@
     },
     {
       "path": "workflow/film-direct.md",
-      "sha256": "34bc052a589d6a59ab206dc19139745770563608c1068d5603929175ed8d6db8"
+      "sha256": "50256174ebd0cfb176a899b1b31a4f7f49eb8ce24d20b0737dd6ba95c5735a92"
     },
     {
       "path": "workflow/intake97.md",

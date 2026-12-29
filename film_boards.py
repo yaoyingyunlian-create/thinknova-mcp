@@ -347,7 +347,7 @@ def save_prepared(path,source,draft,old):
         atomic(checkpoint,dict(old,checksum=digest(old)))
 
 
-def prepare(client,path,cap=None,execute=False):
+def prepare(client,path,cap=None,execute=False,*,guard=None):
     from film_writing import ordinary, completed
     from film_recover import work_date
     path = path.resolve()
@@ -508,7 +508,8 @@ def prepare(client,path,cap=None,execute=False):
                     raise ValueError('WRITING_INPUT_CHANGED')
                 ledger[label] = dict(kind='first_frames' if role=='frame' else 'reference_images',cost=cost,script_key=script_key)
                 atomic(file,ledger)
-            state = direct.generate(client,request,remaining,execute,before_image=reserve)
+            state = direct.generate(client,request,remaining,execute,before_image=reserve,
+                                    spend_guard=guard(label,ledger) if guard else None)
             if not state.get('task_id'):
                 return dict(state,slot=label,next_action='continue_with_existing_budget')
             ledger[label]=dict(kind='first_frames' if role=='frame' else 'reference_images',
