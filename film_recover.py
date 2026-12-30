@@ -198,6 +198,8 @@ def main(argv,host=None):
     caps = (a.film_budget,a.daily_budget,a.weekly_budget)
     if not a.execute or not all(c and 0<c<100000000 for c in caps):
         caps = None
+    from browser_receipt import drain
+    bindings = drain(root, host, client.project)
     work = []
     results = []
     for item in scan(root,a.project_key):
@@ -240,5 +242,8 @@ def main(argv,host=None):
         except Exception:
             sync = 'unconfirmed'
         results.append(dict(run_id=run,day=str(day),action=action,report=sync))
-    print(json.dumps(dict(project_key=client.project,results=results),ensure_ascii=False))
+    output = dict(project_key=client.project,results=results)
+    if bindings:
+        output['receipt_bindings'] = bindings
+    print(json.dumps(output,ensure_ascii=False))
     return 0

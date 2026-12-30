@@ -420,7 +420,7 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
             return 2
     if sys.argv[1:2] == ['publication-receipt']:
         from browser_receipt import main as receipt_main
-        return receipt_main(sys.argv[2:])
+        return receipt_main(sys.argv[2:], host=oauth_host)
     if sys.argv[1:2] == ['enable-production']:
         from automation import assistant_schedule
         emit(assistant_schedule())
