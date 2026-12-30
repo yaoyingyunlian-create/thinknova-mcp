@@ -140,6 +140,70 @@ class Recovery(unittest.TestCase):
         self.assertEqual(report(self.client,self.path,'wait_original'),'confirmed')
         self.assertFalse(pending_events(self.path,[]))
 
+    def test_original_budget_not_interchangeable(self):
+        from film_recover import segment_limit
+        budget = dict(video=120, retries=10, reference_images=15, first_frames=15,
+                      authorized_credits=160, authorization_source='owner',reason='approved work')
+        job = dict(writing_version='0.2',image_first_authorized=True,
+                   writing_checks=dict(standards=dict(budget=budget)))
+        rows = [self.rows[0],dict(self.rows[1],credits=60,recovery=True)]
+        self.assertEqual(segment_limit(job,rows,10,self.caps,False),60)
+        self.assertEqual(segment_limit(job,rows,10,self.caps,True),10)
+        rows.append(dict(self.rows[1],segment=1,credits=10,recovery=True))
+        self.assertEqual(segment_limit(job,rows,10,self.caps,True),0)
+        self.assertEqual(segment_limit(job,rows,10,(85,500,4000),False),5)
+        budget['authorization_source']=''
+        self.assertEqual(segment_limit(job,rows,10,self.caps,False),0)
+
+    @patch('film_direct.run')
+    @patch('film_direct.local')
+    def test_reconcile_only_on_verified_handoff(self,local,create):
+        item = dict(self.item,status='unknown',error='JOB_CHANGED')
+        local.return_value = dict(status='resumed',run_id=self.run_id,project_key='tea',
+                                  next_action='film-writing',task_nos=[])
+        self.assertEqual(recover(self.client,self.path,item,self.day,self.caps),'film-writing')
+        local.return_value['run_id']='b'*32
+        self.assertEqual(recover(self.client,self.path,item,self.day,self.caps),'JOB_CHANGED')
+        create.assert_not_called()
+
+    @patch('film_direct.run')
+    @patch('film_direct.attach',return_value=dict(status='blocked',edit_job='saved',error='FILM_PRIVACY_REVIEW_REQUIRED'))
+    @patch('film_direct.collect',return_value=dict(type='video'))
+    def test_missing_privacy_receipt_prevents_next_order(self,collect,attach,create):
+        self.snapshot['tasks']=[dict(self.rows[1],segment=1,credits=60)]
+        self.assertEqual(recover(self.client,self.path,self.item,self.day,self.caps),'FILM_PRIVACY_REVIEW_REQUIRED')
+        create.assert_not_called()
+
+    @patch('film_direct.run')
+    def test_no_charge_for_uncertain_or_image_only(self,create):
+        self.snapshot['tasks']=self.rows[:1]
+        for flag in [dict(images_only=True),dict()]:
+            if not flag:
+                self.rows[0]['credit_status']='frozen'
+            self.assertEqual(recover(self.client,self.path,self.item,self.day,self.caps,**flag),'free_only')
+        self.snapshot.update(status='unavailable')
+        self.assertEqual(recover(self.client,self.path,self.item,self.day,self.caps),'snapshot_unavailable')
+        create.assert_not_called()
+
+    @patch('builtins.print')
+    @patch('film_recover.report',return_value='confirmed')
+    @patch('film_direct.run')
+    def test_blocked_old_job_preserves_daily_slot(self,create,report,output):
+        job = json.loads(self.path.read_bytes())
+        job.update(plan_date=str(self.day-timedelta(days=1)))
+        self.path.write_text(json.dumps(job),encoding='utf8')
+        (self.root/'.job.json.film-state.json').write_text(json.dumps(dict(run_id=self.run_id)),encoding='utf8')
+        item = dict(self.item,job='job.json',status='unknown',error='FILM_PRIVACY_REVIEW_REQUIRED')
+        with patch('film_recover.Path.cwd',return_value=self.root),patch('film_recover.scan',return_value=[item]), \
+                patch('film_direct.Production',return_value=self.client):
+            main([str(self.root),'--project-key','tea'])
+        state = json.loads(output.call_args.args[0])
+        self.assertEqual(state['results'][0]['next_action'],'verify_privacy_evidence')
+        self.assertEqual(state['next_action'],'check_independent_daily_slot')
+        self.assertFalse(state['allow_charge'])
+        self.assertEqual(json.loads(self.path.read_bytes()),job)
+        create.assert_not_called()
+
     @patch('film_direct.local')
     @patch('film_direct.collect')
     def test_assembly_uses_original_identity(self,collect,render):

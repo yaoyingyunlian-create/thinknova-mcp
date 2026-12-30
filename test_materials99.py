@@ -90,10 +90,42 @@ class PreviewTest(unittest.TestCase):
 
     def test_different_rebuild_does_not_replace_proof(self):
         original = self.preview()
+        card = original['card']
+        card.update(authorized=True, authorization_source='customer', privacy_checked=True,
+                    in_use=True, facts=dict.fromkeys(materials.FIELDS['product'], 'confirmed'))
+        saved = self.root.parent / 'card.json'
+        saved.write_text(json.dumps(card), encoding='utf-8')
+        film_index.run(self.root, project_key='test', save_card=saved)
+        draft = dict(material_root=self.root.name, project_key='test', material_refs=[card])
+        original = self.preview()
         with self.deny(self.primary):
             self.media.return_value = b'\xff\xd8different\xff\xd9'
-            self.assertEqual(self.inspect()['errors'][0]['error'], 'evidence_invalid')
+            self.assertEqual(film_index.check_job_materials(draft, saved)['missing_reason'], 'preview_unreadable')
             self.assertFalse(self.backup.exists())
+            self.assertEqual(film_index.check_job_materials(draft, saved, repair=True)['status'], 'ready')
+            rebuilt = self.preview()
+            self.assertEqual(rebuilt['card'], card)
+            dest = self.root / rebuilt['preview']
+            self.assertEqual(dest.read_bytes(), self.media.return_value)
+            self.assertNotEqual(materials.digest(dest), card['preview_sha256'])
+            self.assertIn(materials.digest(dest), dest.name)
+            self.assertEqual(film_index.check_job_materials(draft, saved)['status'], 'ready')
+            second = self.media.return_value
+            self.media.return_value = b'\xff\xd8third\xff\xd9'
+            self.assertEqual(film_index.check_job_materials(draft, saved)['missing_reason'], 'preview_unreadable')
+            self.assertEqual(film_index.check_job_materials(draft, saved, repair=True)['status'], 'ready')
+            third = self.root / self.preview()['preview']
+            self.assertNotEqual(third, dest)
+            self.assertEqual(third.read_bytes(), self.media.return_value)
+            self.assertEqual(dest.read_bytes(), second)
+            self.media.return_value = second
+            self.assertEqual(film_index.check_job_materials(draft, saved)['status'], 'ready')
+            dest.write_bytes(b'\xff\xd8forged\xff\xd9')
+            for repair in (False, True):
+                self.assertEqual(film_index.check_job_materials(draft, saved, repair=repair)['missing_reason'],
+                                 'evidence_invalid')
+            self.assertEqual(self.inspect()['errors'][0]['error'], 'evidence_invalid')
+            self.assertEqual(dest.read_bytes(), b'\xff\xd8forged\xff\xd9')
         self.assertEqual(self.preview(), original)
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'requires FFmpeg')
@@ -114,6 +146,25 @@ class PreviewTest(unittest.TestCase):
                 self.assertEqual(materials.digest(path), frame['card']['preview_sha256'])
             self.media.side_effect = AssertionError('unexpected regeneration')
             self.assertEqual(self.inspect()['frames'], recovered)
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'requires FFmpeg')
+    def test_real_jpeg_encoder_variants(self):
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+                        'testsrc=s=96x80', '-frames:v', '1', str(self.source)], check=True)
+        self.media.side_effect = self.real_media
+        card = self.preview()['card']
+        with self.deny(self.primary):
+            paths = []
+            for quality in ('9', '17', '9'):
+                def encode(tool, *args):
+                    return self.real_media(tool, *args[:-1], '-q:v', quality, args[-1])
+                self.media.side_effect = encode
+                result = self.preview()
+                self.assertEqual(result['card'], card)
+                paths.append(self.root / result['preview'])
+                self.assertIn(materials.digest(paths[-1]), paths[-1].name)
+            self.assertNotEqual(paths[0], paths[1])
+            self.assertEqual(paths[0], paths[2])
 
     def test_errors_are_distinct(self):
         self.preview()

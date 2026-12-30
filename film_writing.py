@@ -288,6 +288,25 @@ def route(job, base=None):
     return 'other'
 
 
+class ReviewRequired(ValueError):
+    def __init__(self, path, job, report, detail):
+        super().__init__(detail)
+        self.result = dict(status='blocked', stage='film-writing', step=6, completed=5,
+                           error=report['error'], detail=detail, draft_sha256=report['draft_sha256'],
+                           missing_fields=report.get('missing_fields', []),
+                           **review_steps(path, job))
+
+
+def review_steps(path, job):
+    return dict(next_action='film-audience-context',
+                review_args=[[command, str(path)] for command in
+                             ('film-audience-context', 'film-review-context', 'film-review-template')],
+                instruction='仅将第一项输出交给独立盲读。按真实证据补齐审核后再执行 resume，不代填通过。',
+                rejected_count=len(job.get('writing_rejected_drafts', [])),
+                resume=['python', '.thinknova-run.py', 'film-writing', str(path), '--complete', '6'],
+                creates_task=False, reserves_credits=False, allow_create=False)
+
+
 class DraftStopped(ValueError):
     def result(self):
         return dict(status='blocked', stage='film-writing', draft_status='stopped',
@@ -328,6 +347,8 @@ def prepare(path, *, advice=None):
                 raise ValueError('FILM_RUN_CHANGED: reload original task')
         except DraftStopped as exc:
             return exc.result()
+        except ReviewRequired as exc:
+            return dict(state, **exc.result)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             return dict(state, status='writing', stage='film-writing', step=step,
                         error='WRITING_STEP_REQUIRED', detail=str(exc),
@@ -734,6 +755,9 @@ def advance(path, requested, *, _probe=False):
                 raise ValueError('WRITING_REVIEW_FAILED: revise the rejected draft before review')
             if report['status'] != 'ready':
                 issues = report.get('missing_fields', []) + report.get('writing_fixes', [])
+                if report.get('error') == 'FILM_QUALITY_REVIEW_REQUIRED':
+                    detail = issue_summary(report) if report.get('repair_examples') else str(issues or report['next_action'])
+                    raise ReviewRequired(path, job, report, detail)
                 if report.get('repair_examples'):
                     raise ValueError(issue_summary(report))
                 raise ValueError(str(issues or report['next_action']))
@@ -905,6 +929,8 @@ def step_context(path, step=None):
         from music_brand import steps
         rules = rules[:3] + steps(job)
     result = dict(status='writing', completed=count, step=current, next=rules[current-1])
+    if current == 6 and count == 5:
+        result.update(review_steps(path, job))
     if idea_path(job) and current in (3, 4):
         result['film_idea'] = job['film_idea']
     if writing96(job):
@@ -994,4 +1020,7 @@ def run(argv):
         return 2 if result.get('status') == 'blocked' else 0
     except DraftStopped as exc:
         emit(exc.result())
+        return 2
+    except ReviewRequired as exc:
+        emit(exc.result)
         return 2

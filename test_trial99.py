@@ -1,3 +1,5 @@
+import os
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -12,8 +14,16 @@ class Trial99(unittest.TestCase):
         fixture = test_film_materials93.Materials93()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
-        fixture.image()
+        card = fixture.image()
+        root = fixture.local.root.parent.resolve()
+        original = root / '客户授权.md'
+        original.write_text('authorized',encoding='utf-8')
+        for folder, data in [('今日影片_重新开稿','authorized'),('续做_20261228','supplement')]:
+            (root / folder).mkdir()
+            (root / folder / '客户授权.md').write_text(data,encoding='utf-8')
+        fixture.local.save(dict(card,authorization_source='../客户授权.md'))
         job = fixture.job
+        job['material_refs'][0]['authorization_source']='../今日影片_重新开稿/客户授权.md；续做_20261228/客户授权.md'
         job['film_run_id'] = run = 'c' * 32
         job['segments'] = []
         fields, inputs = [], {}
@@ -27,8 +37,25 @@ class Trial99(unittest.TestCase):
             inputs[str(i)] = dict(prompt='Observe the actors.', continuity_asset_id='asset_scene',
                                   reference_asset_ids=[frame])
         # Synthetic reviewed script; exercise the real material and quote request paths.
-        with patch('film_writing.require_new_quote'), patch('quality91.quote_fields', return_value=fields):
-            batch = film_quotes98.batch(job, fixture.local.job, fields, inputs, {})
+        from film_handoff import preflight_materials
+        preview = next((fixture.local.root / '.film-previews').glob('*.jpg'))
+        scenarios = ['cached','deleted']
+        if os.environ.get('TEST_FFMPEG_ALT'):
+            scenarios.append('alternate')
+        for scenario in scenarios:
+            if scenario != 'cached':
+                preview.unlink()
+            env = {'FFMPEG':os.environ['TEST_FFMPEG_ALT']} if scenario=='alternate' else {}
+            with self.subTest(scenario=scenario), patch.dict(os.environ,env), patch.object(Path,'cwd',return_value=root), \
+                    patch('film_writing.require_new_quote'), patch('quality91.quote_fields', return_value=fields):
+                result = preflight_materials(job,fixture.local.job)
+                self.assertFalse(result['blocks_quote'],result)
+                if scenario=='alternate':
+                    self.assertTrue(preview.exists() or list(preview.parent.glob('*.rebuilt.jpg')))
+                batch = film_quotes98.batch(job, fixture.local.job, fields, inputs, {})
+                self.check_quotes(batch)
+
+    def check_quotes(self,batch):
         self.assertEqual([c.get('error') for c in batch['segments']], [None]*5)
         self.assertEqual(batch['status'], 'needs_quote')
         self.assertFalse(batch['creates_task'] or batch['reserves_credits'] or batch['allow_charge'])

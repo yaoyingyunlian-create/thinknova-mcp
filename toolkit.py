@@ -774,7 +774,7 @@ def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
                 review_report = (json.loads(args.creative_review_report.read_text(encoding='utf-8-sig'))
                                  if args.creative_review_report else None)
                 version = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))['version']
-                checked = creative_review(job_path, draft, version, review_report)
+                checked = creative_review(job_path, draft, version, review_report, run_id=run_id)
                 result['creative_review'] = checked
                 if fiction:
                     checked['advisory_only'] = True

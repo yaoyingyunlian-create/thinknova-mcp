@@ -1,4 +1,7 @@
 import unittest
+import os
+from pathlib import Path
+from unittest.mock import patch
 
 import test_film_materials93
 
@@ -63,6 +66,55 @@ class Auth99(unittest.TestCase):
         copy.write_bytes(original.read_bytes())
         original.unlink()
         self.local.check('authorization_mismatch', True)
+        self.ref['authorization_source'] = 'rights.txt#A'
+        self.local.check('authorization_mismatch', True)
+
+    def test_job_relative_parent_and_ambiguous_location(self):
+        workspace = self.local.root.parent.resolve()
+        jobs = workspace / 'runs' / 'current'
+        jobs.mkdir(parents=True)
+        self.local.job = jobs / 'job.json'
+        self.job['material_root'] = '../../' + self.local.root.name
+        (self.local.root / 'proof.txt').write_bytes(b'approved')
+        (jobs.parent / 'proof.txt').write_bytes(b'approved')
+        self.local.save(dict(self.card, authorization_source='proof.txt#A'))
+        self.ref['authorization_source'] = '../proof.txt#A'
+        with patch.object(Path, 'cwd', return_value=workspace):
+            self.local.check()
+            (workspace / 'proof.txt').write_bytes(b'approved')
+            self.local.check('authorization_mismatch', True)
+
+    def test_workspace_record_aliases(self):
+        root = self.local.root
+        workspace = root.parent.resolve()
+        original = workspace / 'approval.txt'
+        original.write_bytes(b'approved')
+        copy = root / 'copy.txt'
+        copy.write_bytes(original.read_bytes())
+        (workspace / 'extra.txt').write_bytes(b'additional authorization')
+        saved = '../approval.txt#A'
+        self.local.save(dict(self.card, authorization_source=saved))
+        with patch.object(Path, 'cwd', return_value=workspace):
+            for source in (saved, 'copy.txt#A', str(original) + '#A', 'approval.txt#A',
+                           'extra.txt#B;copy.txt#A', 'approval.txt#A\nextra.txt',
+                           '../approval.txt#A； copy.txt#A', 'copy.txt#A | ../approval.txt#A'):
+                self.ref['authorization_source'] = source
+                self.local.check()
+            for source in ('../approval.txt#B', 'extra.txt#A;../approval.txt#B',
+                           'copy.txt#A;missing.txt', 'copy.txt#A;../../outside.txt',
+                           '../../' + workspace.name + '/approval.txt#A',
+                           '../missing#A', 'copy.txt#A;', '../approval.txt:stream#A'):
+                self.ref['authorization_source'] = source
+                self.local.check('authorization_mismatch', True)
+            self.ref['authorization_source'] = 'copy.txt#A'
+            (workspace / 'copy.txt').write_bytes(b'ambiguous')
+            self.local.check('authorization_mismatch', True)
+            (workspace / 'copy.txt').unlink()
+            copy.write_bytes(b'revoked')
+            self.local.check('authorization_mismatch', True)
+            copy.unlink()
+            os.link(original, copy)
+            self.local.check('authorization_mismatch', True)
 
     def test_identity_and_permission(self):
         self.ref.update(authorization_source='fixture rights')

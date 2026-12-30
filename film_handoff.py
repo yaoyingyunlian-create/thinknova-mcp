@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from automation import atomic
-from draft_recovery97 import editable
+from draft_recovery97 import backup, can_resume_edit, editable, editable_checkpoint
 from cli_output95 import emit, poll_hint
 from file_integrity import sha256
 from film_recovery import PROJECT
@@ -62,7 +62,7 @@ def unfinished(job, journal):
 def same_draft(old, job, journal, binding, original):
     if (old.get('handoff_version') != 2 or old['stage'] != 'writing' or old['spent_credits']
             or not isinstance(old.get('core_fields'), dict) or digest(old['core_fields']) != old.get('core_sha256')
-            or old['task_nos'] or not unfinished(job, journal)
+            or old['task_nos'] or not unfinished(job, journal) or not editable_checkpoint(old)
             or any(old['binding'][k] != binding[k] for k in ('project_key', 'run_id', 'revisions'))
             or binding['rules_version'] < old['binding']['rules_version']):
         return False
@@ -86,6 +86,49 @@ def same_draft(old, job, journal, binding, original):
         return ({k: v for k, v in fields.items() if k not in DRAFT_FIELDS}
                 == {k: v for k, v in core_fields(job).items() if k not in DRAFT_FIELDS})
     return expected is not None and expected == draft_core(job)
+
+
+EVIDENCE = {'quality91_review', 'story_review', 'story_receipt', 'writing_steps'}
+WRITING_EDITS = EVIDENCE | {'writing_story', 'writing_summary', 'segments', 'clips', 'reversals',
+                             'creative_record', 'writing_choice', 'opening_type', 'story_structure',
+                             'writing_candidates', 'topic_hook_check', 'selected_card_id'}
+
+
+def draft_binding(job, journal):
+    from quality91 import draft_sha256
+    return dict(draft_sha256=draft_sha256(job), editable=editable(job, journal),
+                core_sha256=digest(core_fields(job)))
+
+
+def classify_change(old, job, journal, original, fields):
+    """Only compare against the recorded core or a byte-exact original, never a review's own claim."""
+    from film_writing import completed, story_receipt
+    from quality91 import draft_sha256
+    proof = old.get('draft_binding')
+    if proof and proof['core_sha256'] != old['core_sha256']:
+        proof = None  # A later board preparation may have replaced the core.
+    if original is not None:
+        raw = original.read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == old['job_sha256'], 'LEGACY_JOB_UNVERIFIED')
+        prior = json.loads(raw.decode('utf-8-sig'))
+        require(core_fields(prior) == old['core_fields'], 'INVALID_HANDOFF')
+        proof = draft_binding(prior, journal)
+    changed = set(fields)
+    if changed <= EVIDENCE and 'quality91_review' in changed:
+        report = job.get('quality91_review')
+        current = draft_sha256(job)
+        # Older v2 field hashes prove equality of every non-review field.
+        if (isinstance(report, dict) and report.get('draft_sha256') == current
+                and (not proof or proof['draft_sha256'] == current)
+                and ('writing_steps' not in changed or completed(job) == 6)
+                and ('story_receipt' not in changed or job.get('story_receipt') == story_receipt(job))):
+            return 'review_evidence'
+    if (proof and proof['editable'] is True and changed <= WRITING_EDITS
+            and changed - EVIDENCE and not old.get('assets')
+            and not old.get('reviewed_materials') and not old.get('boards_prepared')
+            and can_resume_edit(old, job, journal)):
+        return 'unpaid_draft'
+    return None
 
 
 def legacy_match(job, expected, original=None):
@@ -281,6 +324,7 @@ def run(args, *, material_only=False):
         journal = read(journal_path)
         binding = identity(args, job, journal, rules_path)
         revising = False
+        recovery = None
         if old is not None:
             require(old['stage'] in STAGES and type(old['spent_credits']) is int
                     and old['spent_credits'] >= 0, 'INVALID_HANDOFF')
@@ -300,8 +344,24 @@ def run(args, *, material_only=False):
             require(STAGES.index(stage) >= STAGES.index(old['stage'])
                     and spent >= old['spent_credits'], 'STALE_HANDOFF')
         if old is not None and not revising:
-            check_job(old, job, job_hash, getattr(args, 'original_job', None),
-                      advancing=saving and stage != old['stage'])
+            try:
+                check_job(old, job, job_hash, getattr(args, 'original_job', None),
+                          advancing=saving and stage != old['stage'])
+            except Blocked as error:
+                if str(error) != 'JOB_CHANGED':
+                    raise
+                error.tasks, error.spent = old['task_nos'], old['spent_credits']
+                original = getattr(args, 'original_job', None)
+                if original is None and not old.get('draft_binding') and getattr(args, 'explicit_resume', False):
+                    require(re.fullmatch('[0-9a-f]{64}', old['job_sha256']), 'INVALID_HANDOFF')
+                    candidate = path.with_name('.' + path.name + '.before-rebind-' + old['job_sha256'] + '.bak')
+                    if candidate.is_file() and not candidate.is_symlink():
+                        original = candidate
+                recovery = classify_change(old, job, journal, original, error.fields)
+                if not recovery or recovery == 'unpaid_draft' and (
+                        saving or bind or material_only or not getattr(args, 'explicit_resume', False)):
+                    raise
+                revising = recovery == 'unpaid_draft'
         script = (path.parent / args.script).absolute() if saving else Path(old['confirmed_script'])
         if saving and script.is_dir():
             script = script / 'DRAFT.txt'
@@ -353,7 +413,7 @@ def run(args, *, material_only=False):
             updated = dict(old, reviewed_materials=materials)
             atomic(checkpoint, dict(updated, checksum=digest(updated)))
         upgrading = old is not None and 'handoff_version' not in old and not saving
-        if saving or upgrading:
+        if saving or upgrading or recovery == 'unpaid_draft':
             fields = core_fields(job)
             record = dict(binding=binding, job_sha256=job_hash, stage=stage,
                           handoff_version=2, core_fields=fields, core_sha256=digest(fields),
@@ -363,10 +423,19 @@ def run(args, *, material_only=False):
                 record['reviewed_materials'] = materials
             if stage == 'writing':
                 record['draft_core'] = draft_core(job) if unfinished(job, latest) else None
+            if job.get('writing_version') == '0.2':
+                record['draft_binding'] = draft_binding(job, latest)
+            if recovery == 'unpaid_draft':
+                require(not tasks and latest == journal and not checkpoint.is_symlink(), 'INPUT_CHANGED')
+                job_backup = backup(path, job)
             if old is not None:
                 require(checkpoint.read_bytes() == checkpoint_bytes, 'INPUT_CHANGED')
                 backup_checkpoint(checkpoint, checkpoint_bytes)
             require(sha256(path) == job_hash, 'INPUT_CHANGED')
+            if recovery == 'unpaid_draft':
+                require(read(journal_path) == latest and sha256(script) == script_hash
+                        and identity(args, job, latest, rules_path) == binding
+                        and checkpoint.read_bytes() == checkpoint_bytes, 'INPUT_CHANGED')
             atomic(checkpoint, dict(record, checksum=digest(record)))
         action = {'writing': 'film-preflight', 'generation': 'verify_submission',
                   'assembly': 'resume_assembly'}[stage]
@@ -380,6 +449,22 @@ def run(args, *, material_only=False):
                     allow_create=False)
         if materials:
             result['bound_material_count'] = len(materials['material_refs'])
+        if recovery:
+            result['recovery'] = recovery
+            result['review_verified'] = False
+            if recovery == 'unpaid_draft':
+                result['job_backup'] = job_backup
+                result['checkpoint_backup'] = checkpoint.name + '.' + hashlib.sha256(checkpoint_bytes).hexdigest() + '.bak'
+        if stage == 'writing' and not tasks and not spent and editable(job, latest) and job.get('writing_version') == '0.2':
+            from draft_recovery97 import retry_state
+            from film_writing import completed, review_steps
+            count = completed(job)
+            if retry_state(path, job) == 'stopped':
+                result.update(next_action='stop_this_draft', rejected_count=len(job['writing_rejected_drafts']))
+            elif count < 6:
+                result.update(next_action='film-writing', step=count + 1)
+                if count == 5:
+                    result['review'] = review_steps(path, job)
         if saving:
             result['session'] = session_advice(path, binding, stage)
         if tasks:
@@ -398,7 +483,8 @@ def main(argv=None):
         sub.add_argument('--rules-version', type=int)
         if name == 'film-resume':
             sub.add_argument('--bind-materials', type=Path, help='Attach reviewed usage cards to the original writing checkpoint / 绑定已核验使用图')
-            sub.add_argument('--original-job', type=Path, help='Exact original JOB backup for legacy verification only')
+            sub.add_argument('--original-job', type=Path, help='Byte-exact original JOB backup for checkpoint verification')
+            sub.set_defaults(explicit_resume=True)
         if name == 'film-handoff':
             sub.add_argument('--stage', choices=STAGES, required=True)
             sub.add_argument('--script', type=Path, required=True, help='Script file or folder containing DRAFT.txt; relative to JOB')
@@ -412,7 +498,8 @@ def main(argv=None):
         result = dict(status='blocked', error=str(exc) if isinstance(exc, Blocked) else 'HANDOFF_UNAVAILABLE',
                       next_action='verify_original_run', allow_create=False)
         if result['error'] == 'JOB_CHANGED':
-            result.update(changed_fields=exc.fields, next_action='compare_core_fields_with_original_job',
+            result.update(changed_fields=exc.fields, task_nos=exc.tasks, spent_credits=exc.spent,
+                          next_action='compare_core_fields_with_original_job',
                           warning='Restore the original job. Do not overwrite the checkpoint or resubmit.')
         if result['error'] == 'LEGACY_JOB_UNVERIFIED':
             result.update(next_action='verify_original_job_backup',

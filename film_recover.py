@@ -56,6 +56,28 @@ def check_usage(caps,cost,balance,rid):
             raise RuntimeError('FILM_BUDGET_INSUFFICIENT')
 
 
+def segment_limit(job, rows, images, caps, replacement):
+    from film_budget_plan import amount
+    from film_intake97 import _budget
+    paid = [t for t in rows if t.get('credit_status')!='refunded']
+    total = images + sum(amount(t.get('credits')) for t in paid)
+    remaining = min(caps[0]-total,*caps[1:])
+    checks = job.get('writing_checks') or (job.get('quality91_review') or {}).get('writing_checks') or {}
+    standards = checks.get('standards') or {}
+    if 'budget' not in standards and not job.get('writing_version'):
+        return remaining  # Legacy jobs use explicit run-scoped limits.
+    errors = {}
+    _budget(job,errors)
+    if errors:
+        return 0
+    budget = standards['budget']
+    # fr97-new is the first purchase for a missing slot, not a paid retake.
+    replaced = {t['segment'] for t in rows if t.get('credit_status')=='refunded'}
+    used = sum(t['credits'] for t in paid if (t['segment'] in replaced)==replacement)
+    return min(remaining,budget['authorized_credits']-total,
+               budget['retries' if replacement else 'video']-used)
+
+
 def decide(rows, number, day, caps, paid_retake, snapshot=None):
     same = [t for t in rows if t['segment'] == number]
     ok = [t for t in same if t['status'] == 'succeeded']
@@ -98,18 +120,30 @@ def prepare_images(client,path,job,run,allowance,caps):
             'processing':'resume_image_task'}.get(result['status'],result['status'])
 
 
-def recover(client,path,item,day,caps,allowance=None,*,approved_run=None):
+def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_only=False):
     job,raw = read(path)
     run = item['run_id']
-    if job.get('paused') or job.get('automation_paused'):
+    if job.get('paused') or job.get('automation_paused') or job.get('writing_stopped') or job.get('draft_status')=='stopped':
         return 'paused'
+    if job.get('film_run_id',run) != run or (job.get('project_key') or 'default') != client.project:
+        return 'identity_unknown'
+    if item['status']=='unknown' and item.get('error')=='JOB_CHANGED':
+        # Only the handoff verifier may accept a change. Evidence still needs full preflight.
+        resumed = direct.local('film-resume',path,'--project-key',client.project,'--run-id',run)
+        if (resumed.get('status')!='resumed' or resumed.get('project_key')!=client.project
+                or resumed.get('run_id')!=run or path.read_bytes()!=raw):
+            return resumed.get('error') or 'JOB_CHANGED'
+        if not resumed.get('task_nos'):
+            return resumed.get('next_action') or 'resume_preflight'
+        item = dict(item,status='producing',task_nos=resumed['task_nos'])
+        if resumed.get('recovery')!='review_evidence':
+            caps = None
     if item['status'] == 'unknown':
         return item.get('error') or 'verify_original'
     if item['status'] == 'stopped':
         return 'alternate_draft'
-    if job.get('film_run_id',run) != run or (job.get('project_key') or 'default') != client.project:
-        return 'identity_unknown'
-    if not valid_caps(caps) or approved_run not in (None,run):
+    if (not day or not valid_caps(caps) or approved_run not in (None,run)
+            or job.get('script_only') or job.get('preview_only')):
         caps = None
     if not caps or type(allowance) is not int or not 0<allowance<=min(caps):
         allowance = None
@@ -120,6 +154,12 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None):
     delivered = sidecar(edit,'.film-state.json') or {}
     if delivered.get('last_delivery_event_id'):
         return 'check_delivery_receipt'
+    if client.key.exists() and any(c.get('file') for c in clips):
+        issue = direct.refresh_privacy(client,path)
+        if issue:
+            return issue
+        edit,saved = direct.edit_job(path,job)
+        clips = saved['clips']
     if all(c.get('file') and local_media(path.parent,c['file']) for c in clips):
         return film_result(direct.local('film',edit if edit.exists() else path))
     if (path.parent/'sources').is_symlink():
@@ -128,12 +168,25 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None):
         return 'use_existing_oauth'
     snapshot = client.call('get_content_rules',dict(project_key=client.project,film_run_id=run)).get('recovery') or {}
     rows = snapshot.get('tasks')
-    if (snapshot.get('run_id') != run or snapshot.get('project_key') != client.project
+    if (snapshot.get('status')=='unavailable' or snapshot.get('run_id') != run or snapshot.get('project_key') != client.project
             or not isinstance(rows,list) or any(not 1 <= t['segment'] <= len(clips) for t in rows)):
         return 'snapshot_unavailable'
+    ledger = client.directory/(run+'.boards.json')
+    image_rows = {}
+    if caps and ledger.is_symlink():
+        caps = allowance = None
+    if caps and ledger.exists():
+        from film_boards import read as read_ledger
+        image_rows = read_ledger(ledger)
+    image_ids = {v.get('task_id') for v in image_rows.values()}
+    prior_tasks = set(item.get('task_nos',[])) - image_ids
+    if not prior_tasks.issubset(t['task_id'] for t in rows):
+        caps = allowance = None
     if not rows:
-        if not in_window(day,snapshot) or (day!=business_day(snapshot) and not allowance):
-            return 'free_only'
+        if prior_tasks or any(c.get('task_id') or c.get('task_no') for c in clips):
+            return 'verify_submission'
+        if not in_window(day,snapshot):
+            allowance = None
         checkpoint = sidecar(path,'.film-handoff.json') or {}
         cards = path.parent/'reviewed-materials.json'
         if checkpoint.get('stage')=='writing' and not checkpoint.get('reviewed_materials') and cards.is_file() and not cards.is_symlink():
@@ -149,7 +202,8 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None):
     if (day!=today or any(parse_day(t.get('date'))!=today for t in rows)) and (
             approved_run!=run or job.get('film_run_id')!=run):
         caps = None
-    if job.get('script_only') or job.get('preview_only'):
+    if images_only or any((t['status']=='succeeded' and t.get('credit_status')!='charged')
+                          or (t['status']=='failed' and t.get('credit_status')!='refunded') for t in rows):
         caps = None
     actions = []
     for n,clip in enumerate(clips,1):
@@ -170,6 +224,8 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None):
             return 'wait_original'
         args = SimpleNamespace(execute=True,job=path,segment=n,replace_task=replaces)
         attached = direct.attach(args,raw,result)
+        if attached.get('status')=='blocked':
+            return attached.get('error') or 'verify_original'
         if 'film' in attached:
             return film_result(attached['film'])
         if 'edit_job' not in attached:
@@ -186,20 +242,14 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None):
     if (clips[n-1].get('task_id') or clips[n-1].get('task_no')) not in (None,task):
         return 'verify_job'
     from film_budget_plan import amount
-    spent = sum(amount(t.get('credits')) for t in rows if t.get('credit_status')!='refunded')
-    ledger = client.directory/(run+'.boards.json')
-    if ledger.is_symlink():
-        return 'verify_job'
-    if ledger.exists():
-        from film_boards import read as read_ledger
-        spent += sum(amount(row.get('cost')) for row in read_ledger(ledger).values())
-    remaining = min(caps[0]-spent,*caps[1:])
+    images = sum(amount(row.get('cost')) for row in image_rows.values())
+    remaining = segment_limit(job,rows,images,caps,task is not None)
     if remaining<=0:
         return 'budget_blocked'
     if task:
         original = client.call('get_task',dict(task_id=task))
         if (original.get('task_id')!=task or original.get('status')!='failed' or original.get('assets')
-                or original.get('credit_status','refunded')!='refunded'):
+                or original.get('credit_status')!='refunded'):
             return 'wait_original'
     inputs = path.parent / f'shot{n}.json'
     if inputs.is_symlink():
@@ -222,7 +272,23 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None):
 
 
 def film_result(result):
-    return 'delivered' if result.get('delivery_status')=='delivered' else result.get('reason_code') or result.get('status') or 'check_film'
+    return 'delivered' if result.get('delivery_status')=='delivered' else result.get('reason_code') or result.get('error') or result.get('status') or 'check_film'
+
+
+def next_step(action):
+    return {
+        'FILM_QUALITY_REVIEW_REQUIRED': 'review_original_draft',
+        'FILM_QUALITY_REVIEW_FAILED': 'check_remaining_revision',
+        'FILM_PRIVACY_REVIEW_REQUIRED': 'verify_privacy_evidence',
+        'FILM_PRIVACY_TASK_UNBOUND': 'check_original_request_before_quote',
+        'FILM_CREATIVE_REPEAT': 'compare_prior_work_ids',
+        'JOB_CHANGED': 'compare_handoff',
+        'FILM_MATERIAL_UNVERIFIED': 'verify_original_materials',
+        'FILM_REQUEST_UNCERTAIN': 'query_original_request',
+        'free_only': 'verify_original_authorization',
+        'budget_blocked': 'check_remaining_budget',
+        'FILM_BUDGET_INSUFFICIENT': 'check_remaining_budget',
+    }.get(action,action)
 
 
 def report(client,path,action):
@@ -250,10 +316,12 @@ def main(argv,host=None):
     parser.add_argument('--execute',action='store_true')
     parser.add_argument('--asset-budget',type=int,help='Approved remaining image allowance for one run / 本片剩余图片额度')
     parser.add_argument('--asset-run-id')
-    parser.add_argument('--run-id',help='Scope paid segment recovery to this original run (required across days)')
+    parser.add_argument('--run-id',help='Original run authorized for paid segment recovery')
     for name in ('film','daily','weekly'):
         parser.add_argument('--'+name+'-budget',type=int)
     a = parser.parse_args(argv)
+    if a.asset_run_id and a.run_id and a.asset_run_id != a.run_id:
+        parser.error('FILM_RECOVERY_MISMATCH')
     for run_id in (a.run_id,a.asset_run_id):
         if run_id is not None and not re.fullmatch('[a-f0-9]{32}',run_id):
             parser.error('FILM_RUN_ID_INVALID')
@@ -266,23 +334,29 @@ def main(argv,host=None):
         caps = None
     work = []
     results = []
+    today_runs = set()
+    undated = False
     for item in scan(root,a.project_key):
         path = root/item['job']
         run = item.get('run_id')
-        if item['status']=='completed' or not run or path.name.endswith('.direct.json'):
+        if path.name.endswith('.direct.json'):
             continue
         try:
             day = work_date(read(path)[0],item['job'])
         except (TypeError,ValueError,OSError):
             day = None
-        if not day:
-            results.append(dict(run_id=run,action='verify_date'))
-        elif 0 <= (date.today()-day).days < 7 or run in (a.run_id,a.asset_run_id):
+        if not day or not run:
+            undated = True
+        elif day==date.today():
+            today_runs.add(run)
+        if item['status']=='completed' or not run:
+            continue
+        if not day or 0 <= (date.today()-day).days < 7 or run in (a.run_id,a.asset_run_id):
             work.append((day,path,item))
     if work and host is not None and not client.key.exists():
         direct.auto_bind(host,client.bind(0))
     counts = Counter(i['run_id'] for _,_,i in work)
-    for day,path,item in sorted(work,key=lambda w:w[0],reverse=True):
+    for day,path,item in sorted(work,key=lambda w:w[0] or date.min,reverse=True):
         run = item['run_id']
         action = 'retry_original'
         sync = 'queued'
@@ -297,8 +371,11 @@ def main(argv,host=None):
                         allowance = None
                         if caps and run==a.asset_run_id and a.asset_budget and 0<a.asset_budget<=min(caps):
                             allowance = a.asset_budget
-                        scoped_caps = caps if not a.asset_run_id or a.run_id or run==a.asset_run_id else None
-                        action = recover(client,path,item,day,scoped_caps,allowance,approved_run=a.run_id)
+                        # A project-wide ceiling alone is not a per-film authorization.
+                        scoped_caps = caps if run==a.run_id or allowance else None
+                        action = recover(client,path,item,day,scoped_caps,allowance,
+                                         approved_run=a.run_id or a.asset_run_id,
+                                         images_only=not a.run_id)
                     except Exception as exc:
                         action = str(exc) if re.fullmatch('[A-Z0-9_]{1,56}',str(exc)) else 'retry_original'
                     if not isinstance(action,str) or not re.fullmatch('[A-Za-z0-9_]{1,64}',action):
@@ -306,6 +383,11 @@ def main(argv,host=None):
                     sync = report(client,path,action)
         except Exception:
             sync = 'unconfirmed'
-        results.append(dict(run_id=run,day=str(day),action=action,report=sync))
-    print(json.dumps(dict(project_key=client.project,results=results),ensure_ascii=False))
+        results.append(dict(run_id=run,day=str(day) if day else None,action=action,
+                            next_action=next_step(action),report=sync))
+    # A blocked previous day must not consume today's independently approved slot.
+    action = ('verify_daily_slot' if undated or today_runs else 'check_independent_daily_slot')
+    print(json.dumps(dict(project_key=client.project,results=results,today_runs=sorted(today_runs),
+                          next_action=action,allow_charge=False,
+                          new_work_requires_separate_approval=True),ensure_ascii=False))
     return 0

@@ -18,6 +18,7 @@ from cli_output95 import emit
 from local_state import state_lock
 from media_download import download
 import secure_state
+import privacy91
 
 GENERATE = ('animate_image', 'generate_video', 'edit_image', 'generate_image')
 
@@ -75,7 +76,12 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None, 
     path = client.directory / (digest(rid.encode()) + '.json')
     signature = digest(json.dumps([name,args],sort_keys=True,separators=(',',':')).encode())
     with state_lock(path):
-        state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        if path.is_symlink():
+            raise RuntimeError('FILM_REQUEST_UNCERTAIN')
+        exists = path.exists()
+        state = json.loads(path.read_text(encoding='utf-8')) if exists else {}
+        if exists and (not isinstance(state, dict) or not state):
+            raise RuntimeError('FILM_REQUEST_UNCERTAIN')
         if state and state.get('signature') != signature:
             raise ValueError('FILM_REQUEST_CHANGED')
         if state.get('task_id'):
@@ -86,7 +92,7 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None, 
                 state['task_id'] = prior['task_id']
                 atomic(path,state)
                 return state
-            if prior.get('status') != 'not_found':
+            if prior.get('status') != 'not_found' or rid.startswith('fr97-'):
                 raise RuntimeError('FILM_REQUEST_UNCERTAIN')
         balance = client.call('get_balance',dict(quote_request=dict(tool=name,arguments=args)))
         quote = balance.get('generation_quote') or {}
@@ -148,13 +154,20 @@ def collect(client, task, wait, folder):
             from file_integrity import sha256
             receipt = path.with_suffix('.source.json')
             if path.exists():
+                source_hash = sha256(path)
                 if not receipt.is_file() or json.loads(receipt.read_text(encoding='utf-8')) != dict(
-                        task_id=task,asset_id=item['asset_id'],sha256=sha256(path)):
+                        task_id=task,asset_id=item['asset_id'],sha256=source_hash):
                     raise RuntimeError('FILM_EXISTING_SOURCE_UNVERIFIED')
             else:
                 download(asset['download_url'],path,task_id=task)
-                atomic(receipt,dict(task_id=task,asset_id=item['asset_id'],sha256=sha256(path)))
+                source_hash = sha256(path)
+                atomic(receipt,dict(task_id=task,asset_id=item['asset_id'],sha256=source_hash))
         item['file'] = str(path)
+        report = privacy91.video_report(result, task, item['asset_id'])
+        if report and report.get('source_sha256') == source_hash and report.get('project_key') == client.project:
+            item['privacy_review'] = report
+        if result.get('privacy_review'):
+            item['privacy_review_required'] = True
         if result.get('shot_review'):
             item['shot_review'] = result['shot_review']
             from quality_policy import unavailable_shot_advice
@@ -186,16 +199,79 @@ def edit_job(path, job):
         raise ValueError('FILM_EDIT_CONFLICT')
     if edit.exists():
         saved = json.loads(edit.read_text(encoding='utf-8'))
-        if saved.get('direct_draft_sha256') != signature or len(saved.get('clips',[])) != len(draft):
+        if (saved.get('direct_draft_sha256') != signature or len(saved.get('clips',[])) != len(draft)
+                or any(saved.get(k) != job.get(k) for k in ('film_run_id', 'project_key', 'quality_policy_revision',
+                                                           'privacy_requirements', 'privacy_review_required',
+                                                           'restrictions', 'customer_restrictions', 'prohibitions',
+                                                           'visual_constraints'))):
             raise ValueError('FILM_EDIT_CONFLICT')
         return edit, saved
     return edit, dict(job, direct_draft_sha256=signature, clips=[dict(c) for c in job.get('clips') or draft])
 
 
+def refresh_privacy(client, path):
+    """Backfill existing files from authenticated reads only. Never edit the reviewed draft."""
+    path = Path(path)
+    if path.is_symlink():
+        return 'FILM_EDIT_CONFLICT'
+    try:
+        raw = path.read_bytes()
+        job = json.loads(raw.decode('utf-8-sig'))
+        if path.name.endswith('.direct.json'):
+            edit, saved = path, job
+        else:
+            edit, saved = edit_job(path, job)
+        policy = privacy91.validate(saved)
+        if policy is None:
+            return None
+        if policy.get('error'):
+            return policy['error']
+        if saved.get('project_key') != client.project:
+            return 'FILM_PROJECT_MISMATCH'
+        snapshot = edit.read_bytes() if edit.exists() else None
+        if snapshot is not None and json.loads(snapshot.decode('utf-8-sig')) != saved:
+            return 'FILM_EDIT_CONFLICT'
+        changed = False
+        for clip in saved['clips']:
+            if not clip.get('file'):
+                continue
+            single = dict(saved, clips=[clip])
+            state = privacy91.validate(single, media=True, base=path.parent, direct=True)
+            if state['status'] == 'ready':
+                continue
+            task = clip.get('task_id') or clip.get('task_no')
+            if not isinstance(task, str) or not re.fullmatch('task_[A-Za-z0-9_-]{1,59}', task):
+                return 'FILM_PRIVACY_SOURCE_TASKS_REQUIRED'
+            if not client.key.exists():
+                return 'FILM_PRIVACY_AUTHENTICATED_RECHECK_REQUIRED'
+            result = client.call('get_result', dict(task_id=task))
+            videos = [v.get('asset_id') for v in result.get('assets', []) if v.get('type') == 'video']
+            asset = clip.get('asset_id') or (videos[0] if len(videos) == 1 else None)
+            if not asset or asset not in videos:
+                return 'FILM_RESULT_MISMATCH'
+            report = privacy91.video_report(result, task, asset)
+            if not report:
+                return 'FILM_PRIVACY_REVIEW_REQUIRED'
+            clip.update(asset_id=asset, privacy_review=report)
+            state = privacy91.validate(single, media=True, base=path.parent, direct=True)
+            if state['status'] != 'ready':
+                return state['error']
+            changed = True
+        if changed:
+            with state_lock(edit):
+                if (path.read_bytes() != raw or edit.is_symlink()
+                        or (edit.read_bytes() if edit.exists() else None) != snapshot):
+                    return 'FILM_EDIT_CONFLICT'
+                atomic(edit, saved)
+        return None
+    except (OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError):
+        return 'FILM_PRIVACY_AUTHENTICATED_RECHECK_UNAVAILABLE'
+
+
 def attach(a, original, item):
     if not a.execute or item.get('type') != 'video':
         return item
-    with state_lock(a.job):
+    with state_lock(a.job), state_lock(a.job.with_name(a.job.stem + '.direct.json')):
         if a.job.read_bytes() != original:
             return dict(item, next_action='reload_changed_job')
         edit, job = edit_job(a.job,json.loads(original.decode('utf-8-sig')))
@@ -207,6 +283,17 @@ def attach(a, original, item):
             clip.pop('task_no', None)
             clip['replaces_task'] = replaces
         clip.update(file=os.path.relpath(item['file'], a.job.parent),task_id=item['task_id'],asset_id=item['asset_id'])
+        clip.pop('privacy_review', None)
+        if item.get('privacy_review'):
+            clip['privacy_review'] = item['privacy_review']
+        privacy = privacy91.validate(dict(job, clips=[clip]), media=True, base=a.job.parent, direct=True)
+        if privacy is None and item.get('privacy_review_required'):
+            return dict(item, status='blocked', error='FILM_PRIVACY_REQUIREMENTS_UNMAPPED',
+                        next_action='verify_original_privacy_requirements')
+        if privacy and privacy['status'] != 'ready':
+            clip.pop('privacy_review', None)
+            item = dict(item)
+            item.pop('privacy_review', None)
         if item.get('shot_review'):
             clip['shot_review'] = item['shot_review']
         run_id = job.get('film_run_id')
@@ -219,6 +306,8 @@ def attach(a, original, item):
                     raise ValueError('FILM_EDIT_CONFLICT')
         atomic(edit,job)
     item = dict(item,edit_job=str(edit))
+    if privacy and privacy['status'] != 'ready':
+        return dict(item, status='blocked', error=privacy['error'], next_action=privacy['next_action'])
     if all(c.get('file') for c in job['clips']):
         return dict(item, film=local('film',edit))
     return dict(item, next_action='review_source_then_continue')
@@ -261,9 +350,14 @@ def run(a, client):
             raise ValueError('FILM_SEGMENT_INVALID')
         clip = clips[a.segment-1]
         if clip.get('file'):
+            error = refresh_privacy(client, a.job)
+            if error:
+                return dict(status='blocked', error=error)
             return dict(status='reuse_local',file=clip['file'],edit_job=str(edit if edit.exists() else a.job))
         source = (job.get('segments') or clips)[a.segment-1]
         if source.get('file'):
+            if privacy91.validate(job) is not None:
+                return dict(status='blocked', error='FILM_PRIVACY_SOURCE_TASKS_REQUIRED')
             return dict(status='reuse_local',file=source['file'])
         prior = clip.get('task_id') or clip.get('task_no') or source.get('task_id') or source.get('task_no')
         if prior and prior != getattr(a,"replace_task",None):
@@ -295,10 +389,6 @@ def run(a, client):
             args = request['arguments']
             if (args.get('film_run_id'), args.get('film_segment_number')) != (a.run_id,a.segment):
                 raise RuntimeError('FILM_RECOVERY_MISMATCH')
-            previous = client.call('get_task',dict(client_request_id=args['client_request_id']))
-            if previous.get('status') != 'not_found' and (not a.replace_task or previous.get('task_id') != a.replace_task):
-                raise RuntimeError('FILM_REQUEST_UNCERTAIN')
-            args['client_request_id'] = a.recovery_id
     elif a.request:
         request = json.loads(a.request.read_text(encoding='utf-8-sig'))
         if request.get('tool') not in GENERATE:
@@ -327,8 +417,28 @@ def run(a, client):
             raise ValueError('FILM_MATERIAL_UNVERIFIED')
         creation_gate(job, a.job, materials, a.segment)
 
-    state = generate(client,request,a.limit,a.execute,bool(a.job),before_video=check_video if a.job else None,
-                     spend_guard=getattr(a,'spend_guard',None))
+    def submit():
+        return generate(client,request,a.limit,a.execute,bool(a.job),before_video=check_video if a.job else None,
+                        spend_guard=getattr(a,'spend_guard',None))
+
+    if a.job and getattr(a,'recovery_id',None):
+        rid = args['client_request_id']
+        if rid == a.recovery_id or not a.recovery_id.startswith('fr97-'):
+            raise RuntimeError('FILM_RECOVERY_MISMATCH')
+        original_state = client.directory / (digest(rid.encode()) + '.json')
+        # Serialize against normal submission until the recovery request is recorded.
+        with state_lock(original_state):
+            previous = client.call('get_task',dict(client_request_id=rid))
+            if previous.get('status') == 'not_found':
+                if previous.get('task_id') or original_state.exists() or original_state.is_symlink():
+                    raise RuntimeError('FILM_REQUEST_UNCERTAIN')
+            elif (not a.replace_task or previous.get('task_id') != a.replace_task
+                  or previous.get('status') != 'failed'):
+                raise RuntimeError('FILM_REQUEST_UNCERTAIN')
+            request = dict(request, arguments=dict(args, client_request_id=a.recovery_id))
+            state = submit()
+    else:
+        state = submit()
     if not state.get('task_id'):
         return state
     item = collect(client,state['task_id'],a.wait,a.folder)

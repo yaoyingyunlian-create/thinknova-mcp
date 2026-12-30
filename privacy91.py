@@ -1,6 +1,7 @@
 """Preserved role constraints and local source binding, not an offline authenticity oracle."""
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import time
@@ -37,7 +38,28 @@ def blocked(code, **extra):
     return dict(status='blocked', error=code, next_action='review_same_asset_before_delivery', **extra)
 
 
-def validate(job, media=False, base=None):
+def video_report(result, task, asset):
+    """Only select the authenticated result's own video, never a sibling's receipt."""
+    if result.get('task_id') != task or result.get('status') != 'succeeded':
+        return None
+    summary = result.get('privacy_review')
+    if not isinstance(summary, dict) or summary.get('status') != 'pass' or summary.get('blocks_delivery'):
+        return None
+    reports = summary.get('assets', [summary])
+    if not isinstance(reports, list):
+        return None
+    matches = [r for r in reports if isinstance(r, dict) and r.get('asset_id') == asset]
+    if len(matches) != 1:
+        return None
+    report = matches[0]
+    if (report.get('task_id') != task or report.get('stage') != 'video'
+            or report.get('status') != 'pass' or report.get('blocks_delivery')
+            or any(summary[k] != v for k, v in report.items() if k in summary and k != 'next_action')):
+        return None
+    return report
+
+
+def validate(job, media=False, base=None, *, direct=False):
     if not silence91(job):
         return None
     raw = job.get('privacy_requirements')
@@ -65,20 +87,28 @@ def validate(job, media=False, base=None):
             return blocked('FILM_PRIVACY_REVIEW_REQUIRED', segment=index)
         report = clip.get('privacy_review')
         task = clip.get('task_id') or clip.get('task_no')
+        if not task and not clip.get('file') and not clip.get('asset_id') and not report:
+            return dict(status='blocked', error='FILM_PRIVACY_TASK_UNBOUND', segment=index,
+                        next_action='check_original_request_before_quote')
         if not isinstance(report, dict):
             return blocked('FILM_PRIVACY_REVIEW_REQUIRED', segment=index)
         expiry = report.get('expires_at')
         valid = (report.get('status') == 'pass' and report.get('stage') == 'video'
                  and report.get('review_source') == 'managed_engine'
-                 and isinstance(task, str) and task.startswith('task_') and report.get('task_id') == task
+                 and not report.get('blocks_delivery')
+                 and isinstance(task, str) and re.fullmatch(r'task_[A-Za-z0-9_-]{1,59}', task)
+                 and (not clip.get('task_no') or clip['task_no'] == task) and report.get('task_id') == task
+                 and isinstance(job.get('film_run_id'), str) and job['film_run_id']
+                 and (not direct or re.fullmatch(r'[a-f0-9]{32}', job['film_run_id']))
+                 and isinstance(job.get('project_key'), str) and re.fullmatch(r'[a-z][a-z0-9_-]{0,47}', job['project_key'])
                  and report.get('film_run_id') == job.get('film_run_id')
                  and report.get('project_key') == job.get('project_key')
                  and report.get('requirements_sha256') == digest(requirements)
-                 and isinstance(report.get('asset_id'), str) and report['asset_id'].startswith('asset_')
-                 and (not clip.get('asset_id') or clip['asset_id'] == report['asset_id'])
+                 and isinstance(report.get('asset_id'), str) and re.fullmatch(r'asset_[A-Za-z0-9_]{1,58}', report['asset_id'])
+                 and ((not direct and not clip.get('asset_id')) or clip.get('asset_id') == report['asset_id'])
                  and isinstance(report.get('receipt_id'), str)
                  and re.fullmatch(r'[a-f0-9]{48}', report['receipt_id'])
-                 and type(expiry) in (int, float) and expiry > time.time()
+                 and type(expiry) in (int, float) and expiry > time.time() and (type(expiry) is int or math.isfinite(expiry))
                  and report.get('sampled_review') is True and report.get('every_frame_verified') is False)
         if not valid:
             return blocked('FILM_PRIVACY_REVIEW_REQUIRED', segment=index)

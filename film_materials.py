@@ -138,20 +138,35 @@ def _write_preview(dest, data, proof):
     require(_preview_node(folder, directory=True) and _preview_node(dest) and digest(dest) == proof)
 
 
-def frame(db, root, path, sha, ms):
-    row = db.execute('SELECT hash FROM previews WHERE sha=? AND ms=?', (sha, ms)).fetchone()
-    dest, writable, reason = _find_preview(root, sha, ms, row and row[0])
-    if dest:
-        return dest, row[0]
-    require(writable, reason)
+def _extract_preview(root, path, sha, ms):
     seek = ['-ss', str(ms / 1000)] if ms else []
     data = media('ffmpeg', *seek, '-i', str(path), '-map', '0:V:0',
                  '-frames:v', '1', '-vf', 'scale=640:640:force_original_aspect_ratio=decrease',
                  '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1')
     require(data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9'))
     value = hashlib.sha256(data).hexdigest()
-    require(not row or row[0] == value)
     require(digest(local(root, path.relative_to(root).as_posix())) == sha)
+    return data, value
+
+
+def frame(db, root, path, sha, ms, *, repair=True):
+    row = db.execute('SELECT hash FROM previews WHERE sha=? AND ms=?', (sha, ms)).fetchone()
+    proof = row and row[0]
+    dest, writable, reason = _find_preview(root, sha, ms, proof)
+    if dest:
+        return dest, proof
+    require(writable and reason != 'evidence_invalid', reason)
+    # An encoder-specific JPEG is a cache, not a replacement for the reviewed
+    # receipt. Verify it against fresh extraction, never a sidecar or filename.
+    require(repair or any(_preview_node(target.parent, directory=True) for target in writable), reason)
+    data, value = _extract_preview(root, path, sha, ms)
+    if row and proof != value:
+        writable = [target.with_suffix(f'.{value}.rebuilt.jpg') for target in writable]
+        for variant in writable:
+            if _preview_node(variant.parent, directory=True) and _preview_node(variant):
+                require(digest(variant) == value)
+                return variant, proof
+    require(repair, reason)
     for dest in writable:
         try:
             _write_preview(dest, data, value)
@@ -159,7 +174,7 @@ def frame(db, root, path, sha, ms):
             continue
         if not row:
             db.execute('INSERT INTO previews VALUES (?,?,?)', (sha, ms, value))
-        return dest, value
+        return dest, proof if row else value
     raise MaterialError('preview_unreadable')
 
 
@@ -180,13 +195,10 @@ def verify(db, root, item, hashes, *, repair=False):
     require(hashes[path] == sha)
     row = db.execute('SELECT hash FROM previews WHERE sha=? AND ms=?', (sha, ms)).fetchone()
     require(row and item.get('preview_sha256') == row[0])
-    preview, _, reason = _find_preview(root, sha, ms, row[0])
-    if repair and not preview and reason == 'preview_unreadable':
-        try:
-            preview, _ = frame(db, root, path, sha, ms)
-        except (OSError, subprocess.SubprocessError):
-            raise MaterialError('preview_unreadable') from None
-    require(preview, reason)
+    try:
+        frame(db, root, path, sha, ms, repair=repair)
+    except (OSError, subprocess.SubprocessError):
+        raise MaterialError('preview_unreadable') from None
     return 'image' if path.suffix.lower() in IMAGE else 'video'
 
 
@@ -314,29 +326,61 @@ def usage_binding(card, ref, references, *, legacy_draft=False):
     require(not generated and not card['in_use'] and segment is None, 'usage_binding_mismatch')
 
 
-def same_authorization_source(root, saved, supplied):
+def _authorization_path(boundary, base, name):
+    relative = Path(name)
+    if relative.anchor:
+        require(relative.is_absolute() and relative.is_relative_to(boundary))
+        path = boundary
+        relative = relative.relative_to(boundary)
+    else:
+        path = base
+    parts = relative.parts
+    require(parts)
+    for i, part in enumerate(parts):
+        if part == '..':
+            if path == boundary:
+                return None
+            require(i < len(parts) - 1)
+            path = path.parent
+            continue
+        require(':' not in part and not part.endswith((' ', '.')) and not Path(part).is_reserved())
+        path /= part
+        if not _preview_node(path, directory=i < len(parts) - 1):
+            return None
+    require(path.stat().st_size)
+    return path
+
+
+def same_authorization_source(root, saved, supplied, job_dir=None):
     """Only after project, asset, source, frame and content verification."""
     if not text(saved) or not text(supplied):
         return False
-    if saved == supplied:
+    if saved == supplied and not re.search(r'[/\\|;；\r\n]', saved) and not Path(saved.partition('#')[0]).suffix:
         return True
-    # Treat opaque IDs as exact-only. Never follow external paths or change
-    # the selected record within a shared authorization document.
-    paths = []
-    for value in (saved, supplied):
-        name, separator, selector = value.partition('#')
-        path = root / name
-        if (not name or (separator and not text(selector))
-                or not path.is_relative_to(root) or '..' in path.parts
-                or ':' in path.relative_to(root).as_posix()
-                or path.resolve() != path or not path.is_file()):
-            return False
-        info = path.stat()
-        if info.st_nlink != 1 or not info.st_size:
-            return False
-        paths.append((path, selector))
-    (original, original_id), (candidate, candidate_id) = paths
-    return original_id == candidate_id and (original.samefile(candidate) or digest(original) == digest(candidate))
+    try:
+        # Only the launcher's cwd can widen the library boundary, never a job field.
+        workspace = Path.cwd().resolve(strict=True)
+        boundary = workspace if workspace.parent != workspace and root.is_relative_to(workspace) else root
+        bases = {root}
+        if job_dir is not None:
+            job_dir = Path(job_dir).resolve(strict=True)
+            if job_dir.is_relative_to(boundary):
+                bases.add(job_dir)
+
+        def record(value):
+            name, separator, selector = value.strip().partition('#')
+            require(text(name) and (not separator or text(selector)))
+            paths = {_authorization_path(boundary, base, name) for base in bases}
+            paths.discard(None)
+            require(len(paths) == 1)
+            return selector, digest(paths.pop())
+
+        original = record(saved)
+        # Evaluate every additional source, including those after a match.
+        records = [record(part) for part in re.split(r'[|;；\n]', supplied)]
+        return original in records
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def needs_review(card):
@@ -477,7 +521,8 @@ def check_job_materials(draft, job_path, inputs=None, *, repair=False):
                     require(kind == 'image' and card.get('kind') == draft['material_analysis']['kind']
                             and reviewed_usage(card, ref))
                     if 'authorization_source' in ref:
-                        require(same_authorization_source(root, card['authorization_source'], ref['authorization_source']),
+                        require(same_authorization_source(root, card['authorization_source'], ref['authorization_source'],
+                                                          Path(job_path).parent),
                                 'authorization_mismatch')
                     for field in ('project_key', 'authorized', 'privacy_checked',
                                   'in_use', 'preview_sha256', 'image_origin', 'generation_task_no', 'budget_source'):
