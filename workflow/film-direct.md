@@ -1,5 +1,8 @@
 # 定时制作接续 / Scheduled production
 
+普通多段视频每次沿用 film_run_id、film_segment_number（从 1 开始）、film_segment_count 和该段原 client_request_id。用 film-direct --request 取回原请求时先查原单，非末段自动请求 film_tail。下一段 animate_image 缺首图时自动查同作品唯一成功前段。已有其他参考图需同场接续时在请求外层写 continue_scene=true，换场用新首图并写 false。旧单缺段号或有多版时，助理从已有制作记录取所选前段的 previous_task_id、previous_client_request_id 放在请求外层，不传给生成接口。找不到可靠对应关系时保留原片，禁止重新生成。
+For ordinary videos retain film_run_id, film_segment_number (1-based), film_segment_count and the original client_request_id per segment. Resume the original request with film-direct --request to recover its tail. For animate_image without a first frame, the unique previous take is resolved automatically. Set top-level continue_scene=true to prepend the tail to additional references, or false with a new opening frame for a scene change. For legacy or multiple takes, read previous_task_id and previous_client_request_id from the selected original record into the request envelope. Never regenerate to recover a tail.
+
 连接顺序：每次会话先用当前项目的 ThinkNova 原生 MCP 工具查余额、规则、只读报价和原任务。原生缺失或传输失败，由助理自动用工作区入口 python .thinknova-run.py film-direct --project-key KEY 接续，同一查询带 --request REQUEST_JSON，已有任务用 --task TASK。会话有原生工具不代表命令行已注入。保留原项目、稿件和请求号，收费报价与建单留在同一通道，结果不明先查原单。业务拒绝、撤销和预算限制不得换通道绕过。只用当前连接或工具包安全绑定，停用读取宿主配置或凭据的旧脚本，不索取令牌、不改定时设置。两种连接都不可用时保留队列，下次巡检自动续接。
 Prefer native ThinkNova MCP reads in each session. If missing or offline, automatically resume via the workspace film-direct launcher using the same project and request IDs. Shell commands do not inherit chat tools. Keep paid quotes and orders together. Look up uncertain orders before retrying. Honor refusals and budget limits. Never run legacy credential readers, parse host storage or request tokens. Resume pending work on reconnect.
 

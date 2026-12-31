@@ -126,6 +126,11 @@ class Production:
             args = dict(args, project_key=self.project)
         if native_read and self.host is not None and name not in self.unavailable:
             data = self._native(name, args)
+            if (data is not None and name == 'get_result' and args.get('include_film_tail')
+                    and data.get('status') == 'succeeded' and ('film_tail' not in data or
+                    (args.get('tail_context') and (data.get('film_tail') or {}).get('reason_code') == 'MCP_FILM_TAIL_CONTEXT_REQUIRED'))):
+                # Older connectors may strip optional fields. This read never dispatches a new generation.
+                data = None
             if data is not None:
                 if name == 'get_balance':
                     data['daily_usage'] = project_usage(data, self.project)
@@ -183,6 +188,66 @@ def project_usage(balance, project):
     return usage
 
 
+def ordinary_context(client, request):
+    args = request.get('arguments', {})
+    if (request.get('tool') not in GENERATE[:2] or args.get('film_profile') or args.get('story_narrative')
+            or args.get('automation_run_id') or args.get('quote_id') or not args.get('film_run_id')):
+        return None
+    n, total = args.get('film_segment_number'), args.get('film_segment_count')
+    if type(n) is not int or type(total) is not int or not 1 <= n <= total or total < 2:
+        return None
+    return dict(client_request_id=args['client_request_id'], film_run_id=args['film_run_id'], project_key=client.project,
+                film_segment_number=n, film_segment_count=total)
+
+
+def continuation(client, request, args):
+    """Resolve one ordinary predecessor, never choose between different takes by date."""
+    n, total, run = (args.get(k) for k in ('film_segment_number','film_segment_count','film_run_id'))
+    if (request['tool'] != 'animate_image' or args.get('film_profile') or args.get('story_narrative')
+            or args.get('automation_run_id') or args.get('quote_id') or type(n) is not int or n < 2
+            or not run or request.get('continue_scene') is False):
+        return None
+    refs = args.get('reference_asset_ids') or []
+    if args.get('reference_asset_id'):
+        if refs:
+            raise ValueError('FILM_REFERENCE_CONFLICT')
+        refs = [args['reference_asset_id']]
+    previous = request.get('previous_task_id')
+    rid = request.get('previous_client_request_id')
+    if refs and not (previous or rid or request.get('continue_scene') is True):
+        return None
+    if type(total) is not int or n > total or not isinstance(refs,list):
+        raise ValueError('FILM_SEGMENT_INVALID')
+    if rid and not previous:
+        prior = client.call('get_task',dict(client_request_id=rid))
+        previous = prior.get('task_id')
+        if not previous:
+            raise RuntimeError('FILM_PREVIOUS_TASK_REQUIRED')
+    if not previous:
+        recovery = client.call('get_content_rules',dict(project_key=client.project,film_run_id=run)).get('recovery') or {}
+        choices = [row['task_id'] for row in recovery.get('tasks',[])
+                   if row.get('status')=='succeeded' and row.get('segment')==n-1 and row.get('segment_count')==total]
+        if recovery.get('run_id')!=run or recovery.get('project_key')!=client.project or len(choices)!=1:
+            raise RuntimeError('FILM_PREVIOUS_TASK_REQUIRED')
+        previous = choices[0]
+    query = dict(task_id=previous,include_film_tail=True)
+    if rid:
+        query['tail_context'] = dict(client_request_id=rid,project_key=client.project,film_run_id=run,
+                                     film_segment_number=n-1,film_segment_count=total)
+    result = client.call('get_result',query)
+    tail = result.get('film_tail') or {}
+    if tail.get('status')!='ready':
+        raise RuntimeError(tail.get('reason_code') or 'FILM_PREVIOUS_TAIL_PENDING')
+    asset = tail.get('asset_id')
+    if (tail.get('source_task')!=previous or tail.get('film_run_id')!=run
+            or (tail.get('project_key') or 'default')!=client.project or tail.get('source_segment')!=n-1
+            or tail.get('ordinary_count')!=total or not str(asset).startswith('asset_tail_')):
+        raise ValueError('FILM_TAIL_SCOPE_MISMATCH')
+    args.pop('reference_asset_id',None)
+    args['reference_asset_ids'] = refs if refs[:1]==[asset] else [asset,*refs]
+    return asset
+
+
 def generate(client, request, cap, execute, guided=False, *, before_image=None, before_video=None, spend_guard=None):
     name, args = request['tool'], dict(request['arguments'])
     rid = args.get('client_request_id')
@@ -198,23 +263,30 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None, 
             raise ValueError('FILM_REQUEST_CHANGED')
         if state.get('task_id'):
             return state
-        if state:
+        if state or (ordinary_context(client, request) and client.key.exists()):
             prior = client.call('get_task',dict(client_request_id=rid))
             if re.fullmatch('task_[A-Za-z0-9_-]{1,59}',str(prior.get('task_id',''))):
+                if not state:
+                    return dict(task_id=prior['task_id'],status=prior.get('status'),recovered=True)
                 state['task_id'] = prior['task_id']
                 atomic(path,state)
                 return state
             if prior.get('status') != 'not_found':
                 raise RuntimeError('FILM_REQUEST_UNCERTAIN')
+        tail = continuation(client,request,args)
+        if state and state.get('tail_asset_id') != tail:
+            raise ValueError('FILM_REQUEST_CHANGED')
         balance = client.call('get_balance',dict(quote_request=dict(tool=name,arguments=args)))
         quote = balance.get('generation_quote') or {}
         cost = verify_generation_quote(name,args,quote,require_duration=name in GENERATE[:2],guided=guided)
+        if tail and quote.get('applied_reference_asset_ids') != args['reference_asset_ids']:
+            raise ValueError('FILM_BOARD_QUOTE_CHANGED')
         if before_image is not None and (quote.get('applied_reference_asset_ids',[]) != args.get('reference_asset_ids',[])
                 or (quote.get('specification') or {}).get('ratio',args['ratio'])!=args['ratio']):
             raise ValueError('FILM_BOARD_QUOTE_CHANGED')
         if not execute:
             return dict(status='quoted',estimated_credits=cost,creates_task=False,reserves_credits=False,
-                        daily_usage=project_usage(balance, client.project))
+                        daily_usage=project_usage(balance, client.project), **({'tail_asset_id':tail} if tail else {}))
         if cap is None or cap < cost or cost > balance['available_credits'] or (
                 balance['daily_used_or_reserved'] + cost > balance['daily_limit']):
             raise RuntimeError('FILM_BUDGET_INSUFFICIENT')
@@ -224,6 +296,8 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None, 
         if not isinstance(ticket,str) or not re.fullmatch('[a-f0-9]{48}',ticket):
             raise RuntimeError('FILM_QUOTE_ID_REQUIRED')
         state = dict(signature=signature,estimated_credits=cost,client_request_id=rid)
+        if tail:
+            state['tail_asset_id'] = tail
         if before_video is not None:
             before_video()
         if spend_guard:
@@ -240,7 +314,7 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None, 
         return state
 
 
-def collect(client, task, wait, folder):
+def collect(client, task, wait, folder, tail_context=None):
     deadline = time.monotonic() + wait
     while True:
         current = client.call('get_task',dict(task_id=task))
@@ -253,7 +327,10 @@ def collect(client, task, wait, folder):
         if status not in ('pending','queued','processing','running','persisting') or time.monotonic()+delay > deadline:
             return dict(task_id=task,status=status,error=current.get('error_code'),poll_after_seconds=delay)
         time.sleep(delay)
-    result = client.call('get_result',dict(task_id=task))
+    query = dict(task_id=task)
+    if tail_context and tail_context['film_segment_number'] < tail_context['film_segment_count']:
+        query.update(include_film_tail=True,tail_context=tail_context)
+    result = client.call('get_result',query)
     if result.get('task_id') != task or result.get('status') != 'succeeded':
         raise RuntimeError('FILM_RESULT_MISMATCH')
     asset = next((a for a in result.get('assets',[]) if a.get('type') in ('image','video')),None)
@@ -274,6 +351,8 @@ def collect(client, task, wait, folder):
                 download(asset['download_url'],path,task_id=task)
                 atomic(receipt,dict(task_id=task,asset_id=item['asset_id'],sha256=sha256(path)))
         item['file'] = str(path)
+        if result.get('film_tail'):
+            item['film_tail'] = result['film_tail']
         if result.get('shot_review'):
             item['shot_review'] = result['shot_review']
             from quality_policy import unavailable_shot_advice
@@ -421,6 +500,8 @@ def run(a, client):
             args['client_request_id'] = a.recovery_id
     elif a.request:
         request = json.loads(a.request.read_text(encoding='utf-8-sig'))
+        if request.get('tool')=='get_result' and request['arguments'].get('include_film_tail') is True:
+            return client.call('get_result',request['arguments'])
         if request.get('tool') not in GENERATE:
             if request.get('tool') not in ('get_balance','get_content_rules','get_film_history','claim_film_idea'):
                 raise ValueError('FILM_TOOL_NOT_ALLOWED')
@@ -451,7 +532,7 @@ def run(a, client):
                      spend_guard=getattr(a,'spend_guard',None))
     if not state.get('task_id'):
         return state
-    item = collect(client,state['task_id'],a.wait,a.folder)
+    item = collect(client,state['task_id'],a.wait,a.folder,ordinary_context(client,request))
     return attach(a,original,item) if a.job else item
 
 

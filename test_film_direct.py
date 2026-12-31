@@ -17,6 +17,38 @@ class DirectTests(unittest.TestCase):
                 specification=dict(duration_seconds=10,ratio='9:16'),estimated_credits=60))
         self.task = dict(task_id='task_111111111111',status='queued')
 
+    def test_plain_continuation_quote_and_replay(self):
+        run = 'd'*32
+        self.client.key.exists.return_value = True
+        args = dict(self.request['arguments'],film_segment_number=2,film_segment_count=4,film_run_id=run)
+        req = dict(tool='animate_image',arguments=args)
+        row = dict(task_id='task_previous',segment=1,segment_count=4,status='succeeded')
+        history = dict(recovery=dict(run_id=run,project_key='shop',tasks=[row]))
+        tail = dict(status='ready',asset_id='asset_tail_first',source_task='task_previous',
+                    film_run_id=run,source_segment=1,ordinary_count=4,project_key='shop')
+        self.quote['generation_quote']['applied_reference_asset_ids'] = [tail['asset_id']]
+        missing = dict(status='not_found')
+        self.client.call.side_effect = [missing,history,dict(film_tail=tail),self.quote]
+        self.assertEqual(generate(self.client,req,0,False)['tail_asset_id'],tail['asset_id'])
+        self.assertNotIn('reference_asset_ids',args)
+        history['recovery']['tasks'].append(dict(row,task_id='task_second'))
+        self.client.call.side_effect = [missing,history]
+        with self.assertRaisesRegex(RuntimeError,'FILM_PREVIOUS_TASK_REQUIRED'):
+            generate(self.client,req,60,True)
+        req.update(previous_task_id='task_previous',previous_client_request_id='old')
+        self.client.call.side_effect = [missing,dict(film_tail=tail),self.quote,self.task]
+        self.assertEqual(generate(self.client,req,60,True)['task_id'],self.task['task_id'])
+        self.assertEqual(self.client.call.call_args_list[-3].args[1]['tail_context']['client_request_id'],'old')
+        self.assertEqual(generate(self.client,req,60,True)['task_id'],self.task['task_id'])
+        self.assertEqual(sum(c.args[0]=='animate_image' for c in self.client.call.call_args_list),1)
+
+    def test_plain_original_request_recovers_before_billing(self):
+        self.client.key.exists.return_value = True
+        self.request['arguments'].update(film_segment_number=1,film_segment_count=4,film_run_id='c'*32)
+        self.client.call.return_value = dict(self.task,status='succeeded')
+        self.assertTrue(generate(self.client,self.request,60,True)['recovered'])
+        self.client.call.assert_called_once_with('get_task',dict(client_request_id='test'))
+
     def test_payment_gate_runs_only_on_new_orders(self):
         gate = Mock(side_effect=ValueError('FILM_FIRST_SEGMENT_REVIEW_REQUIRED'))
         self.client.call.return_value = self.quote
@@ -170,6 +202,28 @@ class DirectTests(unittest.TestCase):
             client = Production('shop',self.host,executing=executing)
         client._direct = Mock()
         return client
+
+    def test_stripped_legacy_context_retries_only_result(self):
+        client = self.routed()
+        client.key.touch()
+        query = dict(task_id=self.task['task_id'],include_film_tail=True,tail_context=dict(client_request_id='original'))
+        self.host.call.return_value = dict(self.task,status='succeeded',film_tail=dict(reason_code='MCP_FILM_TAIL_CONTEXT_REQUIRED'))
+        client._direct.return_value = dict(self.task,status='succeeded',film_tail=dict(status='ready'))
+        self.assertEqual(client.call('get_result',query)['film_tail']['status'],'ready')
+        client._direct.assert_called_once_with('get_result',query)
+
+    def test_collect_extracts_only_nonfinal_tail(self):
+        task = self.task['task_id']
+        video = dict(task_id=task,status='succeeded',assets=[dict(asset_id='asset_test',type='video',download_url='fixture')])
+        context = dict(film_segment_number=1,film_segment_count=4,film_run_id='c'*32,client_request_id='original')
+        self.client.call.side_effect = [video,dict(video,film_tail=dict(status='ready')),video,video]
+        with patch('film_direct.download',side_effect=lambda url,path,**k: path.write_bytes(b'local fixture')) as fetch:
+            result = collect(self.client,task,0,self.client.directory,context)
+            self.assertEqual(result['film_tail']['status'],'ready')
+            self.assertEqual(self.client.call.call_args.args[1]['tail_context'],context)
+            collect(self.client,task,0,self.client.directory,dict(context,film_segment_number=4))
+            self.assertEqual(self.client.call.call_args.args[1],dict(task_id=task))
+            fetch.assert_called_once()
 
     def test_native_without_local_binding(self):
         client = self.routed()

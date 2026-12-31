@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.98",
   "text_line_endings": "lf",
-  "revision": "55a85c3208a5b700a4d8995af05571155d0a92182771e152c77730b6480103ec",
+  "revision": "dff7261bb5228cdc0e99fcc0f0f43733959227b28a31cee6dc2eaa1afd6edaac",
   "files": [
     {
       "path": ".gitignore",
@@ -117,7 +117,7 @@
     },
     {
       "path": "film_direct.py",
-      "sha256": "04ab26285c6d39a59784a1e87c66a6ceed9529c9f191741f0f290bbbaf0e38f0"
+      "sha256": "5f8ccedcddb38382bc683649e588f6b0a979bc2c215273ca0780f8d919eb4e66"
     },
     {
       "path": "film_events.py",
@@ -617,7 +617,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "034b6019fd953360da988fa8c0b494d480b84fe2f0e98bd9007e21c79c269aa5"
+      "sha256": "ec37929d31cff38aa091c68828c59acd33780cfc2b663c7032b115721b985886"
     },
     {
       "path": "skills/produce/event-promo.md",
@@ -729,7 +729,7 @@
     },
     {
       "path": "test_film_direct.py",
-      "sha256": "4585c33e56861e49b5fa8163ace7251ed0b830ce61f151fe54e2918932f60991"
+      "sha256": "c9b5be1c28533a3a1b74f692d81480ee936d7c30bd04be5c48e850cca8fa5ca8"
     },
     {
       "path": "test_film_events.py",
@@ -933,7 +933,7 @@
     },
     {
       "path": "workflow/film-direct.md",
-      "sha256": "d7e797a1129c19657f7746092d5f80ae7bef2eca2d59d4c862ee58bbb3465330"
+      "sha256": "f7ed6b35bb63fb2837aef21e2817ed877fc669337bb583afd6c25341c9c0462f"
     },
     {
       "path": "workflow/intake97.md",
