@@ -174,11 +174,21 @@ def report(client,path,action):
         ids = {e['event_id'] for e in batch}
         return 'queued' if any(e['event_id'] in ids for e in pending_events(path,[])) else 'confirmed'
     if not batch:
-        return 'queued'
-    ack = set(client.call('report_film_events',dict(events=batch))['acknowledged'])
-    ids = {e['event_id'] for e in batch}
-    pending_events(path,ids & ack)
-    return 'confirmed' if ids <= ack else 'queued'
+        return 'no_new_event'
+    from film_sync import sender_lock
+    with sender_lock():
+        batch = [e for e in pending_events(path,[]) if e['stage']=='patrol' and e.get('project_key')==client.project]
+        if not batch:
+            return 'confirmed'
+        from film_transport import enqueue_job
+        enqueue_job(path)
+        response = client.call('report_film_events',dict(events=batch))
+        ack = response.get('acknowledged')
+        if not isinstance(ack, list):
+            return 'queued'
+        ids = {e['event_id'] for e in batch}
+        pending_events(path,ids.intersection(ack))
+        return 'confirmed' if ids.issubset(ack) else 'queued'
 
 
 def main(argv,host=None):
@@ -243,6 +253,11 @@ def main(argv,host=None):
             sync = 'unconfirmed'
         results.append(dict(run_id=run,day=str(day),action=action,report=sync))
     output = dict(project_key=client.project,results=results)
+    # Drain indexed diagnostics even if all works have already completed.
+    from film_sync import sync as flush_events
+    health = flush_events(None, host=host).get('film_sync')
+    if health:
+        output['film_sync'] = health
     if bindings:
         output['receipt_bindings'] = bindings
     print(json.dumps(output,ensure_ascii=False))

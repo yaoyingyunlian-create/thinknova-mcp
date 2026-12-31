@@ -297,6 +297,8 @@ def record_external_event(root, job_path, stage, outcome, code, task_no=None, *,
             if fingerprint in denied:
                 return
             denied.append(fingerprint)
+        if fingerprint and event_id in state.get('recent_acks', []):
+            return
         if event_id in (previous_failure, state.get('last_delivery_event_id')) or any(event['event_id'] == event_id for event in state['events']):
             return
         versioned_job = None
@@ -362,6 +364,9 @@ def pending_events(job_path, acknowledged=(), *, legacy=False):
         if legacy:
             acknowledged = set(acknowledged) - {e['event_id'] for e in state['events'] if e['stage'] in EXTRA_STAGES}
         if acknowledged:
+            matched = [e['event_id'] for e in state['events'] if e['event_id'] in acknowledged]
+            if matched:
+                state['recent_acks'] = (state.get('recent_acks', []) + matched)[-100:]
             state['events'] = [event for event in state['events'] if event['event_id'] not in acknowledged]
             atomic(state_path, state)
         if legacy:
