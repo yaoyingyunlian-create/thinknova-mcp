@@ -5,6 +5,9 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+连接顺序：每次会话先用当前项目的 ThinkNova 原生 MCP 工具查余额、规则、只读报价和原任务。原生缺失或传输失败，由助理自动用工作区入口 python .thinknova-run.py film-direct --project-key KEY 接续，同一查询带 --request REQUEST_JSON，已有任务用 --task TASK。会话有原生工具不代表命令行已注入。保留原项目、稿件和请求号，收费报价与建单留在同一通道，结果不明先查原单。业务拒绝、撤销和预算限制不得换通道绕过。只用当前连接或工具包安全绑定，停用读取宿主配置或凭据的旧脚本，不索取令牌、不改定时设置。两种连接都不可用时保留队列，下次巡检自动续接。
+Prefer native ThinkNova MCP reads in each session. If missing or offline, automatically resume via the workspace film-direct launcher using the same project and request IDs. Shell commands do not inherit chat tools. Keep paid quotes and orders together. Look up uncertain orders before retrying. Honor refusals and budget limits. Never run legacy credential readers, parse host storage or request tokens. Resume pending work on reconnect.
+
 Story95 门店稿第 4 步后优先按 workflow/film-direct.md 使用 film-direct --whole-film，先估人物、场景、首帧和视频总费用。已有有效授权时由助理按原运行分阶段执行，勿逐项要求客户确认。
 For Story95 after step 4 use film-direct --whole-film to estimate cast, scene, frames and video together. Continue the same run under existing approval without repeated prompts.
 

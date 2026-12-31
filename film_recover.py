@@ -54,7 +54,7 @@ def prepare_images(client,path,job,day,allowance):
     if (not missing(candidate,names) and job.get('continuity_asset_id')
             and job.get('story95_references',{}).get('video_reference_capabilities')):
         return None
-    if not client.key.exists():
+    if not client.key.exists() and getattr(client,'host',None) is None:
         return 'use_existing_oauth'
     result = prepare(client,path,allowance,bool(allowance and day==date.today()))
     return {'bound':'resume_writing','quoted':'prepare_with_image_budget',
@@ -83,7 +83,7 @@ def recover(client,path,item,day,caps,allowance=None):
         return film_result(direct.local('film',edit if edit.exists() else path))
     if (path.parent/'sources').is_symlink():
         return 'verify_existing_file'
-    if not client.key.exists():
+    if not client.key.exists() and getattr(client,'host',None) is None:
         return 'use_existing_oauth'
     snapshot = client.call('get_content_rules',dict(project_key=client.project,film_run_id=run)).get('recovery') or {}
     rows = snapshot.get('tasks')
@@ -148,6 +148,8 @@ def recover(client,path,item,day,caps,allowance=None):
                            limit=min(caps),inputs=inputs if inputs.is_file() else None,recovery_id=rid,
                            run_id=run,replace_task=task)
     # Never renew the grant or increase its limit in a patrol.
+    if not client.key.exists():
+        return 'free_only'
     with state_lock(client.key):
         limit = direct.secure_state.load(client.key)['limit']
     if not limit:
@@ -204,7 +206,7 @@ def main(argv,host=None):
     root = a.root.resolve()
     if root != Path.cwd().resolve():
         raise ValueError('FILM_WORKSPACE_REQUIRED')
-    client = direct.Production(a.project_key)
+    client = direct.Production(a.project_key,host,executing=a.execute)
     caps = (a.film_budget,a.daily_budget,a.weekly_budget)
     if not a.execute or not all(c and 0<c<100000000 for c in caps):
         caps = None
@@ -225,8 +227,7 @@ def main(argv,host=None):
             results.append(dict(run_id=run,action='verify_date'))
         elif 0 <= (date.today()-day).days < 7:
             work.append((day,path,item))
-    if work and host is not None and not client.key.exists():
-        direct.auto_bind(host,client.bind(0))
+
     counts = Counter(i['run_id'] for _,_,i in work)
     for day,path,item in sorted(work,key=lambda w:w[0],reverse=True):
         run = item['run_id']
@@ -261,7 +262,7 @@ def main(argv,host=None):
     if bindings:
         output['receipt_bindings'] = bindings
     # A read-only account snapshot after patrol, independent of recovery and posting.
-    if client.key.exists():
+    if host is not None or client.key.exists():
         try:
             output['daily_usage'] = direct.project_usage(client.call('get_balance', {}), client.project)
         except (RuntimeError, OSError, ValueError, TypeError, AttributeError, KeyError):

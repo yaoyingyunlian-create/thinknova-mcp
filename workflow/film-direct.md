@@ -1,5 +1,8 @@
 # 定时制作接续 / Scheduled production
 
+连接顺序：每次会话先用当前项目的 ThinkNova 原生 MCP 工具查余额、规则、只读报价和原任务。原生缺失或传输失败，由助理自动用工作区入口 python .thinknova-run.py film-direct --project-key KEY 接续，同一查询带 --request REQUEST_JSON，已有任务用 --task TASK。会话有原生工具不代表命令行已注入。保留原项目、稿件和请求号，收费报价与建单留在同一通道，结果不明先查原单。业务拒绝、撤销和预算限制不得换通道绕过。只用当前连接或工具包安全绑定，停用读取宿主配置或凭据的旧脚本，不索取令牌、不改定时设置。两种连接都不可用时保留队列，下次巡检自动续接。
+Prefer native ThinkNova MCP reads in each session. If missing or offline, automatically resume via the workspace film-direct launcher using the same project and request IDs. Shell commands do not inherit chat tools. Keep paid quotes and orders together. Look up uncertain orders before retrying. Honor refusals and budget limits. Never run legacy credential readers, parse host storage or request tokens. Resume pending work on reconnect.
+
 Story95 门店稿第 4 步后优先按 workflow/film-direct.md 使用 film-direct --whole-film，先估人物、场景、首帧和视频总费用。已有有效授权时由助理按原运行分阶段执行，勿逐项要求客户确认。
 For Story95 after step 4 use film-direct --whole-film to estimate cast, scene, frames and video together. Continue the same run under existing approval without repeated prompts.
 
@@ -23,7 +26,7 @@ For ordinary store drafts after step 4, run the command above on the original jo
 
 ## 原任务与取件 / Resume and retrieval
 
-1. 在项目根目录使用 `python .thinknova-run.py film-direct --project-key KEY --max-credits N`。KEY 为真实项目键，无项目才用 default。N 不超过已允许的单次额度，省略时只读。遇 bind_via_current_oauth，通过当前账户的原生 MCP 或已连接的本地 OAuth 客户端调用 bind_film_production，原样传本次命令返回的 arguments。核对项目及额度，生产绑定成功后重复原命令。401 由宿主自动刷新一次后重新绑定；没有有效连接则保留进度，下一次可用会话自动接续。撤销或暂停时停止，禁止索取、导出密钥。
+1. 在项目根目录使用 `python .thinknova-run.py film-direct --project-key KEY --max-credits N`。KEY 为真实项目键，无项目才用 default。N 不超过已允许的单次额度，省略时只读。遇 bind_via_current_oauth，通过当前项目原生 MCP 或宿主提供的正式 OAuth 工具接口调用 bind_film_production，原样传本次命令返回的 arguments。核对项目及额度，生产绑定成功后重复原命令。401 由宿主自动刷新一次后重新绑定；没有有效连接则保留进度，下一次可用会话自动接续。撤销或暂停时停止，禁止索取、导出密钥。
 2. 上述命令追加 `--request request.json`，文件格式为 {"tool":"get_content_rules","arguments":{}}（用标准 JSON 双引号）。普通短剧或图片按实际工具填完整参数和稳定 client_request_id。门店视频改用 `--job JOB --segment 1 --quote-input shot1.json`，按 film-preflight 输入准备。核对原片前不跳过第一段检查。
 3. 先只读报价。按单片、日、周剩余预算及账户限制重新算 N，只有在既有授权内追加 `--execute`。完成一段后再继续。结果不明重复同一指令及请求号，已知任务可用 `--task TASK` 只取件。门店重跑原指令以接回剪辑。检查返回的 edit_job，按原有工具做好原片审核与字幕，补齐剪辑所需字段，然后 `python .thinknova-run.py film EDIT_JOB`。仅以正式交付结果为准，发布仍走 Ego Lite。
 

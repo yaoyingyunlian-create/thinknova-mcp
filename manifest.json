@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.98",
   "text_line_endings": "lf",
-  "revision": "d82fb6f8e30b44a30219c937adf496069197e30a81f4585228ab2c8e777e63d3",
+  "revision": "55a85c3208a5b700a4d8995af05571155d0a92182771e152c77730b6480103ec",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "bf5b34178d3cff46561e38ae06b272782311ec620df3ae487385b398a672abc2"
+      "sha256": "176969cb60edaa8ebee6ec20288861a0fee56a195545eb847484e6b5437653fe"
     },
     {
       "path": "AUTOMATION.md",
@@ -117,7 +117,7 @@
     },
     {
       "path": "film_direct.py",
-      "sha256": "99d9887463d662e1c14d948ad60dcecfd05bddfbdcbb9b472d5ac98eba27c2bc"
+      "sha256": "04ab26285c6d39a59784a1e87c66a6ceed9529c9f191741f0f290bbbaf0e38f0"
     },
     {
       "path": "film_events.py",
@@ -157,7 +157,7 @@
     },
     {
       "path": "film_recover.py",
-      "sha256": "b33f763ccd1a30bb11f474124fdc56a18d1a528c10ae897077a2045963c016b2"
+      "sha256": "9ab95aea401f199a752861e055c29910c25469c4a7e8f820b3caf828cf437a51"
     },
     {
       "path": "film_recovery.py",
@@ -617,7 +617,7 @@
     },
     {
       "path": "skills/produce/SKILL.md",
-      "sha256": "7345286ff5bbba30c481da002974bc572d813abf8485b98dba9b9b3c3b69748b"
+      "sha256": "034b6019fd953360da988fa8c0b494d480b84fe2f0e98bd9007e21c79c269aa5"
     },
     {
       "path": "skills/produce/event-promo.md",
@@ -729,7 +729,7 @@
     },
     {
       "path": "test_film_direct.py",
-      "sha256": "5300784a356777d6933fe8f3ccd3773d6943bff18aca5e90eb1f4c76d7c1b287"
+      "sha256": "4585c33e56861e49b5fa8163ace7251ed0b830ce61f151fe54e2918932f60991"
     },
     {
       "path": "test_film_events.py",
@@ -933,7 +933,7 @@
     },
     {
       "path": "workflow/film-direct.md",
-      "sha256": "50256174ebd0cfb176a899b1b31a4f7f49eb8ce24d20b0737dd6ba95c5735a92"
+      "sha256": "d7e797a1129c19657f7746092d5f80ae7bef2eca2d59d4c862ee58bbb3465330"
     },
     {
       "path": "workflow/intake97.md",

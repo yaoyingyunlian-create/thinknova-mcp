@@ -3,6 +3,9 @@
 **积分对账** 原生 get_balance 带当前 project_key，直连和巡检自动带入。daily_usage 按北京时间自然日统计。仅在 status=ready 且项目键一致时，分列 current_project、other_projects、unattributed 的 settled_credits 实扣与 reserved_credits 预留。单片费用只按该作品任务核对。缺分项或账目不齐时标记未知，不把余额差归到当前项目，不因此重做或判重复扣费。账户 daily_used_or_reserved 和 daily_limit 仍用于总预算。
 Pass project_key to get_balance. Only matching ready daily_usage separates current_project, other_projects and unattributed settled versus reserved credits by China day. Missing figures are unknown. Never infer film spend from account changes. Keep account limits in force.
 
+连接顺序：每次会话先用当前项目的 ThinkNova 原生 MCP 工具查余额、规则、只读报价和原任务。原生缺失或传输失败，由助理自动用工作区入口 python .thinknova-run.py film-direct --project-key KEY 接续，同一查询带 --request REQUEST_JSON，已有任务用 --task TASK。会话有原生工具不代表命令行已注入。保留原项目、稿件和请求号，收费报价与建单留在同一通道，结果不明先查原单。业务拒绝、撤销和预算限制不得换通道绕过。只用当前连接或工具包安全绑定，停用读取宿主配置或凭据的旧脚本，不索取令牌、不改定时设置。两种连接都不可用时保留队列，下次巡检自动续接。
+Prefer native ThinkNova MCP reads in each session. If missing or offline, automatically resume via the workspace film-direct launcher using the same project and request IDs. Shell commands do not inherit chat tools. Keep paid quotes and orders together. Look up uncertain orders before retrying. Honor refusals and budget limits. Never run legacy credential readers, parse host storage or request tokens. Resume pending work on reconnect.
+
 Story95 门店稿第 4 步后优先按 workflow/film-direct.md 使用 film-direct --whole-film，先估人物、场景、首帧和视频总费用。已有有效授权时由助理按原运行分阶段执行，勿逐项要求客户确认。
 For Story95 after step 4 use film-direct --whole-film to estimate cast, scene, frames and video together. Continue the same run under existing approval without repeated prompts.
 

@@ -27,11 +27,14 @@ def digest(data):
 
 
 class Production:
-    def __init__(self, project):
+    def __init__(self, project, host=None, *, executing=False):
         root = Path.cwd().resolve()
         if not (root / '.thinknova-toolkit.json').is_file() or not re.fullmatch('[a-z][a-z0-9_-]{0,47}', project):
             raise ValueError('FILM_WORKSPACE_OR_PROJECT_REQUIRED')
         self.project = project
+        self.host = host
+        self.executing = executing
+        self.unavailable = set()
         self.directory = Path.home() / '.thinknova' / 'production' / digest(os.fsencode(root)) / project
         self.directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         self.key = self.directory / 'production.bin'
@@ -45,11 +48,94 @@ class Production:
         return dict(status='bind_via_current_oauth', tool='bind_film_production',
                     arguments=dict(project_key=self.project, production_challenge=challenge, max_credits=cap))
 
+    def _native(self, name, args):
+        # Never send a write twice or switch accounts to work around a policy failure.
+        for attempt in range(2):
+            try:
+                response = self.host.call(name, json.loads(json.dumps(args)))
+                if not isinstance(response, dict):
+                    return None
+                data = response.get('structuredContent', response)
+                if not isinstance(data, dict):
+                    return None
+                if (not response.get('isError') and not response.get('error')
+                        and (not data.get('reason_code') or data.get('task_id'))):
+                    if name == 'get_balance' and ('available_credits' not in data
+                            or ('quote_request' in args and 'generation_quote' not in data)
+                            or ('film_estimate' in args and 'film_estimate' not in data)):
+                        return None
+                    if name in ('get_task','get_result') and data.get('task_id') != args['task_id']:
+                        return None
+                    if name == 'get_content_rules':
+                        if 'rules' not in data:
+                            return None
+                        if (data.get('project_key') or 'default') != self.project:
+                            raise ValueError('FILM_PROJECT_MISMATCH')
+                    if name == 'get_balance' and isinstance(data.get('daily_usage'), dict):
+                        key = data['daily_usage'].get('project_key')
+                        if key is not None and key != self.project:
+                            raise ValueError('FILM_PROJECT_MISMATCH')
+                    if name == 'get_film_history' and not data:
+                        return None
+                    return dict(data)
+                error = response.get('error')
+                if isinstance(error, dict) and error.get('code') == -32601:
+                    return None
+                code = data.get('reason_code') or 'MCP_NATIVE_ERROR'
+            except (OSError, AttributeError, NotImplementedError, json.JSONDecodeError):
+                return None
+            except ValueError as exc:
+                if str(exc) == 'FILM_PROJECT_MISMATCH':
+                    raise
+                return None
+            except RuntimeError as exc:
+                code = str(exc)
+            except Exception:
+                raise RuntimeError('MCP_NATIVE_ERROR') from None
+            if code in ('MCP_AUTH_REQUIRED','HTTP_401','invalid_token'):
+                if not attempt:
+                    try:
+                        self.host.refresh_if_needed()
+                        continue
+                    except Exception:
+                        pass
+                return None
+            if code in ('MCP_SESSION_NOT_FOUND','HTTP_404','CONNECTOR_PROXY_500','MCP_TOOL_NOT_FOUND',
+                        'TOOL_NOT_FOUND','METHOD_NOT_FOUND','MCP_TOOL_UNAVAILABLE','HTTP_502','HTTP_503',
+                        'HTTP_504','HTTP_500','FILM_CONNECTION_PENDING'):
+                return None
+            raise RuntimeError(code if isinstance(code,str) and re.fullmatch('[A-Z0-9_]{1,80}',code)
+                               else 'MCP_NATIVE_ERROR') from None
+
     def call(self, name, args):
+        if name in ('get_content_rules','get_film_history','claim_film_idea') and args.get('project_key') != self.project:
+            raise ValueError('FILM_PROJECT_MISMATCH')
+        if name == 'get_balance' and 'quote_request' in args:
+            quote = args['quote_request']
+            if (not isinstance(quote, dict) or not isinstance(quote.get('arguments'), dict)
+                    or quote['arguments'].get('project_key') != self.project or 'automation_run_id' in quote['arguments']):
+                raise ValueError('FILM_PROJECT_MISMATCH')
+        # Request-ID lookup is specific to film-production. Quote tickets are client-bound.
+        native_read = (name in ('get_content_rules','get_film_history')
+                       or (name == 'get_balance' and not (self.executing and 'quote_request' in args))
+                       or (name in ('get_task','get_result') and bool(args.get('task_id'))))
+
         if name == 'get_balance':
             if args.get('project_key', self.project) != self.project:
                 raise ValueError('FILM_PROJECT_MISMATCH')
             args = dict(args, project_key=self.project)
+        if native_read and self.host is not None and name not in self.unavailable:
+            data = self._native(name, args)
+            if data is not None:
+                if name == 'get_balance':
+                    data['daily_usage'] = project_usage(data, self.project)
+                return data
+            self.unavailable.add(name)
+        if not self.key.exists() and self.host is not None:
+            auto_bind(self.host, self.bind(0))
+        return self._direct(name, args)
+
+    def _direct(self, name, args):
         with state_lock(self.key):
             secret = secure_state.load(self.key)['secret']
         req = urllib.request.Request(BASE + '/mcp/film-production',
@@ -261,9 +347,10 @@ def run(a, client):
     boards = getattr(a,'prepare_assets',False)
     if a.job and a.segment is None and not boards and not getattr(a,'whole_film',False):
         return local('film',a.job)
-    if not client.key.exists():
+    prebind = a.limit is not None and not (a.job or a.task or a.request)
+    if not client.key.exists() and (a.execute or prebind or getattr(client,'host',None) is None):
         return client.bind(a.limit)
-    if a.execute and a.limit is not None:
+    if (a.execute or prebind) and a.limit is not None:
         with state_lock(client.key):
             bound_limit = secure_state.load(client.key)['limit']
         if bound_limit == 0 and a.limit > 0:
@@ -424,7 +511,7 @@ def main(argv, host=None):
         raise ValueError('FILM_BOARD_JOB_REQUIRED')
     if a.segment is not None and not a.job:
         raise ValueError('FILM_JOB_REQUIRED')
-    client = Production(a.project_key)
+    client = Production(a.project_key,host,executing=a.execute)
     try:
         try:
             result = run(a,client)

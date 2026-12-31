@@ -162,6 +162,80 @@ class DirectTests(unittest.TestCase):
             self.assertEqual(calls,['get_balance','generate_video','get_task'])
             self.assertEqual(emit.call_args.args[0]['status'],'queued')
 
+    def routed(self, executing=False):
+        root = self.client.directory
+        (root/'.thinknova-toolkit.json').write_text('{}')
+        with patch.object(Path,'cwd',return_value=root), patch.object(Path,'home',return_value=root):
+            self.host = Mock()
+            client = Production('shop',self.host,executing=executing)
+        client._direct = Mock()
+        return client
+
+    def test_native_without_local_binding(self):
+        client = self.routed()
+        self.host.call.return_value = dict(structuredContent=self.quote)
+        with patch('film_direct.secure_state.load',side_effect=AssertionError('no local lookup')):
+            self.assertEqual(client.call('get_balance',{})['available_credits'],100)
+            self.assertEqual(generate(client,self.request,None,False)['estimated_credits'],60)
+        self.assertFalse(client.key.exists())
+        client._direct.assert_not_called()
+
+    def test_native_auth_refresh_then_success(self):
+        client = self.routed()
+        self.host.call.side_effect = [dict(isError=True,structuredContent=dict(reason_code='MCP_AUTH_REQUIRED')),
+                                      dict(project_key='shop',rules={})]
+        client.call('get_content_rules',dict(project_key='shop'))
+        self.host.refresh_if_needed.assert_called_once()
+        client._direct.assert_not_called()
+
+    def test_direct_on_connector_outage_only_until_next_invocation(self):
+        client = self.routed()
+        client.key.touch()
+        def unavailable(name,args):
+            args.clear()
+            raise RuntimeError('CONNECTOR_PROXY_500')
+        self.host.call.side_effect = unavailable
+        client._direct.return_value = self.quote
+        for _ in range(2):
+            client.call('get_balance',{})
+        self.host.call.assert_called_once()
+        client._direct.assert_called_with('get_balance',dict(project_key='shop'))
+        self.assertEqual(client._direct.call_count,2)
+
+    def test_business_error_and_wrong_project_never_switch(self):
+        client = self.routed()
+        self.host.call.return_value = dict(isError=True,structuredContent=dict(reason_code='MCP_PROJECT_NOT_FOUND'))
+        with self.assertRaisesRegex(RuntimeError,'MCP_PROJECT_NOT_FOUND'):
+            client.call('get_content_rules',dict(project_key='shop'))
+        self.host.call.return_value = dict(rules={},project_key='other')
+        with self.assertRaisesRegex(ValueError,'PROJECT_MISMATCH'):
+            client.call('get_content_rules',dict(project_key='shop'))
+        with self.assertRaisesRegex(ValueError,'PROJECT_MISMATCH'):
+            client.call('get_balance',dict(quote_request=dict(arguments=dict(project_key='other'))))
+        client._direct.assert_not_called()
+
+    def test_uncertain_paid_order_only_looked_up_by_original_id(self):
+        client = self.routed(executing=True)
+        client.key.touch()
+        client._direct.side_effect = [self.quote, TimeoutError(), self.task]
+        with self.assertRaises(TimeoutError):
+            generate(client,self.request,60,True)
+        self.assertEqual(generate(client,self.request,60,True)['task_id'],self.task['task_id'])
+        self.assertEqual([c.args[0] for c in client._direct.call_args_list],
+                         ['get_balance','generate_video','get_task'])
+        client._direct.assert_called_with('get_task',dict(client_request_id='test'))
+        self.host.call.assert_not_called()
+
+    def test_missing_native_tool_auto_binds_only_read_scope(self):
+        client = self.routed()
+        self.host.call.side_effect = [dict(error=dict(code=-32601)),dict(
+            production_bound=True,project_key='shop',max_credits=0)]
+        client._direct.return_value = self.task
+        with patch('film_direct.secure_state.save'), patch('film_direct.secure_state.load',return_value=dict(secret='test')):
+            self.assertEqual(client.call('get_task',dict(task_id=self.task['task_id'])),self.task)
+        self.assertEqual(self.host.call.call_args.args[0],'bind_film_production')
+        self.assertEqual(self.host.call.call_args.args[1]['max_credits'],0)
+
     def test_current_oauth_refresh_and_binding(self):
         from film_direct import main
         host = Mock()
