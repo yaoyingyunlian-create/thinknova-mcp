@@ -21,11 +21,31 @@ def committed(job):
 def editable(job, journal):
     run = job.get('film_run_id')
     return (bool(re.fullmatch('[0-9a-f]{32}', run or '')) and journal.get('run_id') == run
+            and journal.get('project_key', job.get('project_key')) == job.get('project_key')
             and not committed(job) and not committed(journal) and not journal.get('replacement')
             and not any(committed(event) or event.get('run_id', run) != run
                         or event.get('project_key', job.get('project_key')) != job.get('project_key')
                         or event.get('stage') in ('quote', 'submission', 'generation')
                         for event in journal.get('events', [])))
+
+
+def editable_checkpoint(old):
+    fields = old.get('core_fields', {})
+    return (old.get('stage') == 'writing' and old.get('spent_credits') == 0
+            and old.get('task_nos') == []
+            and not set(fields).intersection(('quote_id', 'quote_fingerprint', 'generation_quote',
+                'task_no', 'task_id')))
+
+
+def can_resume_edit(old, job, journal):
+    from film_writing import completed, ordinary
+    return (editable_checkpoint(old) and not old.get('prepared_core_sha256')
+            and editable(job, journal) and ordinary(job)
+            and job.get('writing_version') == '0.2' and job.get('writing_policy_revision') == '92'
+            and not any(job.get(k) for k in ('writing_stopped', 'draft_status', 'automation_paused',
+                                            'paused', 'story_receipt', 'writing_recheck97'))
+            and len(job.get('writing_rejected_drafts', [])) < 2
+            and completed(job) < 6)
 
 
 def recoverable(path, job):
@@ -38,12 +58,9 @@ def recoverable(path, job):
     from film_handoff import digest
     old = read(checkpoint)
     binding = old.get('binding', {})
-    return (old.pop('checksum', None) == digest(old) and old.get('stage') == 'writing'
-            and old.get('spent_credits') == 0 and old.get('task_nos') == []
+    return (old.pop('checksum', None) == digest(old) and editable_checkpoint(old)
             and binding.get('run_id') == job['film_run_id']
-            and binding.get('project_key') == job.get('project_key')
-            and not set(old.get('core_fields', {})).intersection(
-                ('quote_id', 'quote_fingerprint', 'generation_quote', 'task_no', 'task_id')))
+            and binding.get('project_key') == job.get('project_key'))
 
 
 def backup(path, original):

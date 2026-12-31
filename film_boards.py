@@ -1,6 +1,5 @@
 """Prepare Story95 image dependencies. Never replace a submitted video or infer consent."""
 from copy import deepcopy
-from datetime import date
 import re
 
 from automation import atomic
@@ -214,6 +213,8 @@ def budget(job,role,ledger,cap):
             or b['video']<=0 or sum(b[k] for k in parts)>b['authorized_credits']):
         return 0
     kind = 'first_frames' if role=='frame' else 'reference_images'
+    if any(type(v.get('cost')) is not int or not 0<=v['cost']<=1000000 for v in ledger.values()):
+        return 0
     spent = sum(v['cost'] for v in ledger.values())
     used = sum(v['cost'] for v in ledger.values() if v['kind']==kind)
     return max(0,min(cap-spent,b[kind]-used))
@@ -347,9 +348,9 @@ def save_prepared(path,source,draft,old):
         atomic(checkpoint,dict(old,checksum=digest(old)))
 
 
-def prepare(client,path,cap=None,execute=False,*,guard=None):
+def prepare(client,path,cap=None,execute=False,*,guard=None,patrol_caps=None,patrol_run=None):
     from film_writing import ordinary, completed
-    from film_recover import work_date
+    from film_recover import work_date, business_day, in_window, valid_caps, check_usage
     path = path.resolve()
     with state_lock(client.directory/'asset-preparation'), state_lock(path):
         source = read(path)
@@ -417,7 +418,17 @@ def prepare(client,path,cap=None,execute=False,*,guard=None):
             for c in clips(source)]])
         if any(row.get('script_key')!=script_key for row in ledger.values()):
             raise ValueError('FILM_BOARD_SCRIPT_CHANGED')
-        paid_today = execute and cap and work_date(job,str(path))==date.today()
+        paid = execute and type(cap) is int and 0<cap<=1000000
+        cross_day = False
+        if paid:
+            day = work_date(job,str(path))
+            paid = in_window(day,recovery)
+            cross_day = day != business_day(recovery)
+            if cross_day and recovery.get('image_guard_version') != 99:
+                paid = False
+            if patrol_run is not None or patrol_caps is not None or day!=business_day(recovery):
+                paid = (paid and patrol_run==run and journal.get('run_id')==run
+                        and valid_caps(patrol_caps) and cap<=min(patrol_caps))
         # Resolve every prior order before considering any spend. A lost reply never
         # causes a second order, even if the status endpoint is eventually consistent.
         for role,key in missing(job,names):
@@ -443,6 +454,11 @@ def prepare(client,path,cap=None,execute=False,*,guard=None):
                 c = clips(job)[key-1]
                 prior = prior or c.get('first_frame_task_id')
                 rid = c.get('first_frame_request_id') or rid
+            if existing.get('recovery_request_id'):
+                rid = existing['recovery_request_id']
+                if not isinstance(rid,str) or not re.fullmatch(
+                        rf'fi99-{run}-[0-9]{{8}}-(?:[0-9]{{1,8}}-){{3}}[a-f0-9]{{16}}', rid):
+                    raise ValueError('FILM_BOARD_CONFLICT')
             if not prior:
                 lookup = client.call('get_task',dict(client_request_id=rid))
                 prior = lookup.get('task_id')
@@ -469,7 +485,7 @@ def prepare(client,path,cap=None,execute=False,*,guard=None):
                 if dest.is_symlink():
                     raise ValueError('FILM_BOARD_CONFLICT')
                 if not dest.exists():
-                    direct.download(url,dest,prior,image_id=value)
+                    direct.download_original(client, prior, value, url, dest, image=True)
                 elif sha256(dest)!=existing.get('sha256'):
                     raise ValueError('FILM_BOARD_FILE_CHANGED')
                 ledger[label]['sha256'] = sha256(dest)
@@ -491,25 +507,40 @@ def prepare(client,path,cap=None,execute=False,*,guard=None):
             probe,_ = discover(probe)
             # A read-only quote for a dependency must not require future frame
             # prompts. Before spending, check all remaining inputs locally.
-            if paid_today:
+            if paid:
                 for role,key in slots:
                     reference_request(probe,role,key)
             plan_images(path,probe,rules,ledger,probe=True)
             role,key = slots[0]
             label = role+':'+str(key)
             request = reference_request(job,role,key)
-            if execute and not paid_today:
+            if execute and not paid:
                 return dict(status='free_only',slot=label,next_action='recover_existing_assets_only')
             remaining = budget(source,role,ledger,cap or 0)
             if execute and not remaining:
                 return dict(status='budget_blocked',slot=label)
+            if cross_day:
+                args = request['arguments']
+                slot_digest = direct.digest(args['client_request_id'].encode())[:16]
+                args['client_request_id'] = (
+                    f'fi99-{run}-{day:%Y%m%d}-{min(cap,patrol_caps[0])}-'
+                    f'{patrol_caps[1]}-{patrol_caps[2]}-{slot_digest}')
             def reserve(cost):
                 if read(path)!=source or not recoverable(path,source):
                     raise ValueError('WRITING_INPUT_CHANGED')
                 ledger[label] = dict(kind='first_frames' if role=='frame' else 'reference_images',cost=cost,script_key=script_key)
+                if cross_day:
+                    ledger[label]['recovery_request_id'] = request['arguments']['client_request_id']
                 atomic(file,ledger)
-            state = direct.generate(client,request,remaining,execute,before_image=reserve,
-                                    spend_guard=guard(label,ledger) if guard else None)
+            spend_guard = guard(label,ledger) if guard else None
+
+            def verify(cost,balance,rid):
+                if patrol_caps is not None:
+                    check_usage(patrol_caps,cost,balance,rid)
+                if spend_guard:
+                    spend_guard(cost,balance,rid)
+
+            state = direct.generate(client,request,remaining,execute,before_image=reserve,spend_guard=verify)
             if not state.get('task_id'):
                 return dict(state,slot=label,next_action='continue_with_existing_budget')
             ledger[label]=dict(kind='first_frames' if role=='frame' else 'reference_images',

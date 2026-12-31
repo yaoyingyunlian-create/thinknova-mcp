@@ -13,7 +13,7 @@ Self-select by default. Only claim when using the idea library; resume with the 
 
 New ordinary scripts: use real facts, causal escalation, a visible service reveal and an independent retelling. Bind the first clip review to this draft, run, task, file hash and observations before ordering further clips. Check project history and every source through the last frame before assembly. Unknown evidence is preview only. Keep the original receipt; never restart paid work to fix missing evidence.
 
-### 3.1.98 全片报价 / Quote all segments
+### 3.1.99 全片报价 / Quote all segments
 
 `python .thinknova-run.py film-preflight job.json --script-only --quote-all --quote-input shots.json`。shots.json 按字符串段号组织单段补充参数，例如 {"1":{"prompt":"开场"},"2":{"prompt":"到店"}}。按 quote_batch.segments 逐个调用 get_balance，按同样段号保存响应，再加 --quote-response replies.json 核对。报价不建单；任一段过期或缺失不报全片总价。已付片段只取回，不能重做。只在原预算内付费，价格超过授权时停下。
 
@@ -137,7 +137,7 @@ usage_segment、usage_shot 从 1 起，usage_action 与镜头动作完全相同�
 ```
 
 将完整报告存到 JOB.story_review。同篇三格或更多同义或历史不足只提醒，不免除独立审稿和事实、授权、预算检查。不同作品不得复用报告。历史变化、摘要失配时重新运行 film-writing 读取模板；不能虚填结论。历史和报告只留本机，不放进报价、生成提示或对外消息。工具核对绑定和结构，不认证审稿人或代替语义判断。
-For 3.1.98 compare the five-day project history separately from blind review. Similarity and insufficient history only warn. Preserve evidence, authorization and budget checks.
+For 3.1.99 compare the five-day project history separately from blind review. Similarity and insufficient history only warn. Preserve evidence, authorization and budget checks.
 
 ## 5. 按真实进度更新
 

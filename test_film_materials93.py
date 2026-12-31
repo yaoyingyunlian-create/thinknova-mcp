@@ -87,7 +87,7 @@ class Materials93(unittest.TestCase):
         for inputs in ({}, dict(continuity_asset_id='asset_demo'),
                        dict(reference_asset_ids=['asset_other', 'asset_demo']),
                        dict(first_frame_asset_id='asset_other')):
-            self.local.check('evidence_invalid', True, inputs)
+            self.local.check('usage_binding_mismatch', True, inputs)
         for key in ('visual_observation', 'generation_task_no', 'budget_source', 'image_origin'):
             self.local.save(dict(card, **{key: ''}))
             self.local.check('evidence_invalid', True, quote)
@@ -119,10 +119,10 @@ class Materials93(unittest.TestCase):
         self.job['clips'] = [dict(reference_asset_ids=['asset_home']),
                              dict(reference_asset_ids=['asset_shop', 'asset_demo'])]
         self.assertEqual(self.local.check()['usage_segment'], 2)
-        self.local.check('evidence_invalid', True, dict(film_segment_number=2,
+        self.local.check('usage_binding_mismatch', True, dict(film_segment_number=2,
                                                       reference_asset_ids=['asset_shop']))
         self.job['clips'][1]['reference_asset_ids'].pop()
-        self.local.check('evidence_invalid', True)
+        self.local.check('usage_binding_mismatch', True)
         self.local.save(dict(card, in_use=False))
         self.local.check('no_in_use_image', False, dict(film_segment_number=1))
 
@@ -168,9 +168,9 @@ class Materials93(unittest.TestCase):
         clip.write_bytes(b'different')
         with self.assertRaisesRegex(ValueError, 'FIRST_SEGMENT_REVIEW_REQUIRED'):
             creation_gate(job,self.local.job,report,2)
-        self.local.check('evidence_invalid', True, dict(film_segment_number=1, reference_asset_ids=['asset_frame4']))
+        self.local.check('usage_binding_mismatch', True, dict(film_segment_number=1, reference_asset_ids=['asset_frame4']))
         job['segments'][0], job['segments'][3] = job['segments'][3], job['segments'][0]
-        self.local.check('evidence_invalid', True)
+        self.local.check('usage_binding_mismatch', True)
         job['segments'][0], job['segments'][3] = job['segments'][3], job['segments'][0]
         observations['4'].update(in_use=False, visual_observation='听店员讲解')
         job.pop('material_root')

@@ -93,6 +93,7 @@ class HandoffTest(unittest.TestCase):
         self.assertEqual(self.journal.read_bytes(),journal)
         self.assertEqual(draft_sha256(json.loads(original)),draft)
         self.assertEqual(preflight_materials(self.data,self.job)['status'],'ready')
+        self.assertIsNone(preflight_materials(self.data,self.job)['usage_segment'])
         self.assertEqual(preflight_materials(self.data,self.job,dict(reference_asset_ids=['asset_demo']))['status'],'ready')
         self.assertTrue(preflight_materials(self.data,self.job,dict(reference_asset_ids=['asset_wrong']))['blocks_quote'])
         write(config,dict(refs,material_refs=[]))

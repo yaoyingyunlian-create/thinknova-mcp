@@ -1,6 +1,6 @@
 # 门店剧情短片出片规则（给客户 AI 用 · 详细版 · 2026-12-19）
 
-## 3.1.98 普通门店新稿 / Ordinary new store stories
+## 3.1.99 普通门店新稿 / Ordinary new store stories
 
 以下优先于旧例，包括普通两段式。已有任务按原回执续做；活动、音乐、实验、编号剧情不套用。
 These rules override examples, including two-part stories. Resume saved work as recorded. Exclude events, music, experiments and numbered stories.

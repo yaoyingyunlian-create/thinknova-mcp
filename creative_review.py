@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import hashlib
 import json
 from pathlib import Path
+import re
 import unicodedata
 
 from automation import atomic
@@ -264,7 +265,54 @@ def update_story_status(job_path, job, event):
         return True
 
 
-def review(job_path, job, version, report=None, delivered=False):
+def _continuing_entry(job_path, job, run_id, project, record, state):
+    """Exclude one proven delivery, never the whole run's comparison window."""
+    from film_writing import continuation
+    from quality91 import draft_sha256, sha256
+    work = job.get('film_run_id')
+    if (not isinstance(work, str) or not re.fullmatch('[0-9a-f]{32}', work)
+            or record['work_id'] != work or run_id not in (None, work)):
+        return None
+    rows = [r for r in state.get('history', []) if r.get('work_id') == work]
+    if len(rows) != 1 or any(rows[0].get(k) != v for k, v in record.items()):
+        return None
+    clean = continuation(job)
+    if not clean or state.get('story_project') != project:
+        return None
+    sidecar = job_path.with_name('.' + job_path.name + '.film-state.json')
+    if not sidecar.is_file() or json.loads(sidecar.read_text(encoding='utf-8')).get('run_id') != work:
+        return None
+    stories = [r for r in state.get('stories', []) if r.get('work_id') == work]
+    if len(stories) != 1:
+        return None
+    story, past = stories[0], rows[0]
+    digest = draft_sha256(clean)
+    first = job.get('segments', job.get('clips'))[0]
+    quote = first.get('generation_quote', {})
+    if (not isinstance(quote, dict) or quote.get('film_run_id', work) != work
+            or quote.get('project_key', project) != project
+            or quote.get('writing_draft_sha256', digest) != digest
+            or quote.get('film_segment_number', 1) != 1):
+        return None
+    if 'first_segment_review' in job:
+        from film_review_audit import check_first_segment
+        try:
+            check_first_segment(job, job_path.parent)
+        except (ValueError, OSError):
+            return None
+    # Legacy delivery rows have no digest. Require the signed-off story for this run.
+    if (story.get('status') not in ('finalized', 'generating', 'assembly_failed', 'delivered', 'published')
+            or story.get('record_sha256') != sha256({k:v for k,v in story.items() if k != 'record_sha256'})
+            or story.get('project_key') != project or story.get('draft_sha256') != digest
+            or story.get('story_receipt') != clean['story_receipt']
+            or clean['quality91_review'].get('draft_sha256') != digest
+            or past.get('project_key', project) != project or past.get('film_run_id', work) != work
+            or past.get('draft_sha256', digest) != digest):
+        return None
+    return past
+
+
+def review(job_path, job, version, report=None, delivered=False, *, run_id=None):
     project = job.get('project_key')
     if not project and job.get('writing_version') == '0.2':
         project = '__workspace_default__'
@@ -343,7 +391,9 @@ def review(job_path, job, version, report=None, delivered=False):
         from story95 import enabled
         advisory = enabled(job)
         archive = state.get('history', [])
-        history = _recent(archive, shop_day(job)) if advisory else archive[-7:]
+        own = _continuing_entry(job_path, job, run_id, project, record, state) if record and not delivered else None
+        candidates = [r for r in archive if r is not own] if own is not None else archive
+        history = _recent(candidates, shop_day(job)) if advisory else candidates[-7:]
         update_report = False
         if report is not None:
             if (not isinstance(report, dict) or report.get('fingerprint') != fingerprint
@@ -383,10 +433,8 @@ def review(job_path, job, version, report=None, delivered=False):
                 state.update(fingerprint=fingerprint, report=report)
                 update_report = True
         repeats = []
-        if record and record['work_id'] not in state.get('delivered_ids', []):
+        if record:
             for past in history:
-                if past['work_id'] == record['work_id']:
-                    continue
                 for field in ('locations', 'customer_type', 'opening_line'):
                     old, new = past[field], record[field]
                     if field == 'locations':

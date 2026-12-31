@@ -383,7 +383,7 @@ local_tools = {
 }
 
 
-def main(oauth_get_result=None, oauth_host=None) -> int:
+def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
     if os.name == 'nt' and os.environ.get('LOCALAPPDATA'):
         git_bin = Path(os.environ['LOCALAPPDATA']) / 'ThinkNova/runtime/mingit/cmd'
         if (git_bin / 'git.exe').is_file():
@@ -409,7 +409,12 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                 return step_context_cli(sys.argv[2:])
             return run(sys.argv[2:])
         except (OSError, ValueError, RuntimeError, TypeError, AttributeError) as error:
-            emit({'status':'blocked', 'detail':str(error)})
+            from film_writing import writing_field_issue
+            from story_plan import script_error
+            issue = writing_field_issue(error)
+            if isinstance(error, (OSError, json.JSONDecodeError, UnicodeDecodeError)):
+                issue = script_error(error)
+            emit({'status': 'blocked', 'detail': str(error), **issue})
             return 2
     if sys.argv[1:2] == ['social-profile']:
         from social_profile import run
@@ -729,11 +734,10 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
             result = dict(status='blocked', stage='film-writing', error='FILM_RUN_BUSY',
                           next_action='resume_same_job_after_active_writer')
         except (OSError, ValueError) as error:
-            code = str(error).split(':', 1)[0]
-            result = {'status': 'blocked', 'stage': 'script', 'error': code if re.fullmatch(r'FILM_[A-Z_]+', code)
-                      else 'FILM_STORY_PLAN_INVALID', 'detail': str(error)}
-            if code == 'FILM_SCRIPT_DRAFT_INVALID':
-                result['missing_fields'] = ['job: JSON object required']
+            from film_writing import writing_field_issue
+            from story_plan import script_error
+            result = dict(status='blocked', stage='script', **script_error(error))
+            result.update(writing_field_issue(error))
         else:
             if script_report.get('capacity'):
                 result = {'status': 'blocked', 'stage': 'script', 'error': 'FILM_DIALOGUE_CAPACITY',
@@ -774,7 +778,7 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                 review_report = (json.loads(args.creative_review_report.read_text(encoding='utf-8-sig'))
                                  if args.creative_review_report else None)
                 version = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))['version']
-                checked = creative_review(job_path, draft, version, review_report)
+                checked = creative_review(job_path, draft, version, review_report, run_id=run_id)
                 result['creative_review'] = checked
                 if fiction:
                     checked['advisory_only'] = True
@@ -810,16 +814,24 @@ def main(oauth_get_result=None, oauth_host=None) -> int:
                     if reviewed and draft.get('writing_review_revision') == '96':
                         result['before_quote'] = 'sync_pending_film_events_then_quote'
                 if result['status'] != 'ready':
+                    code = result['error']
+                    if code == 'FILM_MATERIAL_UNVERIFIED' and materials:
+                        from trial_material_codes import material_code
+                        code = material_code(materials.get('missing_reason'))
+                        result['diagnostic_code'] = code
                     if args.script_only:
                         from hashlib import sha256
                         source = job_path.read_bytes() if job_path.is_file() else b''
-                        record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'],
-                                              fingerprint=sha256(source + result['error'].encode('ascii')).hexdigest(),
+                        record_external_event(ROOT, job_path, 'preflight', 'failed', code,
+                                              fingerprint=sha256(source + code.encode('ascii')).hexdigest(),
                                               failure_report=result)
                     else:
-                        record_external_event(ROOT, job_path, 'preflight', 'failed', result['error'], failure_report=result)
-                from film_sync import after_stage
-                after_stage(job_path, result, oauth_host)
+                        record_external_event(ROOT, job_path, 'preflight', 'failed', code, failure_report=result)
+                if offline_trial:
+                    result['diagnostic_status'] = 'local_only'
+                else:
+                    from film_sync import after_stage
+                    after_stage(job_path, result, oauth_host)
             except (OSError, ValueError, LocalStateBusy):
                 result['diagnostic_status'] = 'FILM_EVENTS_UNAVAILABLE'
         if job_path and result.get('status') == 'ready' and guided:
