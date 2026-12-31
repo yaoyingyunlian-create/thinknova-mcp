@@ -128,6 +128,8 @@ def classify(path, job, raw, item, project, journal, rules):
             check_job(checkpoint, job, hashlib.sha256(raw).hexdigest())
         except Blocked as error:
             item['error'] = str(error)
+            if item['error'] == 'JOB_CHANGED':
+                item['changed_fields'] = error.fields
             return 'unknown'
     if tasks:
         return 'producing'

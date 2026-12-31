@@ -38,6 +38,50 @@ def blocked(code, **extra):
     return dict(status='blocked', error=code, next_action='review_same_asset_before_delivery', **extra)
 
 
+def original_video(result, job, task, asset=None):
+    """Only an authenticated successful result can identify the original video."""
+    if (result.get('task_id') != task or result.get('status') != 'succeeded'
+            or not re.fullmatch('[a-f0-9]{32}', job.get('film_run_id') or '')
+            or any(result.get(k, job[k]) != job[k] for k in ('project_key', 'film_run_id'))):
+        return None
+    videos = [v for v in result.get('assets', []) if v.get('type') == 'video'
+              and (asset is None or v.get('asset_id') == asset)]
+    if len(videos) != 1 or not re.fullmatch('asset_[A-Za-z0-9_]{1,58}', videos[0].get('asset_id') or ''):
+        return None
+    video = videos[0]
+    if any(video.get(k, expected) != expected for k, expected in (
+            ('task_id', task), ('project_key', job['project_key']), ('film_run_id', job['film_run_id']))):
+        return None
+    return video
+
+
+RETRY_LATER = ('MCP_PRIVACY_ENGINE_NOT_CONFIGURED', 'MCP_PRIVACY_REVIEW_BUSY')
+
+
+def retry_reason(value):
+    if isinstance(value, dict):
+        for k in ('code', 'reason_code', 'error_code', 'error'):
+            if value.get(k) in RETRY_LATER:
+                return value[k]
+    return None
+
+
+def review_missing(result, job, task, asset):
+    summary = result.get('privacy_review')
+    if summary is None:
+        return True
+    if not isinstance(summary, dict):
+        return False
+    report = video_report(result, task, asset)
+    if report and type(report.get('expires_at')) in (int, float) and report['expires_at'] <= time.time():
+        summary = report
+    elif summary.get('status') not in ('needs_review', 'missing', 'expired'):
+        return False
+    expected = dict(task_id=task, asset_id=asset, stage='video', project_key=job['project_key'],
+                    film_run_id=job['film_run_id'], requirements_sha256=digest(job['privacy_requirements']))
+    return all(summary.get(k, v) == v for k, v in expected.items())
+
+
 def video_report(result, task, asset):
     """Only select the authenticated result's own video, never a sibling's receipt."""
     if result.get('task_id') != task or result.get('status') != 'succeeded':

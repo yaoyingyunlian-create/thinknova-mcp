@@ -1,5 +1,8 @@
 # ThinkNova 3.1.99 | 运营测试专用 / Internal trial only
 
+第三轮：仅在副本测试长路径和原任务定位。自动复审须配套隔离服务；引擎缺失不是通过。不要用回执权限替换制作授权。取片链接失效只刷新原资产一次。
+Trial 3: test long paths and recovery on a copy only. Automatic privacy review requires the matching isolated service. A missing engine is not approval. Keep production and receipt credentials separate. Refresh a denied download once for the same asset only.
+
 不是正式更新。用独立目录解压，不覆盖客户机；复制测试项目和素材库，确认副本路径不指回生产目录。
 Do not install over a live workspace. Use a separate copy of the project and its media library.
 Only use trial99.py below. Do not run bootstrap, update, direct generation or publishing.

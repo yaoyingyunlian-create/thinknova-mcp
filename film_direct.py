@@ -40,6 +40,10 @@ class Production:
     def bind(self, cap, renew=False):
         cap = cap if cap is not None else 0
         with state_lock(self.key):
+            if (cap == 0 and self.key.name == 'production.bin'
+                    and (renew or (self.key.exists() and secure_state.load(self.key)['limit'] > 0))):
+                self.key = self.directory / 'readonly.bin'
+                return self.bind(0, renew=renew)
             if renew or not self.key.exists():
                 secure_state.save(self.key, dict(secret='mfp_' + secrets.token_hex(32), limit=cap))
             challenge = digest(secure_state.load(self.key)['secret'].encode('ascii'))
@@ -127,6 +131,34 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None, 
         return state
 
 
+def download_original(client, task, asset_id, url, path, *, image=False):
+    """Refresh a denied link once; a different asset is never a retry."""
+    def fetch(link):
+        if image:
+            download(link, path, task, image_id=asset_id)
+        else:
+            download(link, path, task_id=task)
+
+    try:
+        fetch(url)
+    except RuntimeError as exc:
+        if str(exc) != 'DELIVERY_HTTP_403':
+            raise
+        result = client.call('get_result', dict(task_id=task))
+        kind = 'image' if image else 'video'
+        matches = [a for a in result.get('assets', []) if a.get('asset_id') == asset_id and a.get('type') == kind]
+        if (result.get('task_id') != task or result.get('status') != 'succeeded' or len(matches) != 1
+                or result.get('project_key', client.project) != client.project):
+            raise RuntimeError('FILM_RESULT_MISMATCH') from None
+        fresh = matches[0].get('download_url')
+        if not fresh or fresh == url:
+            raise
+        from urllib.parse import urlsplit
+        if urlsplit(fresh).path != '/api/v1/assets/' + asset_id + '/media':
+            raise RuntimeError('FILM_RESULT_MISMATCH') from None
+        fetch(fresh)
+
+
 def collect(client, task, wait, folder):
     deadline = time.monotonic() + wait
     while True:
@@ -159,7 +191,7 @@ def collect(client, task, wait, folder):
                         task_id=task,asset_id=item['asset_id'],sha256=source_hash):
                     raise RuntimeError('FILM_EXISTING_SOURCE_UNVERIFIED')
             else:
-                download(asset['download_url'],path,task_id=task)
+                download_original(client, task, item['asset_id'], asset['download_url'], path)
                 source_hash = sha256(path)
                 atomic(receipt,dict(task_id=task,asset_id=item['asset_id'],sha256=source_hash))
         item['file'] = str(path)
@@ -210,7 +242,7 @@ def edit_job(path, job):
 
 
 def refresh_privacy(client, path):
-    """Backfill existing files from authenticated reads only. Never edit the reviewed draft."""
+    """Review only existing outputs; persist only receipts from authenticated get_result."""
     path = Path(path)
     if path.is_symlink():
         return 'FILM_EDIT_CONFLICT'
@@ -232,6 +264,7 @@ def refresh_privacy(client, path):
         if snapshot is not None and json.loads(snapshot.decode('utf-8-sig')) != saved:
             return 'FILM_EDIT_CONFLICT'
         changed = False
+        refreshed = {}
         for clip in saved['clips']:
             if not clip.get('file'):
                 continue
@@ -240,15 +273,41 @@ def refresh_privacy(client, path):
             if state['status'] == 'ready':
                 continue
             task = clip.get('task_id') or clip.get('task_no')
-            if not isinstance(task, str) or not re.fullmatch('task_[A-Za-z0-9_-]{1,59}', task):
+            if (not isinstance(task, str) or not re.fullmatch('task_[A-Za-z0-9_-]{1,59}', task)
+                    or (clip.get('task_no') and clip['task_no'] != task)):
                 return 'FILM_PRIVACY_SOURCE_TASKS_REQUIRED'
             if not client.key.exists():
                 return 'FILM_PRIVACY_AUTHENTICATED_RECHECK_REQUIRED'
-            result = client.call('get_result', dict(task_id=task))
-            videos = [v.get('asset_id') for v in result.get('assets', []) if v.get('type') == 'video']
-            asset = clip.get('asset_id') or (videos[0] if len(videos) == 1 else None)
-            if not asset or asset not in videos:
+            result = refreshed.get(task)
+            if result is None:
+                result = client.call('get_result', dict(task_id=task))
+            video = privacy91.original_video(result, saved, task, clip.get('asset_id'))
+            if not video:
                 return 'FILM_RESULT_MISMATCH'
+            asset = video['asset_id']
+            if privacy91.review_missing(result, saved, task, asset):
+                source = path.parent / clip['file']
+                if source.is_symlink() or not source.is_file():
+                    return 'FILM_PRIVACY_SOURCE_UNAVAILABLE'
+                from file_integrity import sha256
+                source_hash = sha256(source)
+                summary = result.get('privacy_review') or {}
+                if any(v.get('source_sha256', source_hash) != source_hash for v in (video, summary)):
+                    return 'FILM_PRIVACY_SOURCE_CHANGED'
+                # Never use the review response itself as delivery evidence.
+                review = client.call('review_film_privacy', dict(asset_id=asset, stage='video',
+                            project_key=client.project, film_run_id=saved['film_run_id'],
+                            privacy_requirements=saved['privacy_requirements'], source_sha256=source_hash))
+                issue = privacy91.retry_reason(review) or privacy91.retry_reason(review.get('privacy_review'))
+                if issue:
+                    return issue
+                result = client.call('get_result', dict(task_id=task))
+                if not privacy91.original_video(result, saved, task, asset):
+                    return 'FILM_RESULT_MISMATCH'
+            refreshed[task] = result
+            issue = privacy91.retry_reason(result.get('privacy_review'))
+            if issue:
+                return issue
             report = privacy91.video_report(result, task, asset)
             if not report:
                 return 'FILM_PRIVACY_REVIEW_REQUIRED'
@@ -264,11 +323,17 @@ def refresh_privacy(client, path):
                     return 'FILM_EDIT_CONFLICT'
                 atomic(edit, saved)
         return None
-    except (OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError):
+    except RuntimeError as exc:
+        if str(exc) == 'HTTP_401':
+            raise
+        if str(exc) in privacy91.RETRY_LATER:
+            return str(exc)
+        return 'FILM_PRIVACY_AUTHENTICATED_RECHECK_UNAVAILABLE'
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return 'FILM_PRIVACY_AUTHENTICATED_RECHECK_UNAVAILABLE'
 
 
-def attach(a, original, item):
+def attach(a, original, item, *, client=None):
     if not a.execute or item.get('type') != 'video':
         return item
     with state_lock(a.job), state_lock(a.job.with_name(a.job.stem + '.direct.json')):
@@ -306,6 +371,17 @@ def attach(a, original, item):
                     raise ValueError('FILM_EDIT_CONFLICT')
         atomic(edit,job)
     item = dict(item,edit_job=str(edit))
+    if client is not None and privacy and privacy.get('error') == 'FILM_PRIVACY_REVIEW_REQUIRED':
+        issue = refresh_privacy(client, edit)
+        if issue:
+            action = {'MCP_PRIVACY_ENGINE_NOT_CONFIGURED': 'retain_original_retry_privacy_after_engine_ready',
+                      'MCP_PRIVACY_REVIEW_BUSY': 'retry_privacy_next_run'}.get(issue, privacy['next_action'])
+            return dict(item, status='blocked', error=issue, next_action=action)
+        _, job = edit_job(a.job, json.loads(original.decode('utf-8-sig')))
+        clip = job['clips'][a.segment-1]
+        privacy = privacy91.validate(dict(job, clips=[clip]), media=True, base=a.job.parent, direct=True)
+        if privacy['status'] == 'ready':
+            item['privacy_review'] = clip['privacy_review']
     if privacy and privacy['status'] != 'ready':
         return dict(item, status='blocked', error=privacy['error'], next_action=privacy['next_action'])
     if all(c.get('file') for c in job['clips']):
@@ -363,7 +439,7 @@ def run(a, client):
         if prior and prior != getattr(a,"replace_task",None):
             if not re.fullmatch('task_[A-Za-z0-9_-]{1,59}',prior):
                 raise ValueError('FILM_TASK_INVALID')
-            return attach(a,original,collect(client,prior,a.wait,a.folder))
+            return attach(a,original,collect(client,prior,a.wait,a.folder),client=client)
         cmd = ['film-preflight',a.job,'--quote-segment',a.segment]
         if a.inputs:
             cmd.extend(['--quote-input',a.inputs])
@@ -442,7 +518,7 @@ def run(a, client):
     if not state.get('task_id'):
         return state
     item = collect(client,state['task_id'],a.wait,a.folder)
-    return attach(a,original,item) if a.job else item
+    return attach(a,original,item,client=client) if a.job else item
 
 
 def auto_bind(host, challenge):
@@ -508,7 +584,16 @@ def main(argv, host=None):
         except RuntimeError as exc:
             if str(exc)!='HTTP_401':
                 raise
-            result = client.bind(a.limit,renew=True)
+            if not a.limit and (client.directory / 'readonly.bin').exists():
+                client.key = client.directory / 'readonly.bin'
+                try:
+                    result = run(a,client)
+                except RuntimeError as retry:
+                    if str(retry) != 'HTTP_401':
+                        raise
+                    result = client.bind(0,renew=True)
+            else:
+                result = client.bind(a.limit,renew=True)
         if host is not None and result.get('status') == 'bind_via_current_oauth':
             auto_bind(host,result)
             result = run(a,client)

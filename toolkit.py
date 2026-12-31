@@ -409,7 +409,12 @@ def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
                 return step_context_cli(sys.argv[2:])
             return run(sys.argv[2:])
         except (OSError, ValueError, RuntimeError, TypeError, AttributeError) as error:
-            emit({'status':'blocked', 'detail':str(error)})
+            from film_writing import writing_field_issue
+            from story_plan import script_error
+            issue = writing_field_issue(error)
+            if isinstance(error, (OSError, json.JSONDecodeError, UnicodeDecodeError)):
+                issue = script_error(error)
+            emit({'status': 'blocked', 'detail': str(error), **issue})
             return 2
     if sys.argv[1:2] == ['social-profile']:
         from social_profile import run
@@ -420,7 +425,7 @@ def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
             return 2
     if sys.argv[1:2] == ['publication-receipt']:
         from browser_receipt import main as receipt_main
-        return receipt_main(sys.argv[2:])
+        return receipt_main(sys.argv[2:], host=oauth_host)
     if sys.argv[1:2] == ['enable-production']:
         from automation import assistant_schedule
         emit(assistant_schedule())
@@ -729,11 +734,10 @@ def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
             result = dict(status='blocked', stage='film-writing', error='FILM_RUN_BUSY',
                           next_action='resume_same_job_after_active_writer')
         except (OSError, ValueError) as error:
-            code = str(error).split(':', 1)[0]
-            result = {'status': 'blocked', 'stage': 'script', 'error': code if re.fullmatch(r'FILM_[A-Z_]+', code)
-                      else 'FILM_STORY_PLAN_INVALID', 'detail': str(error)}
-            if code == 'FILM_SCRIPT_DRAFT_INVALID':
-                result['missing_fields'] = ['job: JSON object required']
+            from film_writing import writing_field_issue
+            from story_plan import script_error
+            result = dict(status='blocked', stage='script', **script_error(error))
+            result.update(writing_field_issue(error))
         else:
             if script_report.get('capacity'):
                 result = {'status': 'blocked', 'stage': 'script', 'error': 'FILM_DIALOGUE_CAPACITY',

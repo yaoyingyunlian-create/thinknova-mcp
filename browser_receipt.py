@@ -136,6 +136,9 @@ def report(path, value):
     data['platforms'] = {}
     for name, row in value['platforms'].items():
         result = {key: row[key] for key in row.keys() & (FIELDS | {'target_account', 'quality'})}
+        if isinstance(result.get('quality'), dict):
+            result['quality'] = {k: result['quality'][k] for k in ('version', 'speech_status', 'warning_codes')
+                                 if k in result['quality']}
         reason = result.get('failure_reason')
         if reason and not re.fullmatch(r'[A-Z0-9_]{2,64}', reason):
             result['failure_reason'] = row['status'].upper()
@@ -158,18 +161,109 @@ def acknowledge(path, revision, receipt_id):
 def pending(workspace):
     items = []
     for path in sorted((workspace / '.thinknova-publication').glob('*/*.json')):
-        if not re.fullmatch(r'[a-f0-9]{64}', path.stem):
+        if path.is_symlink() or not path.resolve().is_relative_to(workspace.resolve()) or not re.fullmatch(r'[a-f0-9]{64}', path.stem):
             continue
         try:
             entry = report(path, read(path))
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
         if entry['sync'] == 'queued':
             items.append({key: entry[key] for key in ('receipt', 'upload_report')})
     return items
 
 
-def main(argv=None):
+def _accepted(response, revision):
+    if not isinstance(response, dict) or response.get('isError'):
+        return None
+    data = response.get('structuredContent', response)
+    if (isinstance(data, dict) and data.get('accepted') is True
+            and type(data.get('revision')) is int and revision <= data['revision'] <= 100000
+            and isinstance(data.get('receipt_id'), str) and re.fullmatch('[a-f0-9]{64}', data['receipt_id'])):
+        return data['receipt_id']
+
+
+def _direct(payload, host, bindings):
+    from film_direct import Production, auto_bind
+    client = Production(payload['data']['project_key'])
+    if client.key.exists():
+        try:
+            return client.call('report_film_publication', payload)
+        except RuntimeError as exc:
+            if str(exc) != 'HTTP_401':
+                raise
+    # A fallback challenge must never rotate or lower an existing production budget.
+    client.key = client.directory/'receipt.bin'
+    with state_lock(client.directory/'receipt-bind'):
+        if client.key.exists():
+            try:
+                return client.call('report_film_publication', payload)
+            except RuntimeError as exc:
+                if str(exc) != 'HTTP_401':
+                    raise
+        challenge = client.bind(0, renew=True)
+        if host is None:
+            if bindings is not None:
+                bindings[client.project] = challenge
+            return None
+        auto_bind(host, challenge)
+        return client.call('report_film_publication', payload)
+
+
+def sync_receipt(path, host=None, project=None, bindings=None):
+    # Serialize senders, but allow record() to advance the revision during I/O.
+    path = Path(path)
+    root = Path.cwd().resolve()
+    if (not (root/'.thinknova-toolkit.json').is_file() or path.is_symlink()
+            or not path.resolve().is_relative_to(root) or ack_path(path).is_symlink()):
+        return 'queued'
+    try:
+        with state_lock(path.with_suffix('.sending'), timeout=0.2):
+            value = read(path)
+            if project is not None and value['project_key'] != project:
+                return 'queued'
+            if bindings is not None and value["project_key"] in bindings:
+                return "queued"
+            revision = value['revision']
+            if type(revision) is not int or not 1 <= revision <= 100000:
+                return 'queued'
+            if acknowledged_revision(path) >= revision:
+                return 'synced'
+            payload = report(path, value)['upload_report']
+            receipt_id = None
+            if host is not None:
+                try:
+                    # The adapter may mutate or stringify nested arguments.
+                    response = host.call('report_film_publication', json.loads(json.dumps(payload)))
+                    receipt_id = _accepted(response, revision)
+                except Exception:
+                    pass
+            channel = 'native'
+            if not receipt_id:
+                channel = 'direct'
+                receipt_id = _accepted(_direct(payload, host, bindings), revision)
+            if not receipt_id:
+                return 'queued'
+            # A higher server revision never acknowledges a concurrent local edit.
+            if acknowledged_revision(path) and read(ack_path(path))['receipt_id'] != receipt_id:
+                return 'queued'
+            acknowledge(path, revision, receipt_id)
+            return channel
+    except Exception:
+        # Never expose transport errors, drop pending evidence or trigger another post.
+        return 'queued'
+
+
+def drain(workspace, host=None, project=None):
+    if Path(workspace).resolve() != Path.cwd().resolve():
+        return
+    bindings = {}
+    for entry in pending(workspace):
+        if project is None or entry['upload_report']['data']['project_key'] == project:
+            sync_receipt(entry['receipt'], host, project, bindings)
+    return list(bindings.values())
+
+
+def main(argv=None, host=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
     start = commands.add_parser('init')
@@ -191,7 +285,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.action == 'pending':
-            print(json.dumps({'pending': pending(args.workspace)}, ensure_ascii=False))
+            bindings = drain(args.workspace, host)
+            result = {'pending': pending(args.workspace)}
+            if bindings:
+                result['receipt_bindings'] = bindings
+            print(json.dumps(result, ensure_ascii=False))
             return 0
         if args.action == 'ack':
             print(json.dumps(acknowledge(args.receipt, args.revision, args.receipt_id), ensure_ascii=False))
@@ -204,7 +302,18 @@ def main(argv=None):
             value = read(args.receipt)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(2, f'Could not record receipt: {exc}\n')
-    print(json.dumps(report(args.receipt, value), ensure_ascii=False))
+    if args.action in ('record', 'sync'):
+        bindings = {}
+        channel = sync_receipt(args.receipt, host, bindings=bindings)
+        result = report(args.receipt, read(args.receipt))
+        result['transport'] = channel
+        if bindings:
+            result['receipt_bindings'] = list(bindings.values())
+        if result['sync'] == 'synced':
+            result.pop('upload_report', None)
+    else:
+        result = report(args.receipt, value)
+    print(json.dumps(result, ensure_ascii=False))
     return 0
 
 

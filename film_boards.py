@@ -485,7 +485,7 @@ def prepare(client,path,cap=None,execute=False,*,guard=None,patrol_caps=None,pat
                 if dest.is_symlink():
                     raise ValueError('FILM_BOARD_CONFLICT')
                 if not dest.exists():
-                    direct.download(url,dest,prior,image_id=value)
+                    direct.download_original(client, prior, value, url, dest, image=True)
                 elif sha256(dest)!=existing.get('sha256'):
                     raise ValueError('FILM_BOARD_FILE_CHANGED')
                 ledger[label]['sha256'] = sha256(dest)

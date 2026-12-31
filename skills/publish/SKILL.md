@@ -29,6 +29,10 @@ For 91, read unchanged attachment 3 and the explicit latest overrides. Prepare s
 When privacy restrictions apply, use the current authenticated OAuth get_result to re-read source-task privacy_review.status and scope. Offline binding is not authenticated receipt verification or an every-frame guarantee. Missing authenticated evidence remains pending manual; no paid review is called here.
 
 - 按各目标平台已生效的规则写独立标题、正文、关键词或标签，核对作品版本、目标账号、已确认时段及已有审核要求。开头直接说观众会关心的事，正文用已核实的事实。小红书可先选题，再写标题、配图和正文，使用该平台适用的行动指引。
+- 每个平台有结果后用工作区入口运行 `python .thinknova-run.py publication-receipt record RECEIPT PLATFORM EVENT_JSON`。先落盘，再自动同步。已注入连接器时优先原生上报，失败或缺确认自动走当前项目 OAuth 直连。sync=synced 即结束，禁止再报。每次巡检运行 `python .thinknova-run.py publication-receipt pending .`，自动补传后仅返回未确认项。若返回 receipt_bindings，助理用已有项目 OAuth 逐项调用 bind_film_production，原样传 arguments，确认项目匹配、production_bound=true 且 max_credits=0 后重试 pending 一次。无需客户复制密钥或确认。断网时保留队列。只传元数据，失败不重发作品。
+
+Run publication-receipt record RECEIPT PLATFORM EVENT_JSON via the workspace launcher after each platform result. The toolkit persists first, tries the injected native connector when available and falls back to project OAuth direct sync on failure or missing confirmation. Never resend synced receipts. Run publication-receipt pending . during patrol to flush outstanding revisions. For receipt_bindings use the existing project OAuth connection to call bind_film_production with each arguments object unchanged. Check production_bound=true, matching project and max_credits=0, then retry pending once. Keep offline receipts queued. Metadata only. Never re-upload a post or request credentials.
+
 - 发布由客户 AI 助理用 Ego Lite 核对账号并执行。工具包提供交接和回执入口，使用 README 中的 `publication-handoff` 与 `publication-receipt`。单个平台掉登录只影响该平台。提交不明先核对平台作品，确认未发且仍在已授权时段内才允许重试。
 - 逐平台记录作品链接或作品 ID 和时间。只经现有 MCP OAuth 补传回执元数据，无需设备配对。排期复用客户 AI 助理的原生任务。
 

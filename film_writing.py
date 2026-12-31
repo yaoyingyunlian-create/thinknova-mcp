@@ -149,6 +149,52 @@ def items(value, field):
     return value
 
 
+def writing_field_issue(error):
+    code, _, field = str(error).partition(': ')
+    if code != 'WRITING_FIELD_REQUIRED' or not field:
+        return {}
+    return dict(error=code, missing_fields=[field],
+                next_action='verify_same_project_sources_fill_missing_fields_then_retry_same_step',
+                creates_task=False, reserves_credits=False)
+
+
+def recover_verified_fields(job, step):
+    # Only direct aliases and exact confirmed-fact references in this draft.
+    project = job.get('project_key')
+    shop = job.get('shop_profile')
+    if step == 1 and shop is None:
+        shop = {}
+    if (not isinstance(project, str) or not project.strip() or not isinstance(shop, dict)
+            or shop.get('project_key', project) != project):
+        return
+
+    def fill(target, key, *values):
+        current = target.get(key)
+        if current is not None and (not isinstance(current, str) or current.strip()):
+            return
+        candidates = {v for v in values if isinstance(v, str) and v.strip()}
+        if len(candidates) == 1:
+            target[key] = candidates.pop()
+
+    if step == 1:
+        fill(shop, 'name', job.get('shop_name'))
+        fill(shop, 'featured_service', job.get('featured_service'), shop.get('products'))
+        if shop:
+            job['shop_profile'] = shop
+    elif step == 2 and isinstance(job.get('knowledge_cards'), list):
+        confirmed = shop.get('confirmed_facts')
+        for card in job['knowledge_cards']:
+            if not isinstance(card, dict) or card.get('project_key', project) != project:
+                continue
+            ref = card.get('fact_reference')
+            if not isinstance(ref, dict) or ref.get('project_key', project) != project:
+                continue
+            group, index = ref.get('group'), ref.get('index')
+            facts = confirmed.get(group) if isinstance(confirmed, dict) and isinstance(group, str) else None
+            if isinstance(facts, list) and type(index) is int and 0 <= index < len(facts):
+                fill(card, 'fact', facts[index])
+
+
 def material(job, step):
     fields = (
         ('writing_sources', 'project_key', 'shop_profile', 'speech_language'),
@@ -350,11 +396,13 @@ def prepare(path, *, advice=None):
         except ReviewRequired as exc:
             return dict(state, **exc.result)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            return dict(state, status='writing', stage='film-writing', step=step,
+            pending = dict(state, status='writing', stage='film-writing', step=step,
                         error='WRITING_STEP_REQUIRED', detail=str(exc),
                         next_action='complete_current_step_from_local_sources_then_repeat_preflight',
                         resume=['python', '.thinknova-run.py', 'film-preflight', str(path), '--script-only'],
                         creates_task=False, reserves_credits=False)
+            pending.update(writing_field_issue(exc))
+            return pending
     return None
 
 
@@ -515,6 +563,48 @@ def fiction_guidance(path):
                 reviews_advisory_only=True, creates_task=False, reserves_credits=False)
 
 
+def _new_frame_editable(path, job):
+    from draft_recovery97 import editable, recoverable
+    from film_materials import _preview_node
+    try:
+        path = path.absolute()
+        state = path.with_name('.' + path.name + '.film-state.json')
+        handoff = path.with_name('.' + path.name + '.film-handoff.json')
+        if (not _preview_node(path) or not _preview_node(state) or _preview_node(handoff)
+                or not _preview_node(path.with_name('.' + path.name + '.rule-check.json'))
+                or not ordinary(job) or not job.get('project_key') or job.get('writing_steps')
+                or not isinstance(job.get('segments'), list) or not job['segments'] or job.get('clips')):
+            return False
+        journal = read(state)
+        if not editable(job, journal) or not recoverable(path, job):
+            return False
+        if not isinstance(journal.get('events'), list) or any(
+                event.get('stage') not in ('preflight', 'writing', 'rule_check')
+                for event in journal['events']):
+            return False
+        conflicts = ('task_id', 'task_no', 'quote_id', 'generation_quote', 'quote', 'quote_fingerprint',
+                     'privacy_receipt_id', 'privacy_review', 'receipt_id', 'client_request_id',
+                     'generation_task_no', 'asset_id', 'first_frame_asset_id', 'continuity_asset_id',
+                     'reference_boards', 'story_receipt', 'quality91_review', 'writing_rebind97',
+                     'draft_status', 'handoff', 'payment_id', 'credit_status', 'quoted_credits',
+                     'quote_request', 'quote_receipt', 'quote_token', 'generation_receipt', 'task_ids',
+                     'task', 'tasks', 'order_id', 'payment_status', 'receipt', 'reviewed_materials')
+        for row in (job, *job['segments'], journal, *journal['events']):
+            if (any(k in row for k in conflicts)
+                    or any(row.get(k) for k in ('material_refs', 'reference_asset_ids', 'reference_roles',
+                           'paid', 'charged_credits', 'frozen_credits', 'paid_credits', 'writing_rejected_drafts',
+                           'paused', 'automation_paused', 'writing_stopped', 'boards_prepared',
+                           'customer_specified', 'specified_asset_id', 'specified_material', 'locked',
+                           'owner_specified', 'pinned', 'user_specified', 'specified'))
+                    or row.get('allow_replacement', True) is not True
+                    or row.get('film_run_id', job['film_run_id']) != job['film_run_id']
+                    or row.get('project_key', job['project_key']) != job['project_key']):
+                return False
+        return True
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, RuntimeError):
+        return False
+
+
 def advance(path, requested, *, _probe=False):
     # Later steps can diagnose independent errors but cannot advance past a gap.
     if _probe and requested not in (3, 4, 5):
@@ -527,6 +617,14 @@ def advance(path, requested, *, _probe=False):
                     'new_quote_allowed':False, 'creates_task':False, 'reserves_credits':False}
         if ordinary_fiction(job):
             return fiction_guidance(path)
+        selecting = requested == 1 and 'material_input' in job
+        if selecting:
+            from draft_recovery97 import backup
+            from film_materials import select_new_frame
+            original = read(path)
+            if original != job or not _new_frame_editable(path, original):
+                return dict(status='blocked', next_action='verify_original_material_binding',
+                            replacement_applied=False)
         if job.get('quality_policy_revision', '91') not in ('91', '90', 90, 91, EXP_QUALITY):
             raise ValueError('Existing versioned jobs keep their original workflow.')
         if route(job) == 'customer_directed':
@@ -539,7 +637,7 @@ def advance(path, requested, *, _probe=False):
         initialize_policy(job)
         current = job.get('writing_policy_revision') == '92'
         if current and (requested or job.get('writing_version') or job.get('film_run_id')):
-            bind_snapshot(path, job, allow_rebind=not _probe and ordinary(job))
+            bind_snapshot(path, job, allow_rebind=not selecting and not _probe and ordinary(job))
         rules = writing_rules(job)
         n = completed(job)
         if n == 5 and requested == 6 and not _probe and story95.enabled(job) and ordinary(job):
@@ -564,6 +662,8 @@ def advance(path, requested, *, _probe=False):
             past = [r for r in past if r.get('work_id') != job.get('film_run_id')]
         previous = past[-1] if past else {}
         music = form(job) == 'music_brand'
+        if requested in (1, 2):
+            recover_verified_fields(job, requested)
         event = form(job) == 'event_promo' or (job.get('shop_profile') or {}).get('category') == 'event_promo'
         if requested == 1:
             require_experiment_rules(job)
@@ -771,6 +871,16 @@ def advance(path, requested, *, _probe=False):
                                                review=sha256(job['quality91_review']), run_id=job['film_run_id'])
         if _probe:
             return
+        if selecting:
+            import sqlite3
+            try:
+                job = select_new_frame(job, path)
+            except (ValueError, KeyError, TypeError, AttributeError, RuntimeError, OSError, sqlite3.Error):
+                return dict(status='blocked', next_action='review_material_candidates',
+                            replacement_applied=False, blocks_quote=True)
+            if not _new_frame_editable(path, original) or read(path) != original:
+                raise ValueError('WRITING_INPUT_CHANGED')
+            backup(path, original)
         job['writing_steps'] = job.get('writing_steps', [])[:n] + [sha256(material(job, requested))]
         checkpoint = path.with_name('.'+path.name+'.film-handoff.json')
         if (requested in (5,6) and checkpoint.is_file() and read(checkpoint).get('boards_prepared')
@@ -781,6 +891,8 @@ def advance(path, requested, *, _probe=False):
         else:
             atomic(path, job)
         result = guidance(job, requested, rules, path)
+        if selecting:
+            result.update(replacement_applied=True, selected_asset_id=job['material_refs'][0]['asset_id'])
         if requested == 6 and writing96(job):
             from quality91 import checks, required_checks
             entries = job['quality91_review']['checks']
@@ -976,6 +1088,10 @@ def batch_check(path):
             message = str(exc)
             cause = message.partition(':')[0]
             group = groups.setdefault(cause, dict(cause=cause, steps=[], details=[]))
+            issue = writing_field_issue(exc)
+            if issue:
+                group['next_action'] = issue['next_action']
+                group.setdefault('missing_fields', []).extend(issue['missing_fields'])
             group['steps'].append(step)
             if message not in group['details']:
                 group['details'].append(message)

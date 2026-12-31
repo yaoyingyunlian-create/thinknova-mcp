@@ -223,7 +223,7 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_
         if result.get('type') != 'video':
             return 'wait_original'
         args = SimpleNamespace(execute=True,job=path,segment=n,replace_task=replaces)
-        attached = direct.attach(args,raw,result)
+        attached = direct.attach(args,raw,result,client=client)
         if attached.get('status')=='blocked':
             return attached.get('error') or 'verify_original'
         if 'film' in attached:
@@ -280,6 +280,11 @@ def next_step(action):
         'FILM_QUALITY_REVIEW_REQUIRED': 'review_original_draft',
         'FILM_QUALITY_REVIEW_FAILED': 'check_remaining_revision',
         'FILM_PRIVACY_REVIEW_REQUIRED': 'verify_privacy_evidence',
+        'MCP_PRIVACY_ENGINE_NOT_CONFIGURED': 'retain_original_retry_privacy_after_engine_ready',
+        'MCP_PRIVACY_REVIEW_BUSY': 'retry_privacy_next_run',
+        'DELIVERY_HTTP_403': 'refresh_original_asset_access',
+        'WRITING_FIELD_REQUIRED': 'resume_missing_field_from_verified_facts',
+        'FILM_PREVIEW_UNREADABLE': 'rebuild_preview_from_verified_source',
         'FILM_PRIVACY_TASK_UNBOUND': 'check_original_request_before_quote',
         'FILM_CREATIVE_REPEAT': 'compare_prior_work_ids',
         'JOB_CHANGED': 'compare_handoff',
@@ -383,11 +388,29 @@ def main(argv,host=None):
                     sync = report(client,path,action)
         except Exception:
             sync = 'unconfirmed'
-        results.append(dict(run_id=run,day=str(day) if day else None,action=action,
-                            next_action=next_step(action),report=sync))
+        row = dict(run_id=run,day=str(day) if day else None,action=action,
+                   next_action=next_step(action),report=sync)
+        if action == 'JOB_CHANGED':
+            row.update(changed_fields=item.get('changed_fields', []), allow_create=False,
+                       resume=['film-resume', item['job'], '--project-key', client.project, '--run-id', run])
+        if action in ('FILM_QUALITY_REVIEW_REQUIRED', 'recheck_original_draft_once'):
+            from film_writing import review_steps
+            try:
+                row['review'] = review_steps(path, read(path)[0])
+            except (TypeError, OSError, ValueError, AttributeError, KeyError, RuntimeError):
+                row.update(next_action='verify_original_run', allow_create=False)
+        results.append(row)
     # A blocked previous day must not consume today's independently approved slot.
     action = ('verify_daily_slot' if undated or today_runs else 'check_independent_daily_slot')
-    print(json.dumps(dict(project_key=client.project,results=results,today_runs=sorted(today_runs),
-                          next_action=action,allow_charge=False,
-                          new_work_requires_separate_approval=True),ensure_ascii=False))
+    output = dict(project_key=client.project,results=results,today_runs=sorted(today_runs),
+                  next_action=action,allow_charge=False,new_work_requires_separate_approval=True)
+    # Receipt synchronization must never interrupt recovery or publish a second time.
+    from browser_receipt import drain
+    try:
+        bindings = drain(root, host, client.project)
+        if bindings:
+            output['receipt_bindings'] = bindings
+    except (OSError, RuntimeError, ValueError):
+        output['receipt_sync'] = 'queued'
+    print(json.dumps(output,ensure_ascii=False))
     return 0
