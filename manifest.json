@@ -1,7 +1,7 @@
 {
   "version": "thinknova-automation-toolkit-v3.1.98",
   "text_line_endings": "lf",
-  "revision": "bc3f5db4b4d042a6694f4d09d9f1ce151e2b154b80537b880c77c2e383019cce",
+  "revision": "d82fb6f8e30b44a30219c937adf496069197e30a81f4585228ab2c8e777e63d3",
   "files": [
     {
       "path": ".gitignore",
@@ -9,7 +9,7 @@
     },
     {
       "path": "AGENTS.md",
-      "sha256": "a5ead2e107f7e75c5d7570456a8b779c2bfc1e891270613fdc12b48d77b97f74"
+      "sha256": "bf5b34178d3cff46561e38ae06b272782311ec620df3ae487385b398a672abc2"
     },
     {
       "path": "AUTOMATION.md",
@@ -109,7 +109,7 @@
     },
     {
       "path": "film_budget_plan.py",
-      "sha256": "8f9d024e2e632a40610ac14dcb686dd7679bf660b86306f2653e2ee8c25d9b7d"
+      "sha256": "5589b15c87127425713bcf6095acaf0ab5b6ebf6e81b2b3c288f6c4c1810d1e7"
     },
     {
       "path": "film_cost.py",
@@ -117,7 +117,7 @@
     },
     {
       "path": "film_direct.py",
-      "sha256": "0db4926e07af617cc14281a6ba195af8d74409a1a4d34567b8d10aac31a54cf9"
+      "sha256": "99d9887463d662e1c14d948ad60dcecfd05bddfbdcbb9b472d5ac98eba27c2bc"
     },
     {
       "path": "film_events.py",
@@ -157,7 +157,7 @@
     },
     {
       "path": "film_recover.py",
-      "sha256": "d132ed76f34eacfeaa0d62539513544db7fe196a34e7db4c86295fa27c70271c"
+      "sha256": "b33f763ccd1a30bb11f474124fdc56a18d1a528c10ae897077a2045963c016b2"
     },
     {
       "path": "film_recovery.py",
@@ -729,7 +729,7 @@
     },
     {
       "path": "test_film_direct.py",
-      "sha256": "b55c30230072fa1a3d0f5f805ded1144d0ddfe9383efe804478f7c97dc67ca3a"
+      "sha256": "5300784a356777d6933fe8f3ccd3773d6943bff18aca5e90eb1f4c76d7c1b287"
     },
     {
       "path": "test_film_events.py",

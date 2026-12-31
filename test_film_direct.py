@@ -31,6 +31,29 @@ class DirectTests(unittest.TestCase):
         self.assertEqual(generate(self.client,self.request,60,True,before_video=gate)['task_id'], self.task['task_id'])
         gate.assert_called_once()
 
+    def test_daily_usage_does_not_override_account_cap(self):
+        def row(s,r=0):
+            return dict(settled_credits=s,reserved_credits=r,used_or_reserved=s+r)
+        usage = dict(status='ready', project_key='shop', account=row(286,4),
+                     current_project=row(216), other_projects=row(70), unattributed=row(0,4))
+        self.quote.update(daily_used_or_reserved=290,daily_limit=300,daily_usage=usage)
+        self.client.call.return_value = self.quote
+        result = generate(self.client,self.request,None,False)
+        self.assertEqual(result['daily_usage'],usage)
+        with self.assertRaisesRegex(RuntimeError, 'FILM_BUDGET_INSUFFICIENT'):
+            generate(self.client,self.request,60,True)
+        self.assertTrue(all(c.args[0]=='get_balance' for c in self.client.call.call_args_list))
+
+    def test_old_or_mismatched_usage_is_unknown(self):
+        from film_direct import project_usage
+        self.assertEqual(project_usage(self.quote,'shop')['status'],'unavailable')
+        self.quote.update(daily_usage=dict(project_key='other',status='ready'))
+        self.assertEqual(project_usage(self.quote,'shop'),dict(status='unavailable',project_key='shop'))
+        row = dict(settled_credits=100,reserved_credits=0,used_or_reserved=100)
+        self.quote.update(daily_usage=dict(project_key='shop',status='ready',account=row,current_project=row,
+                                           other_projects=row,unattributed=row))
+        self.assertEqual(project_usage(self.quote,'shop')['status'],'unreconciled')
+
     def test_quote_only(self):
         self.client.call.return_value = self.quote
         self.assertFalse(generate(self.client,self.request,None,False)['creates_task'])
@@ -128,6 +151,8 @@ class DirectTests(unittest.TestCase):
             def response(req,timeout):
                 calls.append(json.loads(req.data)['name'])
                 self.assertEqual(req.full_url.split('/')[-1],'film-production')
+                if json.loads(req.data)['name'] == 'get_balance':
+                    self.assertEqual(json.loads(req.data)['arguments']['project_key'],'shop')
                 from film_direct import digest
                 self.assertEqual(digest(req.get_header('Authorization')[7:].encode()),
                                  binding['arguments']['production_challenge'])

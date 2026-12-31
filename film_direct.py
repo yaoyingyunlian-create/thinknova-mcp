@@ -46,6 +46,10 @@ class Production:
                     arguments=dict(project_key=self.project, production_challenge=challenge, max_credits=cap))
 
     def call(self, name, args):
+        if name == 'get_balance':
+            if args.get('project_key', self.project) != self.project:
+                raise ValueError('FILM_PROJECT_MISMATCH')
+            args = dict(args, project_key=self.project)
         with state_lock(self.key):
             secret = secure_state.load(self.key)['secret']
         req = urllib.request.Request(BASE + '/mcp/film-production',
@@ -62,7 +66,35 @@ class Production:
         if not isinstance(data, dict) or body.get('isError'):
             code = data.get('reason_code') if isinstance(data, dict) else ''
             raise RuntimeError(code if re.fullmatch('[A-Z0-9_]{1,80}', str(code or '')) else 'FILM_TOOL_FAILED')
+        if name == 'get_balance':
+            data['daily_usage'] = project_usage(data, self.project)
         return data
+
+
+def project_usage(balance, project):
+    """Never label account-wide deltas as project spend, even with an older server."""
+    usage = balance.get('daily_usage')
+    unknown = dict(status='unavailable', project_key=project)
+    if not isinstance(usage, dict) or usage.get('project_key') != project:
+        return unknown
+    if usage.get('status') != 'ready':
+        if usage.get('status') == 'unreconciled':
+            unknown['status'] = 'unreconciled'
+        return unknown
+    groups = ('current_project', 'other_projects', 'unattributed')
+    for key in ('account', *groups):
+        row = usage.get(key)
+        if not isinstance(row, dict) or any(type(row.get(k)) is not int or row[k] < 0
+                for k in ('settled_credits', 'reserved_credits', 'used_or_reserved')):
+            return unknown
+        if row['settled_credits'] + row['reserved_credits'] != row['used_or_reserved']:
+            return unknown
+    if (type(balance.get('daily_used_or_reserved')) is not int
+            or usage['account']['used_or_reserved'] != balance['daily_used_or_reserved']
+            or any(sum(usage[g][k] for g in groups) != usage['account'][k]
+                   for k in ('settled_credits', 'reserved_credits'))):
+        return dict(status='unreconciled', project_key=project)
+    return usage
 
 
 def generate(client, request, cap, execute, guided=False, *, before_image=None, before_video=None, spend_guard=None):
@@ -95,7 +127,8 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None, 
                 or (quote.get('specification') or {}).get('ratio',args['ratio'])!=args['ratio']):
             raise ValueError('FILM_BOARD_QUOTE_CHANGED')
         if not execute:
-            return dict(status='quoted',estimated_credits=cost,creates_task=False,reserves_credits=False)
+            return dict(status='quoted',estimated_credits=cost,creates_task=False,reserves_credits=False,
+                        daily_usage=project_usage(balance, client.project))
         if cap is None or cap < cost or cost > balance['available_credits'] or (
                 balance['daily_used_or_reserved'] + cost > balance['daily_limit']):
             raise RuntimeError('FILM_BUDGET_INSUFFICIENT')

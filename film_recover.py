@@ -260,5 +260,11 @@ def main(argv,host=None):
         output['film_sync'] = health
     if bindings:
         output['receipt_bindings'] = bindings
+    # A read-only account snapshot after patrol, independent of recovery and posting.
+    if client.key.exists():
+        try:
+            output['daily_usage'] = direct.project_usage(client.call('get_balance', {}), client.project)
+        except (RuntimeError, OSError, ValueError, TypeError, AttributeError, KeyError):
+            output['daily_usage'] = dict(status='unavailable', project_key=client.project)
     print(json.dumps(output,ensure_ascii=False))
     return 0

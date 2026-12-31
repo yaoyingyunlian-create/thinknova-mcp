@@ -20,7 +20,7 @@ def amount(n):
 
 def rates(client, specs):
     if not specs:
-        return {}
+        return {}, None
     keys = list(specs)
     response = client.call('get_balance',dict(film_estimate=[specs[k] for k in keys]))
     report = response.get('film_estimate') or {}
@@ -30,7 +30,7 @@ def rates(client, specs):
             or len(items)!=len(keys) or any(not isinstance(v,dict) or v.get('spec')!=specs[k]
                                            for k,v in zip(keys,items))):
         raise ValueError('FILM_ESTIMATE_UNAVAILABLE')
-    return {k:amount(v.get('estimated_credits')) for k,v in zip(keys,items)}
+    return {k:amount(v.get('estimated_credits')) for k,v in zip(keys,items)}, direct.project_usage(response, client.project)
 
 
 def plan(client,path,job,ledger,tasks):
@@ -84,8 +84,8 @@ def plan(client,path,job,ledger,tasks):
             pending[slot] = slot
         else:
             used[slot] = amount(clip.get('charged_credits'))
-    prices = rates(client,specs)
-    return used,{slot:prices[key] for slot,key in pending.items()}
+    prices, usage = rates(client,specs)
+    return used,{slot:prices[key] for slot,key in pending.items()},usage
 
 
 def summary(used,pending):
@@ -155,12 +155,13 @@ def advance(a,client,path,run):
                 or not job.get('writing_policy_digest') or rules.get('writing_policy_digest')!=job['writing_policy_digest']):
             raise ValueError('FILM_RECOVERY_MISMATCH')
         ledger = boards.read(file) if file.exists() else {}
-        used,pending = plan(client,path,job,ledger,tasks)
+        used,pending,usage = plan(client,path,job,ledger,tasks)
         if initial is None:
             initial = sum(used.values())
         report = summary(used,pending)
         if not a.execute:
-            return dict(status='estimated',cost_plan=report,creates_task=False,reserves_credits=False)
+            return dict(status='estimated',cost_plan=report,creates_task=False,reserves_credits=False,
+                        daily_usage=usage or dict(status='not_queried', project_key=client.project))
         if any(job.get(k) for k in ('paused','automation_paused','writing_stopped')) or job.get('draft_status')=='stopped':
             return dict(status='paused',cost_plan=report)
 
