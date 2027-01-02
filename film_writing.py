@@ -12,7 +12,7 @@ from cli_output95 import emit
 from creative_review import normalize, story_gate
 import story95
 from quality_policy import ordinary_fiction
-from draft_recovery97 import rebind, retry_state
+from draft_recovery97 import local_policy, rebind, retry_state
 from local_state import state_lock
 from quality91 import check_structure, form, preflight, sha256, writing93, writing94, writing96
 from quality_policy import EXP_QUALITY, experimental_store, require_experiment_rules
@@ -444,25 +444,13 @@ def bind_snapshot(path, job, *, allow_rebind=False):
     if job.get('film_run_id') and not path.with_name('.' + path.name + '.film-state.json').is_file():
         raise ValueError('WRITING_POLICY_RUN_CHANGED')
     run_id = film_run_id(path)
-    key = job.get('project_key') or 'default'
-    if job.get('film_run_id', run_id) != run_id:
+    journal = read(path.with_name('.' + path.name + '.film-state.json'))
+    if (job.get('film_run_id', run_id) != run_id or journal.get('run_id') != run_id
+            or journal.get('project_key', job.get('project_key') or 'default') != (job.get('project_key') or 'default')):
         raise ValueError('WRITING_POLICY_RUN_CHANGED')
-    sidecar = path.with_name('.' + path.name + '.rule-check.json')
-    if sidecar.exists():
-        saved = read(sidecar)
-        snap = saved.get('snapshot') or {}
-        if (saved.get('run_id') != run_id or saved.get('project_key', key) != key
-                or snap.get('project_key') != key or snap.get('source') != 'get_content_rules'):
-            raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
-        rules = snap
-    elif 'content_rules' in job:
-        rules = job['content_rules']
-        if not isinstance(rules, dict) or rules.get('film_run_id') != run_id or (rules.get('project_key') or 'default') != key:
-            raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
-    elif not job.get('writing_policy_digest') or job.get('film_run_id', run_id) != run_id:
+    rules = local_policy(path, job, run_id)
+    if rules is job and not job.get('writing_policy_digest'):
         raise ValueError('WRITING_POLICY_UNAVAILABLE: snapshot get_content_rules for this run')
-    else:
-        rules = job
     if (allow_rebind and rules is not job and job.get('writing_policy_digest')
             and (job['writing_policy_digest'] != rules.get('writing_policy_digest')
                  or 'rules_version' in job and 'version' in rules and job['rules_version'] != rules['version'])):
@@ -930,7 +918,7 @@ def timing_advice(job, step):
     advice = dict(duration_target_seconds=40, duration_target_range_seconds=[38, 42],
                   timing_basis='dialogue' if step == 4 else 'storyboard')
     if step == 4:
-        story = job['writing_story']
+        story = job.get('writing_story') or {}
         raw = story.get('dialogue')
         if raw is None and isinstance(clips, list):
             raw = [line for clip in clips if isinstance(clip, dict) and isinstance(clip.get('dialogue'), list)
@@ -993,7 +981,7 @@ def guidance(job, count, rules, path=None):
         from store_storyboard import writing_seconds
         result['duration_choices'] = list(writing_seconds(job))
         result['model_quote_required'] = True
-        if count >= 4:
+        if count >= 4 and isinstance(job.get('writing_summary'), dict):
             result['writing_summary'] = job['writing_summary']
             if count == 6 and writing96(job):
                 result['writing_summary'] = {k:v for k,v in job['writing_summary'].items() if k != 'warnings'}
@@ -1006,9 +994,9 @@ def guidance(job, count, rules, path=None):
                 if job.get('story95_revision')=='95' and path:
                     result['asset_preparation'] = ['python','.thinknova-run.py','film-direct',
                         '--project-key',job.get('project_key') or 'default','--job',str(path),'--prepare-assets']
-    if count >= 2:
+    if count >= 2 and 'selected_card_id' in job:
         result['selected_card_id'] = job['selected_card_id']
-    if count >= 3:
+    if count >= 3 and all(k in job for k in ('writing_choice', 'opening_type', 'story_structure')):
         result.update(choice=job['writing_choice'], opening_type=job['opening_type'], structure=job['story_structure'])
         if form(job) == 'music_brand' or idea_path(job) or writing96(job):
             return result

@@ -1,6 +1,7 @@
 """Revision 91 only: fail-closed acoustic edits in source seconds."""
 import math
 import json
+from decimal import Decimal
 from pathlib import Path
 import re
 import subprocess
@@ -101,10 +102,10 @@ def final_check(ff, path, duration, planned=None):
     return intervals
 
 
-def recognize91(path, language, ff):
+def recognize91(path, language, ff, *, vad=True):
     # The legacy worker deliberately drops confidence fields. Keep its protocol
     # unchanged and isolate the confidence-preserving 91 worker here instead.
-    result = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--asr-worker'],
+    result = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--asr-worker' if vad else '--asr-worker-no-vad'],
                             input=json.dumps([str(path), language, ff]), capture_output=True,
                             encoding='utf-8', errors='replace', timeout=180)
     if result.returncode:
@@ -113,6 +114,13 @@ def recognize91(path, language, ff):
     return [SimpleNamespace(text=segment['text'], no_speech_prob=segment['no_speech_prob'],
                             words=[SimpleNamespace(**word) for word in segment['words']])
             for segment in payload]
+
+
+def _relative(seconds, offset):
+    # Subtract decimal source times before comparing with clip-local ASR seconds.
+    if not all(type(n) in (int, float) and math.isfinite(n) for n in (seconds, offset)):
+        raise ValueError('timestamp_invalid')
+    return float(Decimal(str(seconds)) - Decimal(str(offset)))
 
 
 def transcript_segments(lines, offset):
@@ -127,17 +135,15 @@ def transcript_segments(lines, offset):
                     or any(type(word.get(k)) not in (float, int) for k in ('start', 'end'))
                     or not line['start'] <= word['start'] < word['end'] <= line['end']):
                 raise ValueError('timestamp_invalid')
-            words.append(SimpleNamespace(word=word['word'], start=word['start'] - offset,
-                                         end=word['end'] - offset, probability=word.get('probability')))
+            words.append(SimpleNamespace(word=word['word'], start=_relative(word['start'], offset),
+                                         end=_relative(word['end'], offset), probability=word.get('probability')))
         segments.append(SimpleNamespace(text=line['text'], words=words, no_speech_prob=line.get('no_speech_prob')))
     return segments
 
 
 def speech_windows(path, duration, ff, language, *, aligned=False, warnings=None, clip=None,
                    transcript=None, offset=0):
-    try:
-        embedded = transcript and any('words' in line for line in transcript)
-        segments = transcript_segments(transcript, offset) if embedded else recognize91(path, language, ff)
+    def validate(segments, warnings):
         words = [word for segment in segments for word in (segment.words or []) if word.word.strip()]
         if not words:
             raise ValueError('empty word timestamps')
@@ -164,7 +170,7 @@ def speech_windows(path, duration, ff, language, *, aligned=False, warnings=None
             from render.speech_review import normalize
             cursor = 0
             for line in transcript:
-                start, end = line['start'] - offset, line['end'] - offset
+                start, end = _relative(line['start'], offset), _relative(line['end'], offset)
                 if not 0 <= start < end <= duration + .001:
                     raise ValueError('timestamp_invalid')
                 first = cursor
@@ -182,6 +188,33 @@ def speech_windows(path, duration, ff, language, *, aligned=False, warnings=None
             warnings.append(dict(code='FILM_91_ASR_LOW_CONFIDENCE', severity='warning',
                                  clip=clip, words=low, message='Aligned low-confidence words protected from cuts.'))
         return [(w.start, min(duration, w.end)) for w in words]
+
+    try:
+        if transcript and any('words' in line for line in transcript):
+            return validate(transcript_segments(transcript, offset), warnings)
+        segments = recognize91(path, language, ff)
+        try:
+            return validate(segments, warnings)
+        except ValueError as first:
+            if asr_reason(first) != 'timestamp_invalid':
+                raise
+        # Retry the same audio once without VAD's time remapping. Never splice
+        # passes, invent word boundaries or replace reviewed word evidence.
+        from render.speech_review import normalize
+        retry = recognize91(path, language, ff, vad=False)
+        pending = []
+        windows = validate(retry, pending)
+        expected = normalize(''.join(s.text for s in segments))
+        if not expected or any(
+                normalize(''.join(s.text for s in batch)) != expected or
+                normalize(''.join(w.word for s in batch for w in s.words or [])) != expected
+                for batch in (segments, retry)):
+            raise ValueError('dialogue_mismatch')
+        if warnings is not None:
+            warnings.extend(pending)
+            warnings.append(dict(code='FILM_91_ASR_TIMESTAMP_REEXTRACTED', severity='warning',
+                                 clip=clip, message='Word timing revalidated on the same audio without VAD.'))
+        return windows
     except (RuntimeError, ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as exc:
         detail = asr_reason(exc)
         if str(exc).startswith(('invalid timestamp at word ', 'unverified confidence at word ',
@@ -261,15 +294,15 @@ def plan_edits(intervals, duration, speech, protected, speed, *, pending=(), con
     return sorted(cuts), report
 
 
-def asr_worker():
+def asr_worker(vad=True):
     from speech_review import recognize_local
     path, language, ff = json.load(sys.stdin)
-    segments, _ = recognize_local(path, 'small', language, ff, word_timestamps=True, vad_filter=True)
+    segments, _ = recognize_local(path, 'small', language, ff, word_timestamps=True, vad_filter=vad)
     json.dump([{'text': segment.text, 'no_speech_prob': segment.no_speech_prob,
                 'words': [{'word': word.word, 'start': word.start, 'end': word.end,
                            'probability': word.probability} for word in (segment.words or [])]}
                for segment in segments], sys.stdout)
 
 
-if __name__ == '__main__' and sys.argv[1:] == ['--asr-worker']:
-    asr_worker()
+if __name__ == '__main__' and sys.argv[1:] in (['--asr-worker'], ['--asr-worker-no-vad']):
+    asr_worker(vad=sys.argv[1] == '--asr-worker')

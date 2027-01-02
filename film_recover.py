@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import film_direct as direct
 from film_worklist import scan, read, sidecar, local_media
-from film_recovery import record_external_event, pending_events
+from film_recovery import ASR_DETAIL, record_external_event, pending_events
 from local_state import state_lock
 
 
@@ -120,6 +120,109 @@ def prepare_images(client,path,job,run,allowance,caps):
             'processing':'resume_image_task'}.get(result['status'],result['status'])
 
 
+def resume_writing(path,job,item):
+    from draft_recovery97 import recoverable
+    from film_writing import completed, prepare, route
+    # Do not migrate an old contract, edit a paid job, or interpret an unbound
+    # workspace file as the current run. prepare uses the normal six gates.
+    if (job.get('film_run_id') != item['run_id'] or item.get('task_nos')
+            or job.get('writing_version') != '0.2' or job.get('writing_policy_revision') != '92'
+            or job.get('quality_policy_revision') != '91' or job.get('script_rules_revision') != '81'
+            or route(job,path.parent) != 'guided' or not recoverable(path,job)):
+        return item.get('next_action') or 'resume_writing'
+    if completed(job) >= 5 and 'writing_story' not in job:
+        item['writing'] = dict(missing_fields=['writing_story'], step=4)
+        return 'WRITING_FIELD_REQUIRED'
+    pending = prepare(path)
+    if pending:
+        item['writing'] = {k:pending[k] for k in ('step','completed','missing_fields','next_action')
+                           if k in pending}
+        if pending.get('draft_status') == 'stopped':
+            return 'alternate_draft'
+        return pending.get('error') or 'resume_writing'
+    check = direct.local('film-preflight',path,'--script-only')
+    return 'resume_preflight' if check.get('status')=='ready' else check.get('error') or 'verify_original'
+
+
+def source_evidence(path,project,run):
+    """Prepare local observations once per source set. Never write review answers."""
+    from file_integrity import sha256
+    from quality91 import writing93
+    target,saved = direct.edit_job(path,read(path)[0])
+    if not target.exists():
+        target = path
+    if (not writing93(saved) or saved.get('film_run_id')!=run or saved.get('project_key')!=project
+            or not saved.get('clips') or not all(local_media(path.parent,c.get('file') or '')
+                                              for c in saved['clips'])):
+        return {}
+    privacy = direct.privacy91.validate(saved,media=True,base=path.parent,direct=True)
+    if privacy and privacy.get('status')!='ready':
+        return {}
+    hashes = [sha256(path.parent/c['file']) for c in saved['clips']]
+    key = direct.digest(json.dumps([run,project,sha256(target),hashes]).encode())
+    cache = path.parent / ('.review-'+key[:24]+'.json')
+    if cache.is_symlink():
+        return {}
+    if cache.exists():
+        evidence = read(cache)[0]
+    else:
+        evidence = direct.local('film-source-review',target,'--transcribe')
+        if evidence.get('status')!='review_required':
+            return dict(evidence_error=film_result(evidence))
+    report = evidence.get('source_review93') or {}
+    folder = Path(evidence.get('samples',''))
+    if (folder.parent!=path.parent or not re.fullmatch('review93-[a-f0-9]{24}',folder.name)
+            or report.get('project_key')!=project or report.get('film_run_id')!=run
+            or [c.get('source_sha256') for c in report.get('clips',[])]!=hashes):
+        return {}
+    sheets = report.get('contact_sheets',[])
+    for sheet in sheets:
+        name = sheet['name']
+        if (not re.fullmatch(r'contact-\d+\.jpg',name)
+                or not local_media(path.parent,folder.name+'/'+name)
+                or sha256(folder/name)!=sheet['sha256']):
+            return {}
+    if not sheets:
+        return {}
+    if not cache.exists():
+        with cache.open('x',encoding='utf-8') as stream:
+            json.dump(evidence,stream,ensure_ascii=False)
+    return dict(evidence_report=str(cache),contact_sheet_paths=[str(folder/s['name']) for s in sheets])
+
+
+def cached_timestamp_job(path,project,run):
+    # Older than the purchase window: only retry a proven local render failure.
+    from store_storyboard import resolve_film_profile
+    from film_recovery import render_binding
+    try:
+        job = read(path)[0]
+        if (job.get('film_run_id')!=run or job.get('project_key')!=project
+                or any(job.get(k) for k in ('paused','automation_paused','writing_stopped','preview_only','script_only'))
+                or job.get('draft_status')=='stopped'):
+            return None
+        edit,saved = direct.edit_job(path,job)
+        target = edit if edit.exists() else path
+        if target == path:
+            saved = job
+        state = sidecar(target,'.film-state.json') or {}
+        report = state.get('result') or {}
+        if (state.get('run_id')!=run or state.get('project_key',project)!=project
+                or not state.get('code') or state.get('last_delivery_event_id') or state.get('operation')
+                or state.get('manual_result') or state.get('repairs') or state.get('automatic_rechecks')
+                or report.get('timestamp_check_v2') or film_result(report)!='FILM_ASR_TIMESTAMP_INVALID'
+                or not saved.get('clips') or not all(local_media(path.parent,c.get('file') or '') for c in saved['clips'])):
+            return None
+        resolve_film_profile(saved)
+        fingerprint,sources = render_binding(Path(__file__).resolve().parent,target,saved)
+        if not all(sources.values()) or state.get('input_digest')!=fingerprint:
+            return None
+        privacy = direct.privacy91.validate(saved,media=True,base=path.parent,direct=True)
+        if not privacy or privacy.get('status')=='ready':
+            return target
+    except (OSError,ValueError,KeyError,AttributeError,TypeError):
+        return None
+
+
 def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_only=False):
     job,raw = read(path)
     run = item['run_id']
@@ -148,12 +251,18 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_
     if not caps or type(allowance) is not int or not 0<allowance<=min(caps):
         allowance = None
     if item['status'] == 'writing':
-        return item.get('next_action') or prepare_images(client,path,job,run,allowance,caps) or 'resume_writing'
+        if not item.get('next_action'):
+            prepared = prepare_images(client,path,job,run,allowance,caps)
+            if prepared:
+                return prepared
+        return resume_writing(path,job,item)
     edit,saved = direct.edit_job(path,job)
     clips = saved['clips']
     delivered = sidecar(edit,'.film-state.json') or {}
     if delivered.get('last_delivery_event_id'):
         return 'check_delivery_receipt'
+    if any(c.get('file') and not local_media(path.parent,c['file']) for c in clips):
+        return 'verify_existing_file'
     if client.key.exists() and any(c.get('file') for c in clips):
         issue = direct.refresh_privacy(client,path)
         if issue:
@@ -161,6 +270,9 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_
         edit,saved = direct.edit_job(path,job)
         clips = saved['clips']
     if all(c.get('file') and local_media(path.parent,c['file']) for c in clips):
+        privacy = direct.privacy91.validate(saved,media=True,base=path.parent,direct=True)
+        if privacy and privacy.get('status')!='ready':
+            return privacy.get('error') or 'FILM_PRIVACY_REVIEW_REQUIRED'
         return film_result(direct.local('film',edit if edit.exists() else path))
     if (path.parent/'sources').is_symlink():
         return 'verify_existing_file'
@@ -274,11 +386,27 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_
 
 
 def film_result(result):
-    return 'delivered' if result.get('delivery_status')=='delivered' else result.get('reason_code') or result.get('error') or result.get('status') or 'check_film'
+    if result.get('delivery_status')=='delivered':
+        return 'delivered'
+    reason = result.get('reason_code') or result.get('error') or result.get('status') or 'check_film'
+    if isinstance(reason,str):
+        code = reason.partition(':')[0]
+        if code in ('FILM_91_ASR_UNVERIFIED','FILM_TRANSCRIPT_FAILED'):
+            return ASR_DETAIL.get(result.get('asr_reason'),code)
+        if re.fullmatch('FILM_[A-Z0-9_]{1,51}',code):
+            return code
+    return reason
 
 
 def next_step(action):
     return {
+        'resume_writing': 'open_current_writing_step',
+        'WRITING_STEP_REQUIRED': 'open_current_writing_step',
+        'WRITING_POLICY_SNAPSHOT_MISMATCH': 'compare_run_project_and_original_rule_snapshot',
+        'MCP_STORE_CONTINUITY_REQUIRED': 'verify_run_and_authorized_continuity_asset',
+        'FILM_ASR_TIMESTAMP_INVALID': 'verify_original_word_times_and_recheck',
+        'FILM_SOURCE_REVIEW_93_REQUIRED': 'review_original_contact_sheets_and_audio',
+        'resume_preflight': 'verify_original_quote_and_authorization',
         'FILM_QUALITY_REVIEW_REQUIRED': 'review_original_draft',
         'FILM_QUALITY_REVIEW_FAILED': 'check_remaining_revision',
         'FILM_PRIVACY_REVIEW_REQUIRED': 'verify_privacy_evidence',
@@ -370,6 +498,10 @@ def main(argv,host=None):
             continue
         if not day or 0 <= (date.today()-day).days < 7 or run in (a.run_id,a.asset_run_id):
             work.append((day,path,item))
+        elif (day<date.today() and item['status']=='producing'
+              and cached_timestamp_job(path,a.project_key,run)):
+            item['local_only'] = True
+            work.append((day,path,item))
 
     counts = Counter(i['run_id'] for _,_,i in work)
     for day,path,item in sorted(work,key=lambda w:w[0] or date.min,reverse=True):
@@ -389,18 +521,52 @@ def main(argv,host=None):
                             allowance = a.asset_budget
                         # A project-wide ceiling alone is not a per-film authorization.
                         scoped_caps = caps if run==a.run_id or allowance else None
-                        action = recover(client,path,item,day,scoped_caps,allowance,
-                                         approved_run=a.run_id or a.asset_run_id,
-                                         images_only=not a.run_id)
+                        if item.get('local_only'):
+                            target = cached_timestamp_job(path,client.project,run)
+                            action = film_result(direct.local('film',target)) if target else 'verify_original'
+                        else:
+                            action = recover(client,path,item,day,scoped_caps,allowance,
+                                             approved_run=a.run_id or a.asset_run_id,
+                                             images_only=not a.run_id)
+                    except direct.ContinuityRequired as exc:
+                        action = 'MCP_STORE_CONTINUITY_REQUIRED'
+                        item['missing_fields'] = exc.missing_fields
                     except Exception as exc:
-                        action = str(exc) if re.fullmatch('[A-Z0-9_]{1,56}',str(exc)) else 'retry_original'
+                        code = str(exc).partition(':')[0]
+                        action = code if re.fullmatch('[A-Z0-9_]{1,56}',code) else 'retry_original'
                     if not isinstance(action,str) or not re.fullmatch('[A-Za-z0-9_]{1,64}',action):
                         action = 'verify_local_report'
+                    if action in ('FILM_SOURCE_REVIEW_93_REQUIRED','FILM_ASR_TIMESTAMP_INVALID'):
+                        try:
+                            item['observations'] = source_evidence(path,client.project,run)
+                        except (OSError,RuntimeError,ValueError,KeyError,AttributeError,TypeError):
+                            item['observations'] = dict(evidence_error='FILM_REVIEW_PREPARATION_FAILED')
                     sync = report(client,path,action)
         except Exception:
             sync = 'unconfirmed'
         row = dict(run_id=run,day=str(day) if day else None,action=action,
                    next_action=next_step(action),report=sync)
+        if 'writing' in item:
+            row['writing'] = item['writing']
+        if 'missing_fields' in item:
+            row.update(missing_fields=item['missing_fields'],allow_create=False)
+        if action in ('resume_writing','WRITING_STEP_REQUIRED','WRITING_FIELD_REQUIRED'):
+            row.update(allow_create=False, context=['film-step-context',item['job']],
+                       resume=['film-preflight',item['job'],'--script-only'])
+        if action in ('FILM_SOURCE_REVIEW_93_REQUIRED','FILM_ASR_TIMESTAMP_INVALID'):
+            row.update(allow_create=False,allow_delivery=False)
+            row.update(item.get('observations',{}))
+            try:
+                edit, saved = direct.edit_job(path,read(path)[0])
+                target = str(edit.relative_to(root)) if edit.exists() else item['job']
+                privacy = direct.privacy91.validate(saved,media=True,base=path.parent,direct=True)
+                if ((not privacy or privacy.get('status')=='ready')
+                        and saved.get('film_run_id')==run and saved.get('project_key')==client.project
+                        and all(local_media(path.parent,c.get('file') or '') for c in saved['clips'])):
+                    row.update(evidence=['film-source-review',target,'--transcribe'],
+                               after_review=['film',target,'--recheck'])
+            except (OSError,ValueError,KeyError,TypeError,AttributeError):
+                row['next_action']='verify_original_run'
         if action == 'JOB_CHANGED':
             row.update(changed_fields=item.get('changed_fields', []), allow_create=False,
                        resume=['film-resume', item['job'], '--project-key', client.project, '--run-id', run])

@@ -86,3 +86,24 @@ class WholeFilm(unittest.TestCase):
         self.assertEqual(result['estimated_total_credits'],207)
         self.assertEqual(result['committed_credits'],51)
         self.assertEqual(len(self.estimates[0]),4)
+
+    @patch('film_boards.missing',return_value=[])
+    @patch('film_direct.run')
+    @patch('film_direct.collect',return_value={'type':'video'})
+    @patch('film_direct.attach',return_value=dict(status='blocked',edit_job='draft',error='MCP_PRIVACY_REVIEW_BUSY'))
+    def test_reused_clip_requires_review_before_next_charge(self,attach,collect,create,missing):
+        self.args.execute=True
+        self.args.wait=30
+        self.client.rules['recovery']['tasks']=[
+            dict(segment=1,status='succeeded',credits=51,credit_status='charged',task_id='task_orig')]
+        self.assertEqual(self.run_plan()['error'],'MCP_PRIVACY_REVIEW_BUSY')
+        self.assertIs(attach.call_args.kwargs['client'],self.client)
+        collect.assert_called_once()
+        edit,saved = plan.direct.edit_job(self.path,self.job)
+        saved['clips'][0]['file']='one.mp4'
+        (edit.parent/'one.mp4').write_bytes(b'original')
+        plan.boards.atomic(edit,saved)
+        with patch('film_direct.refresh_privacy',return_value='MCP_PRIVACY_ENGINE_NOT_CONFIGURED'):
+            self.assertEqual(self.run_plan()['error'],'MCP_PRIVACY_ENGINE_NOT_CONFIGURED')
+        create.assert_not_called()
+        collect.assert_called_once()

@@ -27,6 +27,14 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class ContinuityRequired(RuntimeError):
+    def __init__(self, data):
+        super().__init__('MCP_STORE_CONTINUITY_REQUIRED')
+        fields = data.get('missing_fields')
+        self.missing_fields = [key for key in ('film_run_id','continuity_asset_id','authorized_asset_ids')
+                               if isinstance(fields,list) and key in fields]
+
+
 class Production:
     def __init__(self, project, host=None, *, executing=False):
         root = Path.cwd().resolve()
@@ -87,6 +95,10 @@ class Production:
                 if isinstance(error, dict) and error.get('code') == -32601:
                     return None
                 code = data.get('reason_code') or 'MCP_NATIVE_ERROR'
+                if code == 'MCP_STORE_CONTINUITY_REQUIRED':
+                    raise ContinuityRequired(data)
+            except ContinuityRequired:
+                raise
             except (OSError, AttributeError, NotImplementedError, json.JSONDecodeError):
                 return None
             except ValueError as exc:
@@ -161,6 +173,8 @@ class Production:
         data = body.get('structuredContent')
         if not isinstance(data, dict) or body.get('isError'):
             code = data.get('reason_code') if isinstance(data, dict) else ''
+            if code == 'MCP_STORE_CONTINUITY_REQUIRED':
+                raise ContinuityRequired(data)
             raise RuntimeError(code if re.fullmatch('[A-Z0-9_]{1,80}', str(code or '')) else 'FILM_TOOL_FAILED')
         if name == 'get_balance':
             data['daily_usage'] = project_usage(data, self.project)
@@ -231,7 +245,8 @@ def continuation(client, request, args):
     if not previous:
         recovery = client.call('get_content_rules',dict(project_key=client.project,film_run_id=run)).get('recovery') or {}
         choices = [row['task_id'] for row in recovery.get('tasks',[])
-                   if row.get('status')=='succeeded' and row.get('segment')==n-1 and row.get('segment_count')==total]
+                   if row.get('status')=='succeeded' and type(row.get('segment')) is int and row['segment']==n-1
+                   and type(row.get('segment_count')) is int and row['segment_count']==total]
         if recovery.get('run_id')!=run or recovery.get('project_key')!=client.project or len(choices)!=1:
             raise RuntimeError('FILM_PREVIOUS_TASK_REQUIRED')
         previous = choices[0]
@@ -244,7 +259,9 @@ def continuation(client, request, args):
     if tail.get('status')!='ready':
         raise RuntimeError(tail.get('reason_code') or 'FILM_PREVIOUS_TAIL_PENDING')
     asset = tail.get('asset_id')
-    if (tail.get('source_task')!=previous or tail.get('film_run_id')!=run
+    if (result.get('task_id',previous)!=previous or result.get('status','succeeded')!='succeeded'
+            or type(tail.get('source_segment')) is not int or type(tail.get('ordinary_count')) is not int
+            or tail.get('source_task')!=previous or tail.get('film_run_id')!=run
             or (tail.get('project_key') or 'default')!=client.project or tail.get('source_segment')!=n-1
             or tail.get('ordinary_count')!=total or not str(asset).startswith('asset_tail_')):
         raise ValueError('FILM_TAIL_SCOPE_MISMATCH')
@@ -273,8 +290,12 @@ def generate(client, request, cap, execute, guided=False, *, before_image=None, 
             raise ValueError('FILM_REQUEST_CHANGED')
         if state.get('task_id'):
             return state
-        if state or (ordinary_context(client, request) and client.key.exists()):
+        context = ordinary_context(client, request)
+        if state or context:
             prior = client.call('get_task',dict(client_request_id=rid))
+            if (context and any(k in prior and prior[k] != v for k,v in context.items())) or (
+                    prior.get('status') == 'not_found' and prior.get('task_id') is not None):
+                raise RuntimeError('FILM_REQUEST_UNCERTAIN')
             if re.fullmatch('task_[A-Za-z0-9_-]{1,59}',str(prior.get('task_id',''))):
                 if not state:
                     return dict(task_id=prior['task_id'],status=prior.get('status'),recovered=True)
@@ -798,6 +819,8 @@ def main(argv, host=None):
         if host is not None and result.get('status') == 'bind_via_current_oauth':
             auto_bind(host,result)
             result = run(a,client)
+    except ContinuityRequired as error:
+        result = dict(status='blocked',error=str(error),missing_fields=error.missing_fields)
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError('FILM_DIRECT_INVALID_INPUT_OR_RESPONSE') from error
     emit(result)

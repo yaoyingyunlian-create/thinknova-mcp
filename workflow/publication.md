@@ -5,6 +5,10 @@
 Run film-recover first on every existing schedule. Reuse original tasks; query uncertain requests. Within seven business days, resume only missing segments with verified original authorization and explicit run-scoped caps. Image spend requires separate approval. Never infer consent, reset review failures or reuse another film's budget.
 Keep blocked jobs for the next patrol. Verify today's slot, independent approval and budget before starting a different film. No extra schedule or expired publication. Use Ego Lite for publishing.
 
+巡检回执不是交付。逐项处理 results：有 writing.step / missing_fields 时在原 JOB 核对事实，按 context、resume 接续；有 review 时独立盲读。出现 evidence_report 时先读原片联系表和本地转写草稿，核实人物、嘴形、台词、历史与授权后再运行 after_review。原片未变时复用取证，证据不足只出预览。只在既有排期、原运行授权和三项上限可核验时补段；旧片不能续做时保留并核对当天独立名额，不因巡检成功停止当天制作。
+
+Patrol is not delivery. For each result, verify missing facts in the original JOB, follow context/resume and use independent review when requested. Read evidence_report and contact sheets, check speakers, lip movement, transcript, history and permissions before after_review. Reuse unchanged evidence; insufficient proof means preview only. Continue eligible missing segments under the original run and all three caps only. Keep blocked work and check the independent daily slot.
+
 ## 定时与发布交接
 - 每个平台有结果后用工作区入口运行 `python .thinknova-run.py publication-receipt record RECEIPT PLATFORM EVENT_JSON`。先落盘，再自动同步。已注入连接器时优先原生上报，失败或缺确认自动走当前项目 OAuth 直连。sync=synced 即结束，禁止再报。每次巡检运行 `python .thinknova-run.py publication-receipt pending .`，自动补传后仅返回未确认项。若返回 receipt_bindings，助理用已有项目 OAuth 逐项调用 bind_film_production，原样传 arguments，确认项目匹配、production_bound=true 且 max_credits=0 后重试 pending 一次。无需客户复制密钥或确认。断网时保留队列。只传元数据，失败不重发作品。
 每小时巡检先接续当天创作。已有任务就取回原结果；无任务时，先修现有草稿。没有草稿就用一条已确认的公开事实和一个已确认的行动写一份备用稿，保存后运行本机脚本预检。有可用盲审时使用一次，修订 64 的表达建议只记录。只修失败的句子，必要时改成一个更简单的主题。未通过前停在本地，不重复报价；只有具体关键事实或行动确实缺失才询问客户。发布时段只控制上传，白天照常继续创作。

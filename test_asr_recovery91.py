@@ -89,6 +89,24 @@ class AsrRecovery(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, cause):
                 speech_windows('fixture', 1, 'ffmpeg', 'en', transcript=[line], aligned=True)
 
+    def test_old_cached_timestamp_error_gets_one_new_local_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, job = test_film_recovery.FilmRecoveryTests().fixture(root)
+            failed = dict(error='FILM_91_ASR_UNVERIFIED: clip 1',asr_reason='timestamp_invalid')
+            failure = subprocess.CompletedProcess([],2,json.dumps(failed))
+            with patch('film_recovery.subprocess.run',return_value=failure) as proc:
+                render_film(root,path,job)
+                journal = root/'.job.json.film-state.json'
+                state = json.loads(journal.read_bytes())
+                state['result'].pop('timestamp_check_v2')
+                journal.write_text(json.dumps(state),encoding='utf8')
+                for _ in range(2):
+                    code,result = render_film(root,path,job)
+                    self.assertEqual(code,2)
+                    self.assertFalse(result['allow_delivery'])
+                self.assertEqual(proc.call_count,2)
+
     def test_only_transient_failures_get_one_automatic_attempt(self):
         for cause in ASR_ACTIONS:
             with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:

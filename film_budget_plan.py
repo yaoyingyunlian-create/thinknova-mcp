@@ -196,6 +196,14 @@ def advance(a,client,path,run):
         if completed(job)<6 and not tasks:
             return dict(status='writing',next_action='film-writing',cost_plan=report)
         edit,saved = direct.edit_job(path,job)
+        if any(c.get('file') for c in saved['clips']):
+            from film_worklist import local_media
+            if any(c.get('file') and not local_media(path.parent,c['file']) for c in saved['clips']):
+                return dict(status='blocked',error='FILM_RECHECK_SOURCE_MISSING',cost_plan=report)
+            issue = direct.refresh_privacy(client,path)
+            if issue:
+                return dict(status='blocked',error=issue,cost_plan=report)
+            edit,saved = direct.edit_job(path,job)
         for i,c in enumerate(saved['clips'],1):
             if c.get('file'):
                 continue
@@ -210,13 +218,14 @@ def advance(a,client,path,run):
                 if len(same)!=1 or same[0]['status']=='failed':
                     return dict(status='resume_original',segment=i,cost_plan=report,next_action='film-recover')
                 item = direct.collect(client,same[0]['task_id'],child.wait,a.folder)
-                result = direct.attach(child,original,item)
+                result = direct.attach(child,original,item,client=client)
             else:
                 child.spend_guard = guard('video:'+str(i),ledger)
                 result = direct.run(child,client)
             if result.get('task_id') and 'video:'+str(i) in pending:
                 used['video:'+str(i)] = pending.pop('video:'+str(i))
-            if result.get('edit_job') and not result.get('film') and time.monotonic()<deadline:
+            if (result.get('status')!='blocked' and result.get('edit_job')
+                    and not result.get('film') and time.monotonic()<deadline):
                 break
             return dict(result,cost_plan=summary(used,pending))
         else:

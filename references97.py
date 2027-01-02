@@ -1,23 +1,19 @@
 """Use the same scoped capability snapshot for planning and independent review."""
-from draft_recovery97 import read, recoverable
+from draft_recovery97 import local_policy, recoverable
 from story95 import allocate_references
 
 
 def plan_for_writing(path, job):
-    file = path.with_name('.' + path.name + '.rule-check.json')
-    project = job.get('project_key') or 'default'
-    source = read(file) if file.is_file() else job.get('content_rules') or {}
-    if 'video_reference_capabilities' not in source:
+    rules = local_policy(path, job, job.get('film_run_id'))
+    if rules is job or 'video_reference_capabilities' not in rules:
         return job  # Historical, already bound boards retain their original validator.
-    rules = source.get('snapshot', source)
-    if ((rules.get('project_key') or 'default') != project
-            or source.get('run_id', source.get('film_run_id')) != job.get('film_run_id')
-            or rules.get('writing_policy_digest') != job.get('writing_policy_digest')):
+    if (not job.get('writing_policy_digest') or rules.get('writing_policy_revision') != '92'
+            or rules.get('writing_policy_digest') != job['writing_policy_digest']):
         raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
     if not recoverable(path, job):
         raise ValueError('FILM_SNAPSHOT_RECOVERY_ONLY: verify the original run and receipts')
     from film_boards import discover
-    return allocate_references(discover(job)[0], source)
+    return allocate_references(discover(job)[0], rules)
 
 
 def summary(job):

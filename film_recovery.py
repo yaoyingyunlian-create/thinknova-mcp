@@ -390,7 +390,8 @@ def source_retry(report, job):
     from quality_policy import silence91
     codes = failure_codes(report)
     if (silence91(job) and codes == {'FILM_91_ASR_UNVERIFIED'}
-            and report.get('asr_reason') in ('timeout', 'recognition_error')):
+            and (report.get('asr_reason') in ('timeout', 'recognition_error')
+                 or (report.get('asr_reason') == 'timestamp_invalid' and not report.get('timestamp_check_v2')))):
         return 'FILM_AUTO_ASR_RECHECK'
     if 'FILM_CAPTION_ALIGNMENT_PENDING' in codes and codes <= {'FILM_CAPTION_ALIGNMENT_PENDING', 'SPEECH_CHECK_PENDING'}:
         return 'FILM_AUTO_CAPTION_ALIGNMENT'
@@ -412,17 +413,7 @@ def source_retry(report, job):
     return None
 
 
-def _render(root, job_path, job, recheck, state_path, atomic):
-    from quality_policy import silence91, store_job
-    store_film = store_job(job)
-    if not recheck and job.get('film') is not True and not store_film:
-        raise ValueError('FILM_REVIEW_PROFILE_REQUIRED')
-    try:
-        state = json.loads(state_path.read_text(encoding='utf-8'))
-    except FileNotFoundError:
-        state = {'run_id': uuid.uuid4().hex, 'events': []}
-    requested_receipt = job.get('pending_receipt') or state.get('result', {}).get('pending_receipt')
-    dialogue_review = None
+def render_binding(root, job_path, job):
     toolkit_version = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['version']
     media_job = {key: value for key, value in job.items()
                  if key not in ('platforms', 'cover')}
@@ -442,7 +433,23 @@ def _render(root, job_path, job, recheck, state_path, atomic):
                 path = job_path.parent / entry
                 sources[entry] = sha256(path) if path.is_file() else None
                 digest.update((sources[entry] or 'missing').encode())
-    fingerprint = digest.hexdigest()
+    return digest.hexdigest(), sources
+
+
+def _render(root, job_path, job, recheck, state_path, atomic):
+    from quality_policy import silence91, store_job
+    store_film = store_job(job)
+    if not recheck and job.get('film') is not True and not store_film:
+        raise ValueError('FILM_REVIEW_PROFILE_REQUIRED')
+    try:
+        state = json.loads(state_path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        state = {'run_id': uuid.uuid4().hex, 'events': []}
+    requested_receipt = job.get('pending_receipt') or state.get('result', {}).get('pending_receipt')
+    dialogue_review = None
+    toolkit_version = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['version']
+    clips = job.get('clips', [])
+    fingerprint, sources = render_binding(root,job_path,job)
     script = [{k: c[k] for k in ('dialogue', 'text', 'subs', 'subs2', 'storyboard') if k in c} for c in clips]
     binding = {'run_id': state['run_id'], 'source_sha256': [sources.get(c.get('file')) for c in clips],
                'script_sha256': hashlib.sha256(json.dumps([script, sources.get(job.get('srt'))],
@@ -504,6 +511,10 @@ def _render(root, job_path, job, recheck, state_path, atomic):
         return 2, {'error': 'FILM_RENDER_REPORT_UNAVAILABLE'}
 
     def record(code, report, stage):
+        # Current ASR already retries bad timestamps locally. Only cached failures
+        # from before that fix need to go through the bounded render retry.
+        if code and report.get('asr_reason') == 'timestamp_invalid':
+            report['timestamp_check_v2'] = True
         prior_asr = state['operation'].get('asr_detail')
         state.update(code=code, result=report, manual_result=state['operation'].get('manual', recheck), operation=None)
         codes = sorted(failure_codes(report)) if code else []

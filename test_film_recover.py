@@ -5,7 +5,7 @@ from datetime import date,timedelta
 from pathlib import Path
 from unittest.mock import Mock,patch
 
-from film_recover import decide, recover, report, work_date, main
+from film_recover import decide, recover, report, work_date, main, film_result, source_evidence
 from film_recovery import pending_events
 
 
@@ -28,6 +28,85 @@ class Recovery(unittest.TestCase):
         self.snapshot = dict(run_id=self.run_id,project_key='tea',tasks=self.rows,paid_retake=True)
         self.client.call.return_value = dict(recovery=self.snapshot)
         self.caps = (200,500,4000)
+
+    @patch('builtins.print')
+    @patch('film_recover.report',return_value='confirmed')
+    @patch('film_direct.run')
+    @patch('film_direct.local',return_value=dict(delivery_status='delivered'))
+    def test_old_timestamp_job_only_rechecks_bound_original(self,local,create,report,output):
+        from film_recovery import render_binding
+        from store_storyboard import resolve_film_profile
+        job = dict(project_key='tea',film_run_id=self.run_id,script_rules_revision='81',
+                   quality_policy_revision='91',plan_date=str(self.day-timedelta(days=16)),
+                   clips=[dict(file='one.mp4',task_id='task_123456789abc')])
+        self.path.write_text(json.dumps(job),encoding='utf8')
+        source = self.root/'one.mp4'
+        source.write_bytes(b'first')
+        resolve_film_profile(job)
+        fingerprint,_ = render_binding(Path(__file__).parent,self.path,job)
+        journal = dict(run_id=self.run_id,project_key='tea',events=[],code=2,input_digest=fingerprint,
+                       result=dict(error='FILM_91_ASR_UNVERIFIED',asr_reason='timestamp_invalid'))
+        (self.root/'.job.json.film-state.json').write_text(json.dumps(journal),encoding='utf8')
+        with patch('film_recover.Path.cwd',return_value=self.root),patch('film_direct.Production',return_value=self.client):
+            main([str(self.root),'--project-key','tea'])
+            local.assert_called_once_with('film',self.path)
+            source.write_bytes(b'other')
+            main([str(self.root),'--project-key','tea'])
+            local.assert_called_once()
+            create.assert_not_called()
+
+    def test_preserve_asr_code_without_private_error(self):
+        result = dict(error='FILM_91_ASR_UNVERIFIED: clip 1: private detail',asr_reason='timestamp_invalid')
+        self.assertEqual(film_result(result),'FILM_ASR_TIMESTAMP_INVALID')
+        self.assertEqual(film_result(dict(error='FILM_SOURCE_REVIEW_93_REQUIRED: sample failed')),
+                         'FILM_SOURCE_REVIEW_93_REQUIRED')
+
+    @patch('film_direct.local')
+    def test_evidence_is_local_bound_cached_and_never_approves(self,local):
+        from file_integrity import sha256
+        job = json.loads(self.path.read_bytes())
+        job.update(film_form='genre',writing_policy_revision='92',writing_checks_revision='93',
+                   clips=[dict(file='original.mp4',task_id='task_123456789abc')])
+        job.pop('segments')
+        self.path.write_text(json.dumps(job), encoding='utf8')
+        original = self.root/'original.mp4'
+        original.write_bytes(b'original')
+        folder = self.root/('review93-'+'b'*24)
+        folder.mkdir()
+        sheet = folder/'contact-001.jpg'
+        sheet.write_bytes(b'fixture')
+        local.return_value = dict(status='review_required',samples=str(folder),
+            source_review93=dict(project_key='tea',film_run_id=self.run_id,
+                clips=[dict(source_sha256=sha256(original))],
+                contact_sheets=[dict(name=sheet.name,sha256=sha256(sheet))]))
+        for _ in range(2):
+            row = source_evidence(self.path,'tea',self.run_id)
+            self.assertEqual(row['contact_sheet_paths'],[str(sheet)])
+            self.assertNotIn('allow_delivery',row)
+        local.assert_called_once_with('film-source-review',self.path,'--transcribe')
+        self.assertFalse(source_evidence(self.path,'other',self.run_id))
+        original.write_bytes(b'changed')
+        self.assertFalse(source_evidence(self.path,'tea',self.run_id))
+        self.assertEqual(json.loads(self.path.read_bytes()),job)
+
+    @patch('film_direct.run')
+    def test_recheck_uses_actual_writer_once_and_keeps_rejection(self,create):
+        import test_draft_recovery97
+        import film_writing
+        case = test_draft_recovery97.Recovery()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.job['writing_story'] = case.case.story
+        digest = case.prepare_retry()
+        item = dict(status='writing',run_id=case.case.run_id,next_action='recheck_original_draft_once')
+        client = Mock(project='fixture')
+        failure = dict(status='blocked',error='FILM_QUALITY_REVIEW_FAILED',draft_sha256=digest)
+        with patch.object(film_writing,'preflight',return_value=failure) as check:
+            for _ in range(2):
+                self.assertEqual(recover(client,case.path,item,self.day,None),'alternate_draft')
+            check.assert_called_once()
+        self.assertEqual(film_writing.read(case.path)['writing_recheck97']['status'],'failed')
+        create.assert_not_called()
 
     def test_limits(self):
         self.assertEqual(decide(self.rows,1,self.day,self.caps,True)[0],'quote')
@@ -221,6 +300,9 @@ class Recovery(unittest.TestCase):
         journal = self.root/'.job.direct.json.film-state.json'
         self.assertEqual(json.loads(journal.read_text())['run_id'],self.run_id)
         self.assertEqual(collect.call_count,3)
+        render.assert_called_once()
+        with patch('film_direct.privacy91.validate',return_value=dict(status='blocked',error='FILM_PRIVACY_REVIEW_REQUIRED')):
+            self.assertEqual(recover(self.client,self.path,self.item,self.day,None),'FILM_PRIVACY_REVIEW_REQUIRED')
         render.assert_called_once()
 
     @patch('film_direct.secure_state.load',return_value={'limit':60})

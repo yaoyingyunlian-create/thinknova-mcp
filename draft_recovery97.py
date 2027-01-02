@@ -11,6 +11,56 @@ def read(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
+def scoped_policy(source, project, run, *, sidecar=False):
+    """Read a rule-check envelope or a run-bound get_content_rules response."""
+    mismatch = 'WRITING_POLICY_SNAPSHOT_MISMATCH'
+    if not isinstance(source, dict) or not isinstance(run, str) or not re.fullmatch('[0-9a-f]{32}', run):
+        raise ValueError(mismatch)
+    inner = source.get('snapshot', source) if sidecar else source
+    if not isinstance(inner, dict):
+        raise ValueError(mismatch)
+    if sidecar and (inner.get('source') != 'get_content_rules' or 'project_key' not in inner
+                    or source.get('source', 'get_content_rules') != 'get_content_rules'):
+        raise ValueError(mismatch)
+    layers = (source,) if source is inner else (source, inner)
+    rows = layers + tuple(row.get('recovery', {}) for row in layers)
+    if not all(isinstance(row, dict) for row in rows):
+        raise ValueError(mismatch)
+    ids = [row[k] for row in rows for k in ('run_id', 'film_run_id') if k in row]
+    if (not ids or any(value != run for value in ids)
+            or (inner.get('project_key') or 'default') != project
+            or any('project_key' in row and (row['project_key'] or 'default') != project for row in rows)
+            or any(not row.get('project_key') and row.get('project_keys') for row in layers)):
+        raise ValueError(mismatch)
+    rules = dict(inner)
+    for field in ('writing_policy_revision', 'writing_policy_digest', 'video_reference_capabilities'):
+        if field in source:
+            if field in inner and inner[field] != source[field]:
+                raise ValueError(mismatch)
+            rules[field] = source[field]
+    versions = [row[k] for row in layers for k in ('version', 'rules_version') if k in row]
+    if versions:
+        if any(type(v) is not int or v < 0 or v != versions[0] for v in versions):
+            raise ValueError(mismatch)
+        rules['version'] = versions[0]
+    return rules
+
+
+def local_policy(path, job, run):
+    project = job.get('project_key') or 'default'
+    file = path.with_name('.' + path.name + '.rule-check.json')
+    embedded = (scoped_policy(job['content_rules'], project, run)
+                if 'content_rules' in job else None)
+    if not file.exists():
+        return embedded if embedded is not None else job
+    rules = scoped_policy(read(file), project, run, sidecar=True)
+    # A historical checklist without policy fields is not a digest authority.
+    if ('writing_policy_digest' not in rules and 'writing_policy_revision' not in rules
+            and embedded and 'version' in rules and rules['version'] == embedded.get('version')):
+        return embedded
+    return rules
+
+
 def committed(job):
     rows = [job, *job.get('segments', []), *job.get('clips', [])]
     return any(snapshot(row) or any(row.get(k) for k in (
@@ -87,12 +137,16 @@ def rebind(path, job, rules, run_id):
     candidate = dict(job, writing_steps=[], writing_policy_digest=rules.get('writing_policy_digest'))
     bind_policy(candidate, rules=rules)
     if 'content_rules' in original:
-        embedded = original['content_rules']
-        if (not isinstance(embedded, dict) or embedded.get('film_run_id', run_id) != run_id
-                or (embedded.get('project_key') or 'default') != (job.get('project_key') or 'default')):
+        embedded = scoped_policy(original['content_rules'], job.get('project_key') or 'default', run_id)
+        if (embedded.get('writing_policy_digest') not in (original.get('writing_policy_digest'),
+                                                          candidate['writing_policy_digest'])
+                or embedded.get('version', 0) > rules.get('version', 0)):
             raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
         if embedded.get('writing_policy_digest') != candidate['writing_policy_digest']:
             # The compact sidecar is not a full rules response. Never relabel stale content.
+            if set(embedded) - {'film_run_id', 'run_id', 'project_key', 'writing_policy_revision',
+                                'writing_policy_digest', 'version', 'rules_version', 'source'}:
+                raise ValueError('WRITING_POLICY_CHANGED: verify embedded project rules')
             candidate.pop('content_rules')
     version = rules.get('version')
     if 'rules_version' in candidate and 'version' in rules:
@@ -100,6 +154,7 @@ def rebind(path, job, rules, run_id):
                 or version < max(0, candidate['rules_version'])):
             raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
         candidate['rules_version'] = version
+    bind_policy(candidate)
     for key in ('quality91_review', 'story_review', 'story_receipt', 'writing_summary'):
         candidate.pop(key, None)
     candidate['writing_rebind97'] = dict(previous_digest=original.get('writing_policy_digest'),

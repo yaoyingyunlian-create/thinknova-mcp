@@ -11,6 +11,7 @@ import stat
 from film_handoff import STAGES, Blocked, check_job, digest, task_numbers
 from film_recovery import PROJECT
 from film_writing import check_ready
+from draft_recovery97 import scoped_policy
 
 SIDECARS = ('.film-state.json', '.film-handoff.json', '.rule-check.json')
 LABELS = {'stopped': '已停稿', 'writing': '写稿中', 'ready': '已定稿待出片',
@@ -68,9 +69,8 @@ def default_binding(job, journal, rules):
     if not re.fullmatch('[a-f0-9]{32}', run_id) or job.get('film_run_id', run_id) != run_id:
         return False
     if rules is not None:
-        snapshot = rules['snapshot']
-        return (rules['run_id'] == run_id and rules.get('project_key', 'default') == 'default'
-                and snapshot.get('project_key') == 'default' and snapshot.get('source') == 'get_content_rules')
+        scoped_policy(rules,'default',run_id,sidecar=True)
+        return True
     embedded = job.get('content_rules') or {}
     return embedded.get('project_key') == 'default' and embedded.get('film_run_id') == run_id
 
@@ -87,9 +87,9 @@ def classify(path, job, raw, item, project, journal, rules):
     require(journal.get('project_key', project) == project)
     snapshot = None
     if rules is not None:
-        snapshot = rules['snapshot']
-        require(run_id and rules['run_id'] == run_id and rules.get('project_key', project) == project
-                and snapshot['project_key'] == project)
+        scoped_policy(rules,project,run_id,sidecar=True)
+        # The handoff checksum binds the original bytes, not normalized aliases.
+        snapshot = rules.get('snapshot',rules)
     events = journal.get('events', [])
     require(isinstance(events, list))
     for event in events:

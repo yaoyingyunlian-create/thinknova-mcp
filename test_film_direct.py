@@ -49,6 +49,87 @@ class DirectTests(unittest.TestCase):
         self.assertTrue(generate(self.client,self.request,60,True)['recovered'])
         self.client.call.assert_called_once_with('get_task',dict(client_request_id='test'))
 
+    def test_original_one_of_three_without_local_binding(self):
+        client = self.routed()
+        client._direct.return_value = dict(self.task,status='succeeded')
+        run = 'b'*32
+        self.request['arguments'].update(film_segment_number=1,film_segment_count=3,film_run_id=run)
+        from film_direct import run as direct_run
+        from types import SimpleNamespace
+        request = self.client.directory/'first.json'
+        request.write_text(json.dumps(self.request),encoding='utf-8')
+        options = SimpleNamespace(job=None,task=None,request=request,wait=0,limit=None,execute=False,
+                                  folder=self.client.directory)
+        original = dict(self.task,status='succeeded')
+        video = dict(asset_id='asset_original',type='video',download_url='fixture')
+        self.host.call.side_effect = [original,dict(original,assets=[video],film_tail=dict(status='ready'))]
+        with patch('film_direct.auto_bind'), patch.object(client,'bind',return_value={}) as bind, \
+                patch('film_direct.download',side_effect=lambda url,path,**k: path.write_bytes(b'fixture')):
+            self.assertEqual(direct_run(options,client)['asset_id'],'asset_original')
+        bind.assert_called_once_with(0)
+        client._direct.assert_called_once_with('get_task',dict(client_request_id='test'))
+        self.assertEqual([c.args[0] for c in self.host.call.call_args_list],['get_task','get_result'])
+        self.assertEqual(self.host.call.call_args.args[1]['tail_context'],dict(client_request_id='test',
+                         project_key='shop',film_run_id=run,film_segment_number=1,film_segment_count=3))
+
+    def test_conflicting_original_never_requotes(self):
+        self.request['arguments'].update(film_segment_number=1,film_segment_count=3,film_run_id='b'*32)
+        for prior in (dict(self.task,film_run_id='a'*32),dict(self.task,project_key='other'),
+                      dict(status='not_found',task_id='invalid')):
+            self.client.call.reset_mock()
+            self.client.call.return_value = prior
+            with self.assertRaisesRegex(RuntimeError,'FILM_REQUEST_UNCERTAIN'):
+                generate(self.client,self.request,60,True)
+            self.client.call.assert_called_once_with('get_task',dict(client_request_id='test'))
+
+    def test_continuation_keeps_explicit_anchor_and_run(self):
+        run = 'b'*32
+        args = dict(self.request['arguments'],film_segment_number=2,film_segment_count=3,film_run_id=run,
+                    continuity_asset_id='asset_cast',reference_asset_ids=['asset_cast'])
+        req = dict(tool='animate_image',arguments=args,previous_task_id='task_first',previous_client_request_id='first')
+        tail = dict(status='ready',asset_id='asset_tail_one',source_task='task_first',film_run_id=run,
+                    project_key='shop',source_segment=1,ordinary_count=3)
+        applied = ['asset_tail_one','asset_cast']
+        self.quote['generation_quote']['applied_reference_asset_ids'] = applied
+        for change in (dict(film_run_id='a'*32),dict(source_segment=True),{}):
+            self.client.call.side_effect = [dict(status='not_found'),dict(film_tail=dict(tail,**change)),self.quote]
+            if change:
+                with self.assertRaisesRegex(ValueError,'FILM_TAIL_SCOPE_MISMATCH'):
+                    generate(self.client,req,None,False)
+                continue
+            generate(self.client,req,None,False)
+            self.assertEqual(self.client.call.call_args_list[-2].args[1]['tail_context']['film_run_id'],run)
+            quoted = self.client.call.call_args.args[1]['quote_request']['arguments']
+            self.assertEqual(quoted,dict(args,project_key='shop',reference_asset_ids=applied))
+
+    def test_continuity_block_preserves_only_server_fields(self):
+        client = self.routed()
+        self.host.call.return_value = dict(isError=True,structuredContent=dict(
+            reason_code='MCP_STORE_CONTINUITY_REQUIRED',missing_fields=['authorized_asset_ids','private']))
+        with self.assertRaisesRegex(RuntimeError,'MCP_STORE_CONTINUITY_REQUIRED') as error:
+            client.call('get_balance',{})
+        self.assertEqual(error.exception.missing_fields,['authorized_asset_ids'])
+        client._direct.assert_not_called()
+
+    def test_direct_continuity_error_is_blocked_without_retry(self):
+        import io
+        from film_direct import main
+        code = 'MCP_STORE_CONTINUITY_REQUIRED'
+        reply = dict(isError=True,structuredContent=dict(reason_code=code,
+                     missing_fields=['film_run_id','continuity_asset_id'],message='private'))
+        with patch('film_direct.Path.home',return_value=self.client.directory), \
+                patch('film_direct.secure_state.load',return_value=dict(secret='fixture')), \
+                patch('urllib.request.build_opener') as http, patch('film_direct.emit') as out:
+            client = self.routed()
+            del client._direct
+            client.key.touch()
+            http.return_value.open.return_value = io.BytesIO(json.dumps(reply).encode())
+            with patch('film_direct.Production',return_value=client):
+                self.assertEqual(main(['--project-key','shop']),2)
+            http.return_value.open.assert_called_once()
+            out.assert_called_once_with(dict(status='blocked',error=code,
+                                        missing_fields=['film_run_id','continuity_asset_id']))
+
     def test_payment_gate_runs_only_on_new_orders(self):
         gate = Mock(side_effect=ValueError('FILM_FIRST_SEGMENT_REVIEW_REQUIRED'))
         self.client.call.return_value = self.quote

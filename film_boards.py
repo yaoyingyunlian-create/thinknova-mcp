@@ -3,7 +3,7 @@ from copy import deepcopy
 import re
 
 from automation import atomic
-from draft_recovery97 import backup, read, recoverable
+from draft_recovery97 import backup, read, recoverable, scoped_policy
 from local_state import state_lock
 from store_film import ASSET
 from story95 import allocate_references, enabled, _capacity
@@ -373,10 +373,11 @@ def prepare(client,path,cap=None,execute=False,*,guard=None,patrol_caps=None,pat
             raise ValueError('FILM_BOARD_CAST_INVALID')
         rules = client.call('get_content_rules',dict(project_key=client.project,film_run_id=run))
         recovery = rules.get('recovery') or {}
-        if (recovery.get('run_id')!=run or recovery.get('project_key')!=client.project
+        if (recovery.get('run_id',recovery.get('film_run_id'))!=run or recovery.get('project_key')!=client.project
                 or recovery.get('tasks')!=[]):
             return dict(status='resume_original',next_action='recover_original_tasks')
-        if ((rules.get('project_key') or 'default')!=client.project or not job.get('writing_policy_digest')
+        rules = scoped_policy(rules,client.project,run)
+        if (rules.get('writing_policy_revision','92')!='92' or not job.get('writing_policy_digest')
                 or rules.get('writing_policy_digest')!=job['writing_policy_digest']):
             raise ValueError('WRITING_POLICY_SNAPSHOT_MISMATCH')
         _capacity(rules.get('video_reference_capabilities') or {})
