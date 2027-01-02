@@ -589,7 +589,7 @@ def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
             return 2
         from quality_policy import ordinary_fiction
         if ordinary_fiction(draft):
-            emit(dict(status='optional', reviews_advisory_only=True, next_action='film-audience-context'))
+            emit(dict(status='optional', reviews_advisory_only=True, repeat_review=False, next_action='film-preflight'))
             return 0
         if silence91(draft):
             from quality91 import review_template, review_context
@@ -746,8 +746,6 @@ def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
                 result = {'status': 'blocked', 'stage': 'quality90'}
             elif args.script_only:
                 result = {'status': 'ready', 'stage': 'script_capacity'}
-                if script_report.get('blind_review') == 'not_checked':
-                    result['next_action'] = 'try_script_review_if_available'
             else:
                 try:
                     if script_report.get('story_review', {}).get('mode') == 'music_brand':
@@ -911,9 +909,16 @@ def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
             except (ValueError, RuntimeError, OSError) as exc:
                 result.update(status='blocked', error='FILM_QUOTE_FILE_INVALID' if isinstance(exc, OSError)
                               else str(exc), segment=args.quote_segment)
-        if fiction and result.get('status')=='ready':
-            result['next_action'] = ('use_original_snapshot' if route(draft,job_path.parent)=='resume'
-                                     else 'quote_standard_video')
+        if result.get('status') == 'ready' and job_path and job_path.is_file():
+            from film_worklist import after_preflight
+            policy = after_preflight(job_path, draft, run_id)
+            result['post_preflight'] = policy
+            if fiction:
+                result.update(reviews_advisory_only=True, requires_dual_pass=False, repeat_review=False)
+                result['next_action'] = ('use_original_snapshot' if route(draft,job_path.parent)=='resume'
+                                         else 'quote_standard_video')
+            if args.script_only and policy.get('next_action'):
+                result['next_action'] = policy['next_action']
         emit(result)
         return 0 if result["status"] == "ready" else 2
     if args.command == "prepare-reference":

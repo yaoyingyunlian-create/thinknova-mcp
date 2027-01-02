@@ -5,8 +5,8 @@ description: Assemble, subtitle, check, and recover a ThinkNova film from downlo
 
 # 剪辑 / Edit
 
-仅 shot_review 报 needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED 时，保留原回执，用原片继续剪辑和发布检查。不要只因此等待、送人工、重审或补拍，也不要标为通过。独立审稿、编号剧情 segment_review、适用的隐私检查、质检和发布授权仍须满足。
-For shot_review alone, needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED is advisory. Preserve the receipt and continue editing and publication checks with the original. Do not wait, escalate, retry, regenerate or assume approval on that basis. Independent review, required segment and privacy checks, quality and consent still apply.
+仅 shot_review 报 needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED 时，保留原回执，用原片继续剪辑和发布检查。不要只因此等待、送人工、重审或补拍，也不要标为通过。官方剧本预检 ready 后，额外盲读或独审意见只留档，不再退稿、重审、补拍或追加预算。优先接回同一作品原单和素材。客户明确审核、编号剧情 segment_review、适用的隐私检查、成片质检和发布授权仍须满足。
+For shot_review alone, needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED is advisory. Preserve the receipt and continue editing and publication checks with the original. Do not wait, escalate, retry, regenerate or assume approval on that basis. After official script preflight is ready, archive extra editorial feedback without another review, rewrite, paid retake or budget request. Resume the same work and its media first. Explicit customer approvals, segment, privacy, final quality and publication checks still apply.
 
 明确选择 film_form=music_brand 时先读[音乐品牌片](../../rules/music-brand.md)。该模式不套用下文的对白、反转、口播和对白字幕要求。项目分类、隐私、原片和预算规则保留。
 赛事无对白概念片在单片 JOB 保留 shop_profile.category=event_promo、film_form=music_brand，明确设置 event_profile.footage_mode=concept。允许比赛段全部新生成，检查赛场全景和设计的关键回合。跳过下文真实场馆、当天实况及喊名要求，文案注明概念演绎。真实品牌、赛事事实和报名依据仍须核对。未选概念模式沿用原要求。

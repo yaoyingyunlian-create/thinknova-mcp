@@ -120,6 +120,16 @@ def prepare_images(client,path,job,run,allowance,caps):
             'processing':'resume_image_task'}.get(result['status'],result['status'])
 
 
+def after_script_ready(check,item):
+    advice = check.get('post_preflight') or {}
+    item['post_preflight'] = advice
+    if advice.get('next_action'):
+        return advice['next_action']
+    if check.get('next_action') in ('quote_standard_video','use_original_snapshot'):
+        return check['next_action']
+    return 'verify_original_quote_and_authorization'
+
+
 def resume_writing(path,job,item):
     from draft_recovery97 import recoverable
     from film_writing import completed, prepare, route
@@ -141,7 +151,7 @@ def resume_writing(path,job,item):
             return 'alternate_draft'
         return pending.get('error') or 'resume_writing'
     check = direct.local('film-preflight',path,'--script-only')
-    return 'resume_preflight' if check.get('status')=='ready' else check.get('error') or 'verify_original'
+    return after_script_ready(check,item) if check.get('status')=='ready' else check.get('error') or 'verify_original'
 
 
 def source_evidence(path,project,run):
@@ -281,7 +291,8 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_
     snapshot = client.call('get_content_rules',dict(project_key=client.project,film_run_id=run)).get('recovery') or {}
     rows = snapshot.get('tasks')
     if (snapshot.get('status')=='unavailable' or snapshot.get('run_id') != run or snapshot.get('project_key') != client.project
-            or not isinstance(rows,list) or any(not 1 <= t['segment'] <= len(clips) for t in rows)):
+            or not isinstance(rows,list) or any(not isinstance(t,dict) or type(t.get('segment')) is not int
+                                                 or not 1 <= t['segment'] <= len(clips) for t in rows)):
         return 'snapshot_unavailable'
     ledger = client.directory/(run+'.boards.json')
     image_rows = {}
@@ -295,7 +306,7 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_
     if not prior_tasks.issubset(t['task_id'] for t in rows):
         caps = allowance = None
     if not rows:
-        if prior_tasks or any(c.get('task_id') or c.get('task_no') for c in clips):
+        if prior_tasks or any(c.get('task_id') or c.get('task_no') or c.get('file') for c in clips):
             return 'verify_submission'
         if not in_window(day,snapshot):
             allowance = None
@@ -305,11 +316,15 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_
             bound = direct.local('film-resume',path,'--project-key',client.project,'--run-id',run,'--bind-materials',cards)
             if bound.get('status')!='resumed':
                 return bound.get('error') or 'verify_materials'
+        if any(c.get('client_request_id') for c in [job, *clips]):
+            return 'verify_submission'
         prepared = prepare_images(client,path,read(path)[0],run,allowance,caps)
         if prepared:
             return prepared
         check = direct.local('film-preflight',path,'--script-only')
-        return 'resume_preflight' if check.get('status')=='ready' else check.get('error') or 'revise_once'
+        if check.get('status') != 'ready':
+            return check.get('error') or 'revise_once'
+        return after_script_ready(check,item)
     today = business_day(snapshot)
     if (day!=today or any(parse_day(t.get('date'))!=today for t in rows)) and (
             approved_run!=run or job.get('film_run_id')!=run):
@@ -324,6 +339,8 @@ def recover(client,path,item,day,caps,allowance=None,*,approved_run=None,images_
                 actions.append(('verify_existing_file',n,None))
             continue
         action,task = decide(rows,n,day,caps,snapshot.get('paid_retake'),snapshot)
+        if action == 'quote' and not task and (clip.get('client_request_id') or clip.get('task_id') or clip.get('task_no')):
+            action = 'verify_submission'
         if action != 'collect':
             actions.append((action,n,task))
             continue
@@ -504,7 +521,8 @@ def main(argv,host=None):
             work.append((day,path,item))
 
     counts = Counter(i['run_id'] for _,_,i in work)
-    for day,path,item in sorted(work,key=lambda w:w[0] or date.min,reverse=True):
+    # Within the same work day collect already paid footage before opening an unfinished draft.
+    for day,path,item in sorted(work,key=lambda w:(w[0] or date.min, w[2]['status']=='producing'),reverse=True):
         run = item['run_id']
         action = 'retry_original'
         sync = 'queued'
@@ -546,6 +564,8 @@ def main(argv,host=None):
             sync = 'unconfirmed'
         row = dict(run_id=run,day=str(day) if day else None,action=action,
                    next_action=next_step(action),report=sync)
+        if item.get('post_preflight'):
+            row.update(post_preflight=item['post_preflight'], allow_create=False)
         if 'writing' in item:
             row['writing'] = item['writing']
         if 'missing_fields' in item:

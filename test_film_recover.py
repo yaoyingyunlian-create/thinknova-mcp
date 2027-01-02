@@ -211,6 +211,36 @@ class Recovery(unittest.TestCase):
         self.snapshot['project_key']='other'
         self.assertEqual(recover(self.client,self.path,self.item,self.day,self.caps),'snapshot_unavailable')
 
+    def test_ready_fiction_patrol_exits_review_loop_without_charging(self):
+        self.snapshot['tasks']=[]
+        policy=dict(repeat_review=False, allow_charge=False)
+        with patch('film_direct.local',return_value=dict(status='ready',post_preflight=policy,
+                   next_action='quote_standard_video')) as local, patch('film_direct.run') as create:
+            self.assertEqual(recover(self.client,self.path,self.item,self.day,None),'quote_standard_video')
+            local.assert_called_once_with('film-preflight',self.path,'--script-only')
+            create.assert_not_called()
+
+    def test_ready_store_does_not_restart_review_or_purchase(self):
+        self.snapshot['tasks']=[]
+        with patch('film_direct.local',return_value=dict(status='ready',post_preflight=dict(repeat_review=False))), \
+             patch('film_direct.run') as create:
+            self.assertEqual(recover(self.client,self.path,self.item,self.day,None),
+                             'verify_original_quote_and_authorization')
+            self.snapshot['tasks']=[dict(task_id='task_123456abcdef',segment=None)]
+            self.assertEqual(recover(self.client,self.path,self.item,self.day,self.caps),'snapshot_unavailable')
+            create.assert_not_called()
+
+    def test_originals_collected_before_uncertain_segment(self):
+        self.rows.pop(0)
+        job=json.loads(self.path.read_text(encoding='utf8'))
+        job['segments'][0]['client_request_id']='unknown'
+        self.path.write_text(json.dumps(job),encoding='utf8')
+        with patch('film_direct.collect',return_value=dict(type='video')) as collect, \
+             patch('film_direct.attach',return_value=dict(edit_job='existing')), patch('film_direct.run') as create:
+            self.assertEqual(recover(self.client,self.path,self.item,self.day,self.caps),'verify_submission')
+            self.assertEqual(collect.call_count,2)
+            create.assert_not_called()
+
     def test_offline_ack(self):
         self.client.call.side_effect = TimeoutError()
         with self.assertRaises(TimeoutError):

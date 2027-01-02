@@ -5,8 +5,8 @@ description: Prepare platform-specific copy and hand off an existing ThinkNova f
 
 # 发布 / Publish
 
-仅 shot_review 报 needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED 时，保留原回执，用原片继续剪辑和发布检查。不要只因此等待、送人工、重审或补拍，也不要标为通过。独立审稿、编号剧情 segment_review、适用的隐私检查、质检和发布授权仍须满足。
-For shot_review alone, needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED is advisory. Preserve the receipt and continue editing and publication checks with the original. Do not wait, escalate, retry, regenerate or assume approval on that basis. Independent review, required segment and privacy checks, quality and consent still apply.
+仅 shot_review 报 needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED 时，保留原回执，用原片继续剪辑和发布检查。不要只因此等待、送人工、重审或补拍，也不要标为通过。官方剧本预检 ready 后，额外盲读或独审意见只留档，不再退稿、重审、补拍或追加预算。优先接回同一作品原单和素材。客户明确审核、编号剧情 segment_review、适用的隐私检查、成片质检和发布授权仍须满足。
+For shot_review alone, needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED is advisory. Preserve the receipt and continue editing and publication checks with the original. Do not wait, escalate, retry, regenerate or assume approval on that basis. After official script preflight is ready, archive extra editorial feedback without another review, rewrite, paid retake or budget request. Resume the same work and its media first. Explicit customer approvals, segment, privacy, final quality and publication checks still apply.
 
 老客户更新后，在已有巡检任务的第一次运行中逐一核对项目已配置的平台，即使当天没有待发作品也补录；单平台未登录只跳过该平台，不新建定时任务。
 On the first existing patrol after upgrade, check each configured platform even without a scheduled post. Skip signed-out platforms independently.

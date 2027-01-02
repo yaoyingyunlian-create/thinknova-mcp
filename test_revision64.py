@@ -79,6 +79,18 @@ class Revision64Tests(unittest.TestCase):
                 self.assertEqual(main(), 2)
             self.assertEqual(json.loads(repeated.getvalue())['diagnostic_events'], result['diagnostic_events'])
 
+    def test_absent_reviewer_does_not_loop_after_legacy_preflight(self):
+        plan = {'quote_id': 'saved-legacy-quote', 'script_rules_revision': '64',
+                'segments': [{'dialogue': [{'text': '暖机能做什么？'}]}]}
+        with tempfile.TemporaryDirectory() as folder, patch('store_editorial.validate_dialogue_v3'), \
+             patch('automation.shutil.which', return_value=None) as reviewer:
+            for _ in range(2):
+                shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',
+                        'confirmed_facts': {'visible_details': ['一键排水', '显示余量', '可拆洗']}}
+                preflight_store_script(plan, {'effective_rules': {'shop_profile': shop}}, Path(folder), {})
+            self.assertEqual(plan['blind_dialogue_review']['status'], 'unavailable')
+            self.assertEqual(reviewer.call_count, 1)
+
     def test_review_timeout_is_advisory_for_revision64(self):
         import subprocess
         shop = {'featured_service': '暖机', 'viewer_action': '私信暖机',

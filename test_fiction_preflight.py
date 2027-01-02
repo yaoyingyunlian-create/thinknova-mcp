@@ -61,6 +61,35 @@ class FictionTests(unittest.TestCase):
         self.assertEqual(result['status'],'ready')
         self.assertEqual(film_worklist.classify(self.path,self.job,self.path.read_bytes(),{},'fiction-demo',None,None),'ready')
 
+    def test_ready_resumes_sources_not_a_new_review(self):
+        self.job['independent_review'] = dict(status='failed', issues=['rewrite'])
+        for i, clip in enumerate(self.job['clips']):
+            clip.update(file=f'{i}.mp4', task_id=f'task_{i:012x}')
+            (self.root/clip['file']).write_bytes(b'fixture')
+        result = self.cli('film-preflight','--script-only')
+        self.assertEqual(result['next_action'],'resume_assembly')
+        policy = result['post_preflight']
+        self.assertFalse(policy['allow_charge'] or policy['repeat_review'] or policy['retake_for_opinion'])
+        self.job['automation_paused'] = True
+        self.assertEqual(self.cli('film-preflight','--script-only')['next_action'],'paused')
+
+    def test_partial_and_unknown_submissions_never_start_over(self):
+        self.job['clips'][0]['client_request_id']='pending'
+        result=self.cli('film-preflight','--script-only')
+        self.assertEqual(result['next_action'],'verify_submission')
+        self.job['clips'][0]['task_id']='task_123456abcdef'
+        result=self.cli('film-preflight','--script-only')
+        self.assertEqual(result['next_action'],'use_original_snapshot')
+        self.assertEqual(result['post_preflight']['task_batches'],[['task_123456abcdef']])
+
+    def test_legacy_daily_fiction_does_not_run_store_review(self):
+        import automation
+        self.job['independent_review']=dict(status='failed')
+        with patch('automation.inspect_store_dialogue') as review:
+            automation.preflight_store_script(self.job,{},self.root,{})
+            review.assert_not_called()
+        self.assertEqual(self.job['independent_review']['status'],'failed')
+
     def test_no_store_writing_or_review_template(self):
         for cmd in ('film-writing','film-step-context','film-review-context','film-review-template'):
             self.assertTrue(self.cli(cmd)['reviews_advisory_only'])

@@ -160,7 +160,13 @@ def preflight_store_script(plan, rules, directory, steps):
     if experimental_store(plan):
         raise ValueError('FILM_EXPERIMENT_MANUAL_ANIMATE_IMAGE_ONLY')
     from film_writing import route, check_ready
+    from quality_policy import ordinary_fiction
     recovering = any(value and re.fullmatch(r'(?:task|quote_credits)_\d+', key) for key,value in steps.items())
+    if ordinary_fiction(plan):
+        if not recovering:
+            from film_writing import fiction_script
+            fiction_script(plan)
+        return
     if not recovering and route(plan, directory) == 'guided':
         check_ready(plan)
     if 'quality_policy_revision' in plan and not recovering:
@@ -248,14 +254,14 @@ def preflight_store_script(plan, rules, directory, steps):
         advisory_result(failed_repair.get('issues') or [])
         return
     if not capacity and review.get('sha256') == digest and (
-        (advisory and review.get('advisory_only') is True)
+        (advisory and isinstance(review.get('issues'), list))
         or (review.get('issues') == [] and not repeated_dialogue_lines(lines))
     ):
         return
     if not capacity and review_file.is_file():
         previous = json.loads(review_file.read_text(encoding='utf-8'))
         if previous.get('sha256') == digest and (previous.get('issues') == [] or (
-            advisory and previous.get('advisory_only') is True
+            advisory and isinstance(previous.get('issues'), list)
         )):
             if previous.get('advisory_only') is True:
                 plan['blind_dialogue_review'] = previous
@@ -267,7 +273,7 @@ def preflight_store_script(plan, rules, directory, steps):
         try:
             issues = inspect_store_dialogue(lines, directory)
         except RuntimeError as error:
-            if not advisory or str(error) != 'DAY_PLAN_BLIND_REVIEW_UNAVAILABLE':
+            if not advisory or not str(error).startswith(('DAY_PLAN_BLIND_REVIEW_UNAVAILABLE', 'DAY_PLAN_BLIND_REVIEW_REQUIRED:')):
                 raise
             advisory_result([], 'unavailable')
             return
@@ -325,7 +331,7 @@ def preflight_store_script(plan, rules, directory, steps):
     try:
         remaining = inspect_store_dialogue(amended, directory)
     except RuntimeError as error:
-        if not advisory or str(error) != 'DAY_PLAN_BLIND_REVIEW_UNAVAILABLE':
+        if not advisory or not str(error).startswith(('DAY_PLAN_BLIND_REVIEW_UNAVAILABLE', 'DAY_PLAN_BLIND_REVIEW_REQUIRED:')):
             raise
         remaining = []
         review_state = 'unavailable'

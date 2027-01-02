@@ -133,11 +133,11 @@ def classify(path, job, raw, item, project, journal, rules):
             return 'unknown'
     if tasks:
         return 'producing'
-    if any(e.get('stage') in ('generation', 'download') for e in events):
-        return 'unknown'
-    if spent or stage == 'generation' or journal.get('replacement') or any(
-            row.get(k) for row in rows for k in ('quote_id', 'quote_fingerprint', 'generation_quote',
-                                                  'client_request_id', 'task_nos')):
+    if (spent or stage == 'generation' or journal.get('replacement')
+            or any(e.get('stage') in ('generation', 'download') for e in events)
+            or any(row.get(k) for row in rows for k in ('quote_id', 'quote_fingerprint', 'generation_quote',
+                                                        'client_request_id', 'task_nos'))):
+        item['verify_submission'] = True
         return 'unknown'
     if stage == 'assembly' or journal.get('operation') or journal.get('result') or any(
             row.get('file') and local_media(path.parent, row['file']) for row in rows):
@@ -167,6 +167,51 @@ def classify(path, job, raw, item, project, journal, rules):
     if any(key in job for key in ('writing_sources', 'shop_profile', 'writing_story', 'writing_choice')):
         return 'writing'
     return 'unknown'
+
+
+def after_preflight(path, job, run_id):
+    """Additional editorial votes never authorize a charge or reopen an accepted draft."""
+    policy = dict(extra_script_review='advisory_only', repeat_review=False,
+                  rewrite_for_opinion=False, retake_for_opinion=False, allow_charge=False,
+                  reuse_originals_first=True)
+    if any(job.get(k) for k in ('paused', 'automation_paused', 'writing_stopped')) or job.get('draft_status') == 'stopped':
+        return dict(policy, next_action='paused')
+    project = job.get('project_key') or 'default'
+    item = {}
+    try:
+        raw = path.read_bytes()
+        original = json.loads(raw.decode('utf-8-sig'))
+        from store_storyboard import use_quoted_revision
+        use_quoted_revision(original)
+        require(original == job)
+        journal = sidecar(path, '.film-state.json') or {}
+        stage = classify(path, job, raw, item, project, journal or None, sidecar(path, '.rule-check.json'))
+        require(not run_id or item.get('run_id') in (None, run_id))
+        if stage == 'completed':
+            return dict(policy, next_action='check_delivery_receipt')
+        if item.get('error'):
+            return dict(policy, next_action='film-resume')
+        if stage == 'stopped':
+            return dict(policy, next_action='paused')
+        from film_direct import edit_job
+        edit = path.with_name(path.stem + '.direct.json')
+        clips = job.get('clips') or job.get('segments') or []
+        if not path.name.endswith('.direct.json') and (edit.is_file() or edit.is_symlink()):
+            require(regular(edit))
+            _, saved = edit_job(path, job)
+            clips = saved['clips']
+        tasks = task_numbers(dict(project_key=project, clips=clips), {}, item.get('task_nos', []), [])
+        files = [c.get('file') for c in clips if c.get('file')]
+        if clips and len(files) == len(clips) and all(local_media(path.parent, f) for f in files):
+            return dict(policy, next_action='resume_assembly')
+        if tasks:
+            return dict(policy, next_action='use_original_snapshot',
+                        task_batches=[tasks[i:i+10] for i in range(0, len(tasks), 10)])
+        if files or stage == 'producing' or item.get('verify_submission'):
+            return dict(policy, next_action='verify_submission')
+    except INVALID:
+        return dict(policy, next_action='verify_submission')
+    return policy
 
 
 def fail_scan(error):
@@ -237,6 +282,7 @@ def run(root, project_key, intent='continue'):
         elif first.get('error'):
             action = 'film-resume'
         elif first['task_nos']:
+            first['task_batches'] = [first['task_nos'][i:i+10] for i in range(0, len(first['task_nos']), 10)]
             action = 'get_tasks_status' if len(first['task_nos']) > 1 else 'get_task'
         else:
             action = {'producing': 'verify_existing_media', 'unknown': 'verify_submission',

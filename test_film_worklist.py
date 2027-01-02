@@ -30,6 +30,18 @@ class WorklistTest(unittest.TestCase):
     def job(self, name='job.json', **data):
         return self.write(name, project_key='shop', **data)
 
+    def test_original_tasks_batched_once_after_preflight(self):
+        ids = [f'task_{i:012x}' for i in range(11)]
+        path = self.job(film_run_id=RUN, clips=[dict(task_id=t) for t in ids + ids[:1]])
+        job = json.loads(path.read_text(encoding='utf-8-sig'))
+        policy = film_worklist.after_preflight(path, job, RUN)
+        result = film_worklist.run(self.root, 'shop')
+        self.assertEqual(result['next_action'], 'get_tasks_status')
+        self.assertEqual(policy['next_action'], 'use_original_snapshot')
+        self.assertFalse(policy['allow_charge'])
+        for item in (policy, result['items'][0]):
+            self.assertEqual(item['task_batches'], [ids[:10], ids[10:]])
+
     def state(self, **fields):
         self.write('.job.json.film-state.json', run_id=RUN, **fields)
 
