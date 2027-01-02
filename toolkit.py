@@ -419,7 +419,7 @@ def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
     if sys.argv[1:2] == ['social-profile']:
         from social_profile import run
         try:
-            return run(sys.argv[2:])
+            return run(sys.argv[2:], host=oauth_host)
         except (OSError, ValueError, RuntimeError) as error:
             emit({'status':'error','message':str(error)})
             return 2

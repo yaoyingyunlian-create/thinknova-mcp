@@ -33,7 +33,7 @@ def _post(secret, events):
         headers={'Authorization': 'Bearer ' + secret, 'Content-Type': 'application/json'})
     with urllib.request.build_opener(NoRedirect()).open(req, timeout=3) as response:
         value = json.loads(response.read(16384))
-    if not isinstance(value, dict) or not isinstance(value.get('acknowledged'), list):
+    if not isinstance(value, dict) or value.get('isError') or value.get('error') or not isinstance(value.get('acknowledged'), list):
         raise ValueError('Invalid acknowledgement')
     return {e['event_id'] for e in events if e['event_id'] in value['acknowledged']}
 
@@ -118,7 +118,7 @@ def problem(exc, stage):
     return dict(status='pending', stage=stage, reason_code=code, retry='next_patrol')
 
 
-def drain(job, diagnostics, profiles):
+def drain(job, diagnostics, profiles, *, profiles_only=False):
     from film_recovery import pending_events
     delivered = set()
     stage = 'workspace'
@@ -135,7 +135,8 @@ def drain(job, diagnostics, profiles):
         with state_lock(path, timeout=0.2):
             stage = 'index'
             eligible = [e for e in diagnostics if 'writing_evidence' not in e]
-            previous, skipped, jobs, repaired = _backlog(root, current, path, eligible)
+            previous, skipped, jobs, repaired = ((None, 0, 0, False) if profiles_only
+                                                else _backlog(root, current, path, eligible))
             info = dict(history_jobs_at_scan=jobs, unreadable_jobs=skipped)
             if repaired:
                 info['index_rebuilt_for_current_job'] = True

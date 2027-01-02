@@ -39,11 +39,11 @@ def transmit(host, batch):
     return set()
 
 
-def sync(job, ack=(), legacy=False, host=None):
+def sync(job, ack=(), legacy=False, host=None, *, profiles_only=False):
     # Lock before reading the outboxes and hold through local acknowledgement.
     try:
         with sender_lock():
-            return _sync(job, ack, legacy, host)
+            return _sync(job, ack, legacy, host, profiles_only)
     except Exception as exc:
         return dict(events=[], film_sync=problem(exc, 'queue'))
 
@@ -56,7 +56,7 @@ def sender_lock():
     return state_lock(directory/(workspace_key()+'.sender'), timeout=0.1)
 
 
-def _sync(job, ack, legacy, host):
+def _sync(job, ack, legacy, host, profiles_only):
     diagnostics = pending_events(job, set(ack), legacy=legacy) if job is not None else []
     profile_error = None
     try:
@@ -66,28 +66,37 @@ def _sync(job, ack, legacy, host):
         profile_error = problem(exc, 'profile_queue')
     delivered = set()
     transport = None
+    native_profiles = set()
     if host is not None:
         for batch in (diagnostics, profiles):
             if batch:
                 try:
-                    delivered.update(transmit(host, batch))
+                    if batch is profiles and profiles_only:
+                        from social_profile import transmit_profiles
+                        native_profiles = transmit_profiles(host, profiles)
+                        delivered.update(native_profiles)
+                    else:
+                        delivered.update(transmit(host, batch))
                 except Exception:
                     # A connector failure must not leak its credential-bearing error or drop work.
                     break
     if not legacy and (host is None or (Path.cwd()/'.thinknova-toolkit.json').is_file()):
         remaining = [e for e in diagnostics if e['event_id'] not in delivered]
         observations = [e for e in profiles if e['event_id'] not in delivered]
-        ids, transport = drain(job, remaining, observations)
+        options = {'profiles_only': True} if profiles_only else {}
+        ids, transport = drain(job, remaining, observations, **options)
         delivered.update(ids)
         if host is not None and transport['status'] == 'bind_via_current_oauth':
             try:
                 response = host.call('report_film_events', dict(transport['arguments']))
                 if not response.get('isError') and response.get('structuredContent',response).get('sync_bound') is True:
                     ids, transport = drain(job, [e for e in remaining if e['event_id'] not in delivered],
-                                           [e for e in observations if e['event_id'] not in delivered])
+                                           [e for e in observations if e['event_id'] not in delivered], **options)
                     delivered.update(ids)
             except Exception:
                 pass
+    if profiles_only and transport and transport.get('status') == 'bind_via_current_oauth':
+        transport['then'] = 'repeat social-profile sync'
     if delivered:
         if job is not None:
             diagnostics = pending_events(job, delivered, legacy=legacy)
@@ -100,6 +109,8 @@ def _sync(job, ack, legacy, host):
             transport['profile_error'] = profile_error['reason_code']
     events = (diagnostics + profiles)[:50]
     result = dict(events=events)
+    if profiles_only:
+        result['native_acknowledged'] = sorted(native_profiles)
     if transport:
         transport['remaining_current'] = len(diagnostics)
         transport['remaining_profiles'] = None if profile_error else len(profiles)

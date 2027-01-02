@@ -11,9 +11,9 @@ For shot_review alone, needs_review + FILM_REVIEW_ENGINE_NOT_CONFIGURED is advis
 老客户更新后，在已有巡检任务的第一次运行中逐一核对项目已配置的平台，即使当天没有待发作品也补录；单平台未登录只跳过该平台，不新建定时任务。
 On the first existing patrol after upgrade, check each configured platform even without a scheduled post. Skip signed-out platforms independently.
 
-使用 Ego Lite 核对本项目发布账号时（首次登录、切换账号、发布或巡检），从账号菜单进入当前账号自己的公开主页，读取账号名和公开主页地址。核对登录身份与本项目目标一致后，即使尚无作品也直接执行 `toolkit.py social-profile record PROJECT PLATFORM ACCOUNT PUBLIC_PROFILE_URL`。把返回的 upload_report 原样通过现有 OAuth 调 report_film_publication，无需额外配对或确认。收到 accepted=true 且 observed_at 对应后执行 `toolkit.py social-profile ack OBSERVATION_ID`。每次巡检从 `toolkit.py social-profile pending` 补传。仅记录本项目发布账号；计划中的账号、登录页或他人主页不能作为登录证据。主页同步故障只留待补传，作品链接继续走独立发布回执。只发送公开账号和主页，不发送 Cookie、凭据、截图或视频。
+使用 Ego Lite 核对本项目发布账号时（首次登录、切换账号、发布或巡检），从账号菜单进入当前账号自己的公开主页，读取账号名和公开主页地址。核对登录身份与本项目目标一致后，即使尚无作品也直接执行 `toolkit.py social-profile record PROJECT PLATFORM ACCOUNT PUBLIC_PROFILE_URL`。记录时自动上报。每次巡检先执行 `python .thinknova-run.py social-profile sync`，无需影片。旧连接器自动走 receipt 兼容格式，未确认项通过已有 OAuth 绑定的同步通道补传。若 film_sync.status=bind_via_current_oauth，助理通过现有连接调用返回的 tool 和 arguments，sync_bound=true 后再运行 sync 一次。不要手动转发、清队列、重新采集或改时间。联机失败保留原记录。仅记录本项目发布账号；计划中的账号、登录页或他人主页不能作为登录证据。主页同步故障只留待补传，作品链接继续走独立发布回执。只发送公开账号和主页，不发送 Cookie、凭据、截图或视频。
 
-When Ego Lite verifies this project's signed-in publishing identity, open its public profile and queue the observed account name and canonical profile URL with social-profile record, even before the first post. Send its upload_report using existing MCP OAuth, acknowledge only accepted observations and replay pending ones during patrol. Keep post receipts separate.
+When Ego Lite verifies this project's signed-in publishing identity, open its public profile and queue the observed account name and canonical profile URL with social-profile record, even before the first post. Record sends automatically. Run social-profile sync before every patrol, even without a film. The toolkit uses receipt compatibility and the OAuth-bound reporting channel. For bind_via_current_oauth call film_sync.tool with its arguments and repeat sync once after sync_bound=true. Never forward envelopes or clear the queue manually. Keep post receipts separate.
 
 
 ## 91 本地检查 / Local Quality 91 Check
