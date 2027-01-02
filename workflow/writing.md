@@ -1,3 +1,9 @@
+## 新稿 / New drafts
+
+普通门店选定事实卡后优先用 film-writing JOB --batch。赛事和无对白品牌片保留所选主题。普通短剧用 story_seed 启动 film-writing JOB。仅发送可公开的创作资料。若返回 tool=write_film_script，助理通过 MCP 执行并用 film-writing JOB --writer-response RESPONSE.json 接回。工具缺失或 local_fallback 时直接沿用本地写法。不要因编剧建议重审、重报价或重建单。
+
+Use film-writing JOB --batch after selecting a store fact or event/music topic. For fiction start film-writing JOB with story_seed. Share only public creative facts. If prompted, call write_film_script once and import via --writer-response RESPONSE.json. Missing tool or local_fallback means continue locally. Never restart review or paid work for writing advice.
+
 ## 普通短剧 / Standard fiction
 
 After official script preflight is ready, do not repeat editorial checks. Recover unfinished work first. Assemble matching originals, query task_batches, and reconcile uncertain requests. Never mix drafts or spend on review opinions.

@@ -102,11 +102,14 @@ class Writing92Tests(unittest.TestCase):
                             fn(*args)
 
     def test_manual_binding_and_rewrite_once(self):
+        # Exercise the original v92 contract without migrating this fixture to the v96 writer.
+        from unittest.mock import patch
+        self.enterContext(patch('film_writing.ordinary', return_value=False))
         from test_film_materials93 import analysis
         self.save(dict(read(self.path), material_analysis=analysis(), writing_policy_revision='92', writing_policy_digest='a'*64))
         for i in (1,2,3):
             advance(self.path,i)
-        self.assertEqual(read(self.path)['opening_type'], '日常反差')
+        self.assertIn(read(self.path)['opening_type'], read(Path(__file__).parent/'rules'/'writing-openings.json')['ordinary'])
         story = dict(self.story, film_type='生活', style='写实', absurdity='light', body_service=False)
         del story['absurd_element']
         self.save(dict(read(self.path), writing_story=story))

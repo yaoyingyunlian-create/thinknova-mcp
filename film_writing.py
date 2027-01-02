@@ -1051,21 +1051,28 @@ def step_context_cli(argv):
     return 2 if result.get('next_action') == 'stop_this_draft' else 0
 
 
-def batch_check(path):
+def batch_check(path, *, host=None):
     state = advance(path, None)
     if 'completed' not in state:
         return state
     if not state['completed']:
         raise ValueError('WRITING_STEP_REQUIRED: 1')
+    from server_writer import prepare as server_draft
+    writer = server_draft(path, host) if state['completed'] in (2,3) else None
     groups = {}
     dialogue_timing = {}
     for step in range(state['completed'] + 1, 6):
+        if writer and writer.get('tool'):
+            return dict(state, status='writing', server_writer=writer, next_action=writer['tool'],
+                        creates_task=False, reserves_credits=False)
         try:
             result = advance(path, step, _probe=bool(groups))
             if result is not None:
                 if 'completed' not in result:
                     return result
                 state = result
+                if step in (2,3) and not groups and (not writer or writer['status']=='keep_original'):
+                    writer = server_draft(path, host)
                 if step == 4:
                     dialogue_timing = {key: state[key] for key in (
                         'estimated_seconds_at_1_25x', 'duration_target_warning', 'timing_hint',
@@ -1086,17 +1093,19 @@ def batch_check(path):
     if dialogue_timing:
         state['step_four_timing'] = dialogue_timing
     if groups:
-        return dict(status='blocked', completed=state['completed'], step=state['completed'] + 1,
+        return dict(status='blocked', server_writer=writer, completed=state['completed'], step=state['completed'] + 1,
                     issues=list(groups.values()), next_action='fix_then_repeat_batch',
                     step_four_timing=dialogue_timing, creates_task=False, reserves_credits=False)
-    return dict(state, status='checked', creates_task=False, reserves_credits=False)
+    return dict(state, status='checked', server_writer=writer, creates_task=False, reserves_credits=False)
 
 
-def run(argv):
+def run(argv, host=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('job', type=Path)
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--complete', type=int, choices=range(1,7))
+    action.add_argument('--server-draft', action='store_true')
+    action.add_argument('--writer-response', type=Path)
     action.add_argument('--batch', action='store_true', help='Check steps 2-5 after completing step 1')
     action.add_argument('--import-history', type=Path, help='Import authorized local story history for this project')
     args = parser.parse_args(argv)
@@ -1119,7 +1128,21 @@ def run(argv):
                   reserves_credits=False))
         return 0
     try:
-        result = batch_check(args.job) if args.batch else advance(args.job, args.complete)
+        from server_writer import prepare as server_draft
+        if args.server_draft or args.writer_response:
+            emit(server_draft(args.job, host, args.writer_response))
+            return 0
+        if args.complete is None:
+            seed = read(args.job)
+            if isinstance(seed,dict) and ordinary_fiction(seed) and seed.get('story_seed') and not (seed.get('clips') or seed.get('segments')):
+                emit(server_draft(args.job, host))
+                return 0
+        result = batch_check(args.job, host=host) if args.batch else advance(args.job, args.complete)
+        if args.complete in (2,3) and result.get('completed') == args.complete:
+            writer = server_draft(args.job, host)
+            result['server_writer'] = writer
+            if writer.get('tool') or writer.get('next_action'):
+                result['next_action'] = writer.get('tool') or writer['next_action']
         emit(result)
         return 2 if result.get('status') == 'blocked' else 0
     except DraftStopped as exc:

@@ -407,7 +407,7 @@ def main(oauth_get_result=None, oauth_host=None, *, offline_trial=False) -> int:
         try:
             if sys.argv[1] == 'film-step-context':
                 return step_context_cli(sys.argv[2:])
-            return run(sys.argv[2:])
+            return run(sys.argv[2:], host=oauth_host)
         except (OSError, ValueError, RuntimeError, TypeError, AttributeError) as error:
             from film_writing import writing_field_issue
             from story_plan import script_error

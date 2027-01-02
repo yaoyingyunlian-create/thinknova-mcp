@@ -5,6 +5,9 @@ description: Write and generate a ThinkNova store film or short drama from local
 
 # 出片 / Produce
 
+新稿先由 ThinkNova 编剧。普通门店完成第 2 步后、赛事或无对白品牌片完成第 3 步后，film-writing 自动带入选定事实和题材。普通短剧在空稿填写 story_seed、project_purpose=fiction 和 speech_language。新稿按本次可用规格给 server_durations（原速秒数数组），选填 writing_direction（可公开的创作要求）。禁止传私密资料。只使用返回的剧情、逐句台词和逐镜表，原生配音和字幕共用原文。收到 server_writer 或顶层的 tool=write_film_script 和 arguments 时，助理用本项目 MCP 调用一次，将返回 JSON 放在临时文件，用 film-writing JOB --writer-response RESPONSE.json 自动接入。draft 后按 next_action 续做，无需重写；local_fallback 时直接用本地流程。旧单、客户定稿、预算和授权不改。
+For new work use the official writer after a sourced card (step 2), or after event/music selection (step 3). Fiction starts with story_seed and project_purpose=fiction. Supply supported source seconds as server_durations and only public directions. If a write_film_script request is returned, the assistant calls it once and imports the response via film-writing JOB --writer-response RESPONSE.json. Follow next_action, keep the same shot lines for audio and subtitles, and use local writing on fallback. Never restart an existing job.
+
 连接顺序：每次会话先用当前项目的 ThinkNova 原生 MCP 工具查余额、规则、只读报价和原任务。原生缺失或传输失败，由助理自动用工作区入口 python .thinknova-run.py film-direct --project-key KEY 接续，同一查询带 --request REQUEST_JSON，已有任务用 --task TASK。会话有原生工具不代表命令行已注入。保留原项目、稿件和请求号，收费报价与建单留在同一通道，结果不明先查原单。业务拒绝、撤销和预算限制不得换通道绕过。只用当前连接或工具包安全绑定，停用读取宿主配置或凭据的旧脚本，不索取令牌、不改定时设置。两种连接都不可用时保留队列，下次巡检自动续接。
 Prefer native ThinkNova MCP reads in each session. If missing or offline, automatically resume via the workspace film-direct launcher using the same project and request IDs. Shell commands do not inherit chat tools. Keep paid quotes and orders together. Look up uncertain orders before retrying. Honor refusals and budget limits. Never run legacy credential readers, parse host storage or request tokens. Resume pending work on reconnect.
 

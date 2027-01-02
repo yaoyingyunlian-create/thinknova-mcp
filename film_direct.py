@@ -125,7 +125,7 @@ class Production:
                                else 'MCP_NATIVE_ERROR') from None
 
     def call(self, name, args):
-        if name in ('get_content_rules','get_film_history','claim_film_idea') and args.get('project_key') != self.project:
+        if name in ('get_content_rules','get_film_history','claim_film_idea','write_film_script') and args.get('project_key') != self.project:
             raise ValueError('FILM_PROJECT_MISMATCH')
         if name == 'get_balance' and 'quote_request' in args:
             quote = args['quote_request']
@@ -133,7 +133,7 @@ class Production:
                     or quote['arguments'].get('project_key') != self.project or 'automation_run_id' in quote['arguments']):
                 raise ValueError('FILM_PROJECT_MISMATCH')
         # Request-ID lookup is specific to film-production. Quote tickets are client-bound.
-        native_read = (name in ('get_content_rules','get_film_history')
+        native_read = (name in ('get_content_rules','get_film_history','write_film_script')
                        or (name == 'get_balance' and not (self.executing and 'quote_request' in args))
                        or (name in ('get_task','get_result') and bool(args.get('task_id'))))
 
@@ -690,7 +690,7 @@ def run(a, client):
         if request.get('tool')=='get_result' and request['arguments'].get('include_film_tail') is True:
             return client.call('get_result',request['arguments'])
         if request.get('tool') not in GENERATE:
-            if request.get('tool') not in ('get_balance','get_content_rules','get_film_history','claim_film_idea'):
+            if request.get('tool') not in ('get_balance','get_content_rules','get_film_history','claim_film_idea','write_film_script'):
                 raise ValueError('FILM_TOOL_NOT_ALLOWED')
             if request['tool']!='get_balance':
                 request['arguments'].setdefault('project_key',client.project)
