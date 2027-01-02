@@ -253,6 +253,9 @@ def scan(root, project):
                     if not bound:
                         continue
                 status = classify(path, job, raw, item, project, journal, rules)
+                from production_day import resolve
+                day,source = resolve(path,job)
+                item.update(day=day.isoformat() if day else None,date_source=source)
             except INVALID:
                 if not bound:
                     continue

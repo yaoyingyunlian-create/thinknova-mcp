@@ -879,6 +879,10 @@ def advance(path, requested, *, _probe=False):
         else:
             atomic(path, job)
         result = guidance(job, requested, rules, path)
+        if requested == 1:
+            from production_day import resolve
+            day,source = resolve(path,job,bind=True)
+            result.update(day=day.isoformat() if day else None,date_source=source)
         if selecting:
             result.update(replacement_applied=True, selected_asset_id=job['material_refs'][0]['asset_id'])
         if requested == 6 and writing96(job):

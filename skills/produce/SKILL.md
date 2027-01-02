@@ -35,6 +35,9 @@ For approved scheduled production, pre-bind film-direct via the current OAuth co
 
 已交接写稿缺使用图时，按 workflow/source-review93.md 用 film-resume --bind-materials 补绑，勿改原 JOB。For missing usage images on a writing handoff, bind verified cards with film-resume --bind-materials before the first video quote. Keep the original JOB unchanged.
 
+新片创建时，助理把本次制作排期写入 JOB 顶层 plan_date（YYYY-MM-DD）。旧作业走原入口，工具包从原稿、运行账本、同项目同运行的排期文件或唯一日期路径自动恢复。保留原稿、原运行号和授权。日期缺失或冲突只接回已有任务和素材，后续巡检重查，不把今天、发布时间或修改时间补成原排期。
+For new jobs set plan_date from the production schedule. For existing runs let the toolkit recover the original day. Keep the same job, run and spending limits. With missing or conflicting dates recover existing assets only and recheck on the next patrol. Never substitute today's date, publication time or file timestamps.
+
 **巡检 / Patrol** · 先按 workflow/publication.md 运行 python .thinknova-run.py film-recover . --project-key KEY。Run recovery before writing a new draft. Never recreate a pending task.
 
 **3.1.99 普通剧情新稿**：只读本阶段所需文件，不扫描源码、历史示例或整个素材库。先 film-worklist 确认项目，已有运行 film-resume，写稿时读 workflow/story96.md、workflow/styles96.md 及 workflow/writing93.md 的命令。按返回的下一步操作，不反复导入相同材料。

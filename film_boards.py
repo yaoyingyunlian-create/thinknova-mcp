@@ -350,7 +350,8 @@ def save_prepared(path,source,draft,old):
 
 def prepare(client,path,cap=None,execute=False,*,guard=None,patrol_caps=None,patrol_run=None):
     from film_writing import ordinary, completed
-    from film_recover import work_date, business_day, in_window, valid_caps, check_usage
+    from film_recover import business_day, in_window, valid_caps, check_usage
+    from production_day import resolve
     path = path.resolve()
     with state_lock(client.directory/'asset-preparation'), state_lock(path):
         source = read(path)
@@ -421,8 +422,9 @@ def prepare(client,path,cap=None,execute=False,*,guard=None,patrol_caps=None,pat
             raise ValueError('FILM_BOARD_SCRIPT_CHANGED')
         paid = execute and type(cap) is int and 0<cap<=1000000
         cross_day = False
+        day,date_source = resolve(path,source,bind=paid)
+        schedule = dict(day=day.isoformat() if day else None,date_source=date_source)
         if paid:
-            day = work_date(job,str(path))
             paid = in_window(day,recovery)
             cross_day = day != business_day(recovery)
             if cross_day and recovery.get('image_guard_version') != 99:
@@ -516,7 +518,8 @@ def prepare(client,path,cap=None,execute=False,*,guard=None,patrol_caps=None,pat
             label = role+':'+str(key)
             request = reference_request(job,role,key)
             if execute and not paid:
-                return dict(status='free_only',slot=label,next_action='recover_existing_assets_only')
+                return dict(status='free_only',slot=label,next_action='recover_existing_assets_only',
+                            reason=date_source if not day else 'verify_original_authorization',**schedule)
             remaining = budget(source,role,ledger,cap or 0)
             if execute and not remaining:
                 return dict(status='budget_blocked',slot=label)
@@ -527,7 +530,7 @@ def prepare(client,path,cap=None,execute=False,*,guard=None,patrol_caps=None,pat
                     f'fi99-{run}-{day:%Y%m%d}-{min(cap,patrol_caps[0])}-'
                     f'{patrol_caps[1]}-{patrol_caps[2]}-{slot_digest}')
             def reserve(cost):
-                if read(path)!=source or not recoverable(path,source):
+                if read(path)!=source or not recoverable(path,source) or resolve(path,source)[0]!=day:
                     raise ValueError('WRITING_INPUT_CHANGED')
                 ledger[label] = dict(kind='first_frames' if role=='frame' else 'reference_images',cost=cost,script_key=script_key)
                 if cross_day:
@@ -543,11 +546,12 @@ def prepare(client,path,cap=None,execute=False,*,guard=None,patrol_caps=None,pat
 
             state = direct.generate(client,request,remaining,execute,before_image=reserve,spend_guard=verify)
             if not state.get('task_id'):
-                return dict(state,slot=label,next_action='continue_with_existing_budget')
+                return dict(state,slot=label,**schedule,
+                            next_action='continue_with_existing_budget' if day else 'recover_existing_assets_only')
             ledger[label]=dict(kind='first_frames' if role=='frame' else 'reference_images',
                                cost=state['estimated_credits'],task_id=state['task_id'],script_key=script_key)
             atomic(file,ledger)
-            return dict(status='processing',slot=label,task_id=state['task_id'],next_action='resume_same_job')
+            return dict(status='processing',slot=label,task_id=state['task_id'],next_action='resume_same_job',**schedule)
         draft = plan_images(path,job,rules,ledger)
         if draft.get('status')=='inspect_frames':
             return draft

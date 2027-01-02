@@ -1,12 +1,12 @@
 """Vertical Story95 cost plan. A price estimate is never a creation ticket."""
 from copy import copy
-from datetime import date
 import re
 import time
 
 import film_boards as boards
 import film_direct as direct
-from film_recover import work_date
+from production_day import resolve
+from film_recover import business_day
 from film_writing import completed
 from film_intake97 import _budget
 from local_state import state_lock
@@ -99,10 +99,13 @@ def summary(used,pending):
                 estimated_total_credits=sum(used.values())+sum(pending.values()),estimate_only=True)
 
 
-def check(a,job,used,pending,balance,initial):
+def check(a,job,used,pending,balance,initial,recovery):
     errors = {}
     _budget(job,errors)
-    if errors or job.get('script_only') or job.get('preview_only') or work_date(job,str(a.job))!=date.today():
+    day,source = resolve(a.job,job,bind=True)
+    if not day:
+        raise ValueError(source)
+    if errors or job.get('script_only') or job.get('preview_only') or day!=business_day(recovery):
         raise ValueError('FILM_APPROVED_BUDGET_REQUIRED')
     checks = job.get('writing_checks') or job['quality91_review']['writing_checks']
     b = checks['standards']['budget']
@@ -160,7 +163,9 @@ def advance(a,client,path,run):
             initial = sum(used.values())
         report = summary(used,pending)
         if not a.execute:
+            day,source = resolve(path,job)
             return dict(status='estimated',cost_plan=report,creates_task=False,reserves_credits=False,
+                        day=day.isoformat() if day else None,date_source=source,
                         daily_usage=usage or dict(status='not_queried', project_key=client.project))
         if any(job.get(k) for k in ('paused','automation_paused','writing_stopped')) or job.get('draft_status')=='stopped':
             return dict(status='paused',cost_plan=report)
@@ -177,7 +182,7 @@ def advance(a,client,path,run):
                     for label,row in current.items():
                         used[label] = amount(row['cost'])
                 pending[slot] = amount(cost)
-                check(a,job,used,pending,balance,initial)
+                check(a,job,used,pending,balance,initial,recovery)
             return verify
 
         draft,names = boards.discover(job)

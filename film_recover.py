@@ -11,16 +11,12 @@ import film_direct as direct
 from film_worklist import scan, read, sidecar, local_media
 from film_recovery import ASR_DETAIL, record_external_event, pending_events
 from local_state import state_lock
+from production_day import resolve as production_day
 
 
 def work_date(job, relative):
-    raw = job.get('plan_date') or job.get('usage_date')
-    if not raw:
-        dates = set(re.findall(r'(?<!\d)\d{4}-\d\d-\d\d(?!\d)',relative))
-        if len(dates) != 1:
-            return None
-        raw = dates.pop()
-    return date.fromisoformat(str(raw))
+    from production_day import sources
+    return sources(job,relative,{})[0]
 
 
 def parse_day(raw):
@@ -504,7 +500,10 @@ def main(argv,host=None):
         if path.name.endswith('.direct.json'):
             continue
         try:
-            day = work_date(read(path)[0],item['job'])
+            if 'date_source' in item:
+                day = parse_day(item.get('day'))
+            else:
+                day,item['date_source'] = production_day(path,read(path)[0])
         except (TypeError,ValueError,OSError):
             day = None
         if not day or not run:
@@ -534,6 +533,12 @@ def main(argv,host=None):
                     action = 'verify_journal'
                 else:
                     try:
+                        if (day and a.execute and item['status'] in ('writing','ready','producing')
+                                and not item.get('local_only')):
+                            checked,source = production_day(path,read(path)[0],bind=True)
+                            if checked!=day:
+                                day = None
+                                item['date_source'] = source if not checked else 'FILM_SCHEDULE_CONFLICT'
                         allowance = None
                         if caps and run==a.asset_run_id and a.asset_budget and 0<a.asset_budget<=min(caps):
                             allowance = a.asset_budget
@@ -559,11 +564,16 @@ def main(argv,host=None):
                             item['observations'] = source_evidence(path,client.project,run)
                         except (OSError,RuntimeError,ValueError,KeyError,AttributeError,TypeError):
                             item['observations'] = dict(evidence_error='FILM_REVIEW_PREPARATION_FAILED')
-                    sync = report(client,path,action)
+                    if not day and action == 'prepare_with_image_budget':
+                        action = 'free_only'
+                    sync = report(client,path,item.get('date_source',action) if not day and action=='free_only' else action)
         except Exception:
             sync = 'unconfirmed'
         row = dict(run_id=run,day=str(day) if day else None,action=action,
                    next_action=next_step(action),report=sync)
+        row['date_source'] = item.get('date_source','FILM_SCHEDULE_UNAVAILABLE')
+        if not day and action=='free_only':
+            row.update(next_action='recover_existing_assets_only',allow_charge=False,reason=row['date_source'])
         if item.get('post_preflight'):
             row.update(post_preflight=item['post_preflight'], allow_create=False)
         if 'writing' in item:
